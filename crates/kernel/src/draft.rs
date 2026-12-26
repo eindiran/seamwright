@@ -25,6 +25,9 @@ pub struct DartPlan {
     /// How much shorter the edge is once the dart is sewn.
     pub width_mm: f64,
     pub tip: DartTip,
+    /// The edge is a line, and is straight again once the dart is sewn. It moves outward at the
+    /// dart, and the corners at its ends change.
+    pub is_straight: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +111,7 @@ pub fn pleat(panel: &Panel, plan: &PleatPlan, fold: Option<&str>) -> Result<Vec<
         at: plan.at,
         width_mm: 2.0 * plan.depth_mm,
         tip: DartTip::Fold(Pleat { over, partner }),
+        is_straight: false,
     };
     let Some(to) = &plan.to else {
         return Ok(vec![here(None)]);
@@ -136,6 +140,7 @@ pub fn pleat(panel: &Panel, plan: &PleatPlan, fold: Option<&str>) -> Result<Vec<
             over: over_there,
             partner: Some(name.clone()),
         }),
+        is_straight: false,
     };
     Ok(vec![here(Some(far)), there])
 }
@@ -196,6 +201,10 @@ fn rotated(v: Vec2, angle: f64) -> Vec2 {
 /// on smoothly once the dart is sewn. An edge that was drawn smooth would otherwise get a corner
 /// there.
 ///
+/// Closing a dart turns the edge by the dart's angle. The edge keeps its ends, its directions
+/// there, and its place at the dart, so it is hollow between its ends when sewn, whatever the bend
+/// looks like. [`DartPlan::is_straight`] gives up the last two instead.
+///
 /// Fails with a message for the author when a dart does not fit its edge.
 pub fn insert_darts(panel: &mut Panel, plans: &[DartPlan]) -> Result<(), String> {
     let edges: BTreeSet<&String> = plans.iter().map(|p| &p.edge).collect();
@@ -228,9 +237,6 @@ struct Mouth {
 impl Mouth {
     /// `opening` is the length of edge that the dart replaces.
     fn new(plan: &DartPlan, opening: f64, curve: CubicBez, length: f64) -> Result<Self, String> {
-        /// Legs that leave the edge at a flatter angle than this make a sliver.
-        const FLATTEST_DEG: f64 = 20.0;
-        let label = &plan.name;
         let point_at = |mm: f64| curve.eval(curve.inv_arclen(mm.clamp(0.0, length), ACCURACY));
         let direction_at = |mm: f64| unit(point_at(mm + 0.01) - point_at(mm - 0.01));
         let middle = plan.at * length;
@@ -253,13 +259,8 @@ impl Mouth {
         let shut = legs[1].cross(legs[0]).atan2(legs[1].dot(legs[0]));
         let natural = [range.0, range.1].map(direction_at);
         let arriving = unit(natural[0] + rotated(natural[1], shut));
-        // Negative for a tip outside the panel.
-        let steepness = legs[0].cross(arriving);
-        if steepness < FLATTEST_DEG.to_radians().sin() {
-            return Err(format!(
-                "the tip of dart \"{label}\" has to lie inside the panel, across from its place on edge \"{}\"",
-                plan.edge
-            ));
+        if !is_across(legs[0], arriving) {
+            return Err(not_across(plan));
         }
         Ok(Self {
             range,
@@ -268,6 +269,29 @@ impl Mouth {
             directions: [arriving, rotated(arriving, -shut)],
         })
     }
+}
+
+/// Legs that leave the edge at a flatter angle than this make a sliver.
+const FLATTEST_DEG: f64 = 20.0;
+
+/// `leg` is the direction from the tip to the edge, and `arriving` the direction of the edge there.
+fn is_across(leg: Vec2, arriving: Vec2) -> bool {
+    // Negative for a tip outside the panel.
+    leg.cross(arriving) >= FLATTEST_DEG.to_radians().sin()
+}
+
+fn not_across(plan: &DartPlan) -> String {
+    format!(
+        "the tip of dart \"{}\" has to lie inside the panel, across from its place on edge \"{}\"",
+        plan.name, plan.edge
+    )
+}
+
+fn too_wide(plan: &DartPlan) -> String {
+    format!(
+        "dart \"{}\" cannot take {:.0} mm out of edge \"{}\": it is too wide for its depth, or its tip is too far to one side",
+        plan.name, plan.width_mm, plan.edge
+    )
 }
 
 const ACCURACY: f64 = 1e-9;
@@ -285,12 +309,7 @@ fn scale_of(plan: &DartPlan, curve: CubicBez, length: f64) -> Result<f64, String
         let parts = parts(curve, length, std::slice::from_ref(&mouth));
         Ok(length - parts.iter().map(|p| p.arclen(ACCURACY)).sum::<f64>())
     };
-    settle(1.0, plan.width_mm, taken).unwrap_or_else(|| {
-        Err(format!(
-            "dart \"{}\" cannot take {:.0} mm out of edge \"{}\": it is too wide for its depth, or its tip is too far to one side",
-            plan.name, plan.width_mm, plan.edge
-        ))
-    })
+    settle(1.0, plan.width_mm, taken).unwrap_or_else(|| Err(too_wide(plan)))
 }
 
 /// The scale at which `taken` gives what is wanted. `None` when no scale does.
@@ -316,6 +335,78 @@ fn settle(
     None
 }
 
+/// Fails for a dart that reaches from `start` to `end` along an edge when that is over an end, or
+/// into the dart before it, which goes up to `reached`.
+fn check_place(
+    dart: &DartPlan,
+    (start, end): (f64, f64),
+    reached: f64,
+    length: f64,
+) -> Result<(), String> {
+    if start >= reached + ON_LINE_MM && end <= length - ON_LINE_MM {
+        return Ok(());
+    }
+    // The author has not named the other end of a pleat.
+    let what = match &dart.tip {
+        DartTip::Fold(Pleat {
+            partner: Some(p), ..
+        }) if dart.name.strip_suffix("_end") == Some(p) => {
+            format!("the other end of \"{p}\"")
+        }
+        _ => format!("\"{}\"", dart.name),
+    };
+    Err(format!(
+        "{what} does not fit on edge \"{}\": it reaches from {start:.1} to {end:.1} mm of {length:.1} mm, over an end or into the next dart or pleat",
+        dart.edge
+    ))
+}
+
+/// The dart of a line that is straight once the dart is sewn, and the line's two parts.
+///
+/// Closing the dart turns the part beyond it about the tip. It is turned until the ends of the edge
+/// are as far apart as the sewn edge is long. The mouth lies on the straight line between them.
+fn straightened(line: CubicBez, dart: &DartPlan) -> Result<(Vec<Mouth>, Vec<CubicBez>), String> {
+    let (from, to) = (line.p0, line.p3);
+    let length = from.distance(to);
+    let sewn = length - dart.width_mm;
+    let middle = dart.at * length;
+    let range = (middle - dart.width_mm / 2.0, middle + dart.width_mm / 2.0);
+    check_place(dart, range, 0.0, length)?;
+    let along = unit(to - from);
+    let tip = match &dart.tip {
+        DartTip::At(point) => to_kurbo(*point),
+        DartTip::Deep(depth) => from + along * middle - outward(along) * *depth,
+        DartTip::Fold(_) => return Err(format!("pleat \"{}\" has no tip", dart.name)),
+    };
+    let [near, far] = [from, to].map(|end| end - tip);
+    // Negative for a tip outside the panel, which would close in the other direction.
+    let open = near.cross(far).atan2(near.dot(far));
+    if open <= 0.0 {
+        return Err(not_across(dart));
+    }
+    let cos = (near.hypot2() + far.hypot2() - sewn * sewn) / (2.0 * near.hypot() * far.hypot());
+    if cos >= 1.0 {
+        return Err(too_wide(dart));
+    }
+    let shut = open - cos.acos();
+    let closed = tip + rotated(far, -shut);
+    let mouth = from.lerp(closed, range.0 / sewn);
+    let arriving = unit(closed - from);
+    if !is_across(unit(mouth - tip), arriving) {
+        return Err(not_across(dart));
+    }
+    let ends = [mouth, tip + rotated(mouth - tip, shut)];
+    let part = |a: Point, b: Point| CubicBez::new(a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b);
+    let parts = vec![part(from, ends[0]), part(ends[1], to)];
+    let mouth = Mouth {
+        range,
+        tip,
+        ends,
+        directions: [arriving, rotated(arriving, shut)],
+    };
+    Ok((vec![mouth], parts))
+}
+
 /// The darts of one edge, and what is left of the edge around them. Each one gets its own width,
 /// and a last common correction makes the sum exact.
 fn openings(
@@ -335,22 +426,8 @@ fn openings(
             let is_pleat = matches!(dart.tip, DartTip::Fold(_));
             let scale = if is_pleat { 1.0 } else { own * common };
             let mouth = Mouth::new(dart, dart.width_mm * scale, curve, length)?;
-            let (start, end) = mouth.range;
-            if start < reached + ON_LINE_MM || end > length - ON_LINE_MM {
-                // The author has not named the other end of a pleat.
-                let what = match &dart.tip {
-                    DartTip::Fold(Pleat {
-                        partner: Some(p), ..
-                    }) if dart.name.strip_suffix("_end") == Some(p) => {
-                        format!("the other end of \"{p}\"")
-                    }
-                    _ => format!("\"{}\"", dart.name),
-                };
-                return Err(format!(
-                    "{what} does not fit on edge \"{name}\": it reaches from {start:.1} to {end:.1} mm of {length:.1} mm, over an end or into the next dart or pleat"
-                ));
-            }
-            reached = end;
+            check_place(dart, mouth.range, reached, length)?;
+            reached = mouth.range.1;
             mouths.push(mouth);
         }
         Ok(mouths)
@@ -400,7 +477,23 @@ fn split(
     curve: CubicBez,
     darts: &[&DartPlan],
 ) -> Result<(), String> {
-    let (mouths, parts) = openings(name, curve, darts)?;
+    let straight = darts.iter().find(|d| d.is_straight);
+    let (mouths, parts) = match straight {
+        Some(dart) if edge.curve != Curve::Line => {
+            return Err(format!(
+                "dart \"{}\" has straight = True, but edge \"{name}\" is not a line()",
+                dart.name
+            ));
+        }
+        Some(dart) if darts.len() > 1 => {
+            return Err(format!(
+                "dart \"{}\" has straight = True, so it has to be the only dart or pleat on edge \"{name}\"",
+                dart.name
+            ));
+        }
+        Some(dart) => straightened(curve, dart)?,
+        None => openings(name, curve, darts)?,
+    };
     panel.edges.remove(name);
     let mut outline: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -408,9 +501,13 @@ fn split(
     for (i, part) in parts.into_iter().enumerate() {
         let after = darts.get(i).map(|d| &d.name);
         let to = after.map_or_else(|| edge.to.clone(), |dart| format!("{dart}_a"));
-        let curve = Curve::Cubic {
-            control_1: to_model(part.p1),
-            control_2: to_model(part.p2),
+        let curve = if straight.is_some() {
+            Curve::Line
+        } else {
+            Curve::Cubic {
+                control_1: to_model(part.p1),
+                control_2: to_model(part.p2),
+            }
         };
         let part = format!("{name}_{}", i + 1);
         add_edge(panel, &part, Edge { from, to, curve })?;

@@ -209,6 +209,7 @@ pub(crate) enum Item {
         at: Place,
         width_mm: f64,
         tip: DartTip,
+        is_straight: bool,
     },
     /// A pleat of a panel that is being made.
     Pleat {

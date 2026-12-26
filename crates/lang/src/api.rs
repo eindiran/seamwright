@@ -459,6 +459,7 @@ fn dart_plan(panel: &Panel, name: String, value: Value<'_>) -> anyhow::Result<Da
         at,
         width_mm,
         tip,
+        is_straight,
     }) = item.as_deref()
     else {
         return Err(wrong(value, "a dart()")).with_context(|| format!("in dart \"{name}\""));
@@ -470,6 +471,7 @@ fn dart_plan(panel: &Panel, name: String, value: Value<'_>) -> anyhow::Result<Da
         at,
         width_mm: *width_mm,
         tip: tip.clone(),
+        is_straight: *is_straight,
     })
 }
 
@@ -702,6 +704,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] width: Value<'v>,
         #[starlark(require = named)] depth: Option<Value<'v>>,
         #[starlark(require = named, default = NoneOr::None)] tip: NoneOr<Pair<'v>>,
+        #[starlark(require = named, default = false)] straight: bool,
     ) -> anyhow::Result<ItemValue> {
         let positive = |value, what: &str| match length(value, what)? {
             mm if mm > 0.0 => Ok(mm),
@@ -719,6 +722,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             at,
             width_mm,
             tip,
+            is_straight: straight,
         }))
     }
 

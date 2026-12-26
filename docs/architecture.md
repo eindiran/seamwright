@@ -81,6 +81,10 @@ sees it, so checks and the solver have no rules of their own for either.
 
 - A dart is two more edges of the outline, its legs, with a seam between them. The edge it sits on
   is split. `Panel::chains` keeps the author's name for the parts, and messages use it
+- Closing a dart turns its edge by the dart's angle. The edge keeps its ends, its corners, and its
+  place at the dart by default, so the turn stays in it as a curve. With `straight`, the edge moves
+  outward at the dart and the turn goes into the corners. A waist needs the first and a side seam the
+  second, and both are drawn as lines, so the author chooses
 - The cut line across a dart is the image of the edge beside it, mirrored at the leg and at the
   dart's fold line. `Mouth` in `crates/kernel` decides which way the dart is pressed, for the cut
   line and for the instructions: down at a side, and otherwise toward the center

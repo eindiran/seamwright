@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use kurbo::Point;
-use seamwright_kernel::{CutPattern, check, cut_patterns};
+use kurbo::{Affine, Point};
+use seamwright_kernel::{CutPattern, EdgeShape, check, cut_patterns};
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Design, Severity};
 
@@ -236,8 +236,17 @@ fn distance(p: Point, line: &[Point]) -> f64 {
 /// piece under it ends.
 #[test]
 fn a_dart_that_is_folded_shut_ends_flush_with_the_piece() {
+    let slanted = "tip = (12 * cm, 22 * cm)";
+    let straight = BODICE.replace(slanted, &format!("{slanted}, straight = True"));
+    assert_ne!(straight, BODICE);
+    for bodice in [BODICE, &straight] {
+        ends_flush(bodice);
+    }
+}
+
+fn ends_flush(bodice: &str) {
     let design = design(&format!(
-        "{BODICE}
+        "{bodice}
 f = piece('front', panel('front', **half))
 finish([f.waist, f.side, f.armhole, f.shoulder, f.neck, f.center], 'raw', allowance = 1 * cm)
 "
@@ -295,6 +304,71 @@ require('waist', p.waist.length, equals = hypot(1 * cm, 23 * cm) - 3 * cm, withi
 "
     ));
     assert_eq!(codes(&design), []);
+}
+
+/// The sewing line of the side of a panel, 20 cm wide and 30 cm high, with its dart folded shut.
+fn sewn_side(dart: &str) -> [Vec<Point>; 2] {
+    let design = design(&format!(
+        r#"
+p = panel("p", fabric = canvas,
+    points = {{"a": (0 * mm, 0 * mm), "b": (20 * cm, 0 * mm), "c": (20 * cm, 30 * cm), "d": (0 * mm, 30 * cm)}},
+    edges = {{"bottom": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "center": line("d", "a")}},
+    darts = {{"x": dart("side", {dart})}})
+f = piece("f", p)
+plain([f.bottom, f.side, f.top, f.center])
+"#
+    ));
+    assert_eq!(codes(&design), [], "{dart}");
+    let panel = &design.panels["p"];
+    let part = |name: &str| {
+        let shape = EdgeShape::new(panel, &panel.edges[name]);
+        shape.expect("the points of the edge exist").points
+    };
+    let (below, above) = (part("side_1"), part("side_2"));
+    let tip = panel.points["x_tip"];
+    let tip = Point::new(tip.x_mm, tip.y_mm);
+    let legs = [below[below.len() - 1] - tip, above[0] - tip];
+    assert!((legs[0].hypot() - legs[1].hypot()).abs() < 1e-6, "{dart}");
+    let turn = Affine::rotate_about(legs[0].atan2() - legs[1].atan2(), tip);
+    let above: Vec<Point> = above.into_iter().map(|p| turn * p).collect();
+    assert!(below[below.len() - 1].distance(above[0]) < 1e-6, "{dart}");
+    [below, above]
+}
+
+/// How far a line through many points strays from the straight one between its ends.
+fn hollow(line: &[Point]) -> f64 {
+    let ends = [line[0], line[line.len() - 1]];
+    line.iter().map(|p| distance(*p, &ends)).fold(0.0, f64::max)
+}
+
+/// Sewn shut, a dart turns the edge that it sits on. A side seam is sewn to a straight one.
+#[test]
+fn a_side_is_straight_when_sewn_if_its_dart_says_so() {
+    for (dart, wanted) in [
+        (
+            "at = 15 * cm, width = 3 * cm, tip = (10 * cm, 17 * cm)",
+            [135.0, 135.0],
+        ),
+        (
+            "at = 22 * cm, width = 3 * cm, tip = (9 * cm, 21 * cm)",
+            [205.0, 65.0],
+        ),
+        (
+            "at = 40 * pct, width = 2 * cm, depth = 9 * cm",
+            [110.0, 170.0],
+        ),
+    ] {
+        let bent = sewn_side(dart).concat();
+        assert!(hollow(&bent) > 8.0, "{dart}: {:.1} mm", hollow(&bent));
+
+        let parts = sewn_side(&format!("{dart}, straight = True"));
+        let lengths = parts.each_ref().map(|p| p[0].distance(p[p.len() - 1]));
+        for (length, wanted) in lengths.iter().zip(wanted) {
+            assert!((length - wanted).abs() < 1e-6, "{dart}: {lengths:?}");
+        }
+        let off = hollow(&parts.concat());
+        assert!(off < 1e-6, "{dart}: {off} mm");
+    }
 }
 
 /// A band is sewn to a waist with darts from either side of the fabric, as drawn and turned over.
@@ -386,6 +460,22 @@ p = panel("p", fabric = canvas,
             "darts = {'x': dart('top', at = 50 * pct, width = 1 * cm)}",
             "either a depth or a tip",
         ),
+        (
+            "darts = {'x': dart('top', at = 5 * cm, width = 1 * cm, depth = 9 * cm, straight = True), 'y': dart('top', at = 15 * cm, width = 1 * cm, depth = 9 * cm)}",
+            "the only dart or pleat on edge \"top\"",
+        ),
+        (
+            "darts = {'x': dart('top', at = 1 * cm, width = 4 * cm, depth = 9 * cm, straight = True)}",
+            "over an end",
+        ),
+        (
+            "darts = {'x': dart('top', at = 50 * pct, width = 4 * cm, tip = (10 * cm, 40 * cm), straight = True)}",
+            "inside the panel",
+        ),
+        (
+            "darts = {'x': dart('top', at = 15 * cm, width = 9 * cm, tip = (1 * cm, 29 * cm), straight = True)}",
+            "cannot take 90 mm",
+        ),
         ("fold = 'middle'", "no edge \"middle\""),
         ("fold = 'top'", "along the grain"),
         (
@@ -396,6 +486,14 @@ p = panel("p", fabric = canvas,
         let error = evaluate("test.star", &square(extra)).unwrap_err();
         assert!(error.message.contains(wanted), "{extra}: {}", error.message);
     }
+    let on_a_curve = BODICE.replace(
+        "\"side\", at = 14 * cm",
+        "\"armhole\", straight = True, at = 9 * cm",
+    );
+    let source = format!("{RECTANGLES}{on_a_curve}\npanel('front', **half)\n");
+    let error = evaluate("test.star", &source).unwrap_err();
+    let wanted = "edge \"armhole\" is not a line()";
+    assert!(error.message.contains(wanted), "{}", error.message);
 }
 
 /// Both layers of a side seam are listed from the hem, on the left half and on the right one. A

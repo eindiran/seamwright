@@ -99,17 +99,19 @@ other half of a left and right pair. Seams and steps use the edges of pieces:
 ```python
 front_shape = panel(..., darts = {
     "waist_dart": dart("waist", at = 45 * pct, width = 25 * mm, depth = 9 * cm),
-    "bust": dart("side", at = 14 * cm, width = 3 * cm, tip = (12 * cm, 22 * cm)),
+    "bust": dart("side", at = 14 * cm, width = 3 * cm, tip = (12 * cm, 22 * cm), straight = True),
 })
 ```
 
 - Draw the edge as one line, as if there were no dart. `at` is the dart's middle on it, as a
   length or a fraction from the edge's first point. `depth` goes square into the panel
-- Sewn, the dart makes the edge shorter by `width`. `front.waist` is the sewn edge without the
-  dart: its `length`, `part()`, seams, and finishes leave the dart out
-- The legs, the cut line, and the edge on both sides are trued for the sewn dart, which bends a straight
-  edge by some millimeters. The steps are yours to write: `[sew(d) for d in front.darts]`
-- A dart has one tip. For a dart with two, split the panel at its widest place
+- `front.waist` is the sewn edge, shorter by `width`. Its `length`, `part()`, and seams skip the dart
+- The edge is trued into one smooth curve over the sewn dart. That suits a waist, but it leaves a
+  straight side seam hollow by 1 to 2 cm
+- `straight = True` is for a side seam: a `line()` with one dart is straight when sewn. The piece gets
+  wider at the dart by about as much, and the corners at both ends of the edge open by some degrees
+- A dart has one tip. For a dart with two, split the panel at its widest place. Write the steps
+  yourself: `[sew(d) for d in front.darts]`
 
 ### Pleats
 
@@ -198,13 +200,12 @@ turned, and everything has to end as one thing: one file is one product.
 ## Requirements
 
 State what the user asked for, measured on the edges. Do not repeat the formula that drew them.
+`within` is the allowed miss: 0.5 mm, 0.5 degrees, or 0.001 for a plain number by default.
 
 ```python
 require("finished height", front.right.length, equals = height)
 require("room for a hand", total_length([front.top, back.top]), at_least = 20 * cm)
 ```
-
-`within` is the allowed miss: 0.5 mm, 0.5 degrees, or 0.001 for a plain number by default.
 
 ## Numbers to solve for
 
@@ -232,10 +233,9 @@ prefer("an easy sleeve", cap, equals = 14 * cm)
 
 ### Smooth lines across a seam
 
-`front.corner("tip")` is the angle inside a panel at one of its points. Two panels make a smooth
-line across the seam between them when their corners add up to 180 degrees: require
-`front.corner("tip") + back.corner("tip")` to equal `180 * deg`, and put the first control point of
-each curve square to the seam.
+`front.corner("tip")` is the angle inside a panel at one of its points. For a smooth line across the
+seam between two panels, require `front.corner("tip") + back.corner("tip")` to equal `180 * deg`, and
+put the first control point of each curve square to the seam.
 
 ## What the checks do not know
 
