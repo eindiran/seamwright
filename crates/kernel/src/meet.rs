@@ -6,11 +6,13 @@
 use std::collections::BTreeSet;
 
 use kurbo::Point;
-use seamwright_model::{Code, Design, Diagnostic, EdgeRun, Kind, Panel, Seam};
+use seamwright_model::{
+    Code, Design, Diagnostic, EdgeRun, Face, Kind, Layer, Panel, Seam, Severity,
+};
 
 use crate::cut::bounds;
 use crate::fit;
-use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
+use crate::path::{Leg, Path, SAME_PLACE_MM, paths, run_names};
 
 /// A place on an edge of a piece, as a fraction of the edge from its first point.
 #[derive(Debug, Clone)]
@@ -72,7 +74,7 @@ pub(crate) struct Stretch<'a> {
     pub ends: [Vec<Place<'a>>; 2],
 }
 
-fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<'a>> {
+pub(crate) fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<'a>> {
     let paths = paths(design, seam);
     let length = paths.first().map_or(0.0, |p| p.length_mm);
     let mut stops: Vec<f64> = paths
@@ -170,7 +172,13 @@ pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
     let mut found = jumps(design, &all);
     found.extend(loose_joints(design));
     found.extend(uneven_pairs(design, &all));
-    found.extend(fit::check(design, &all));
+    // An edge that is listed in the wrong place tears corners apart as well.
+    if !found
+        .iter()
+        .any(|d| d.code == Code::LooseJoint && d.severity == Severity::Error)
+    {
+        found.extend(fit::check(design, &all));
+    }
     found
 }
 
@@ -271,6 +279,39 @@ fn is_sewn(design: &Design, a: &Place, b: &Place) -> bool {
 
 const LISTING: &str = "list the edges in the order in which the seam passes them, with every layer from the same end. Right sides together, a second copy of a piece runs the other way around, so its edges are listed in reverse, unless it is cut with mirrored = True";
 
+/// What to write instead, for a layer whose edges are listed the wrong way around for the side that
+/// it lies on.
+fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Option<String> {
+    let name = |leg: &Leg, at: f64| Place::new(leg, at).name(design);
+    let (first, last) = (path.legs.first()?, path.legs.last()?);
+    let is_joined = |pair: &[Leg]| {
+        pair[0].run.piece == pair[1].run.piece
+            && name(&pair[0], pair[0].begin) == name(&pair[1], pair[1].end)
+    };
+    if !path.legs.windows(2).all(is_joined) {
+        return None;
+    }
+    let mut runs: Vec<EdgeRun> = path.legs.iter().map(|l| l.run.clone()).collect();
+    // Around the whole piece, the first edge can stay the first.
+    let is_ring = name(first, first.end) == name(last, last.begin);
+    runs[usize::from(is_ring)..].reverse();
+    let names = run_names(design, &runs).join(", ");
+    let (side, other) = match layer.face {
+        Face::Up => ("up", "down"),
+        Face::Down => ("down", "up"),
+    };
+    // The backing under a binding shows its right side.
+    let or = if seam.is_edge_bound() {
+        String::new()
+    } else {
+        format!(", or say layer([...], face = \"{other}\") if it lies the other way")
+    };
+    Some(format!(
+        "\"{}\" lies with its right side {side}, where its edges run the other way around. List them as [{names}]{or}",
+        first.run.piece
+    ))
+}
+
 /// Edges that follow each other in a layer have to be joined where they meet.
 fn loose_joints(design: &Design) -> Vec<Diagnostic> {
     let mut found = Vec::new();
@@ -280,8 +321,9 @@ fn loose_joints(design: &Design) -> Vec<Diagnostic> {
         }
         let others = design.seams.iter().filter(|(n, _)| *n != name);
         let groups = joined_by(design, others.map(|(n, s)| (n.as_str(), s)));
-        for path in paths(design, seam) {
-            for (here, there, end, start) in joints(design, &path) {
+        for (path, layer) in paths(design, seam).iter().zip(&seam.layers) {
+            let around = listed_around(design, seam, layer, path);
+            for (here, there, end, start) in joints(design, path) {
                 if end == start || groups.has_both(&end, &start) {
                     continue;
                 }
@@ -297,9 +339,13 @@ fn loose_joints(design: &Design) -> Vec<Diagnostic> {
                 };
                 found.push(
                     problem
-                        .with_help(LISTING)
+                        .with_help(around.as_deref().unwrap_or(LISTING))
                         .at(design.source(Kind::Seam, name)),
                 );
+                // The rest of the list is wrong in the same way.
+                if around.is_some() {
+                    break;
+                }
             }
         }
     }

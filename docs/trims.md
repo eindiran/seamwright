@@ -40,8 +40,9 @@ attach(webbing.start, to = front, at = "strap")
 steps(belt.steps)
 ```
 
-The marks for a caught strap are added to every layer. `caught` works in a `"bound"` seam too, as for
-the loop of a pot holder. Add bought buckles, rings, and snaps with `buy()`.
+Cords and elastics can be `caught` too, such as the ear loops of a mask. The marks are added to every
+layer. In a `"bound"` seam, `caught` makes the loop of a pot holder, on a side or at a corner. Add
+bought buckles, rings, and snaps with `buy()`.
 
 ## Cords and elastic in a tunnel
 
@@ -55,17 +56,34 @@ steps([work([front.top, back.top]), thread(waist, through = [front.top, back.top
 ```
 
 The hem is the tunnel, and has to be deep enough for all that goes through it. An elastic is shorter
-than its tunnel, and gathers it. Around a tube there is no way in: end a side seam below the hem, or
-say in the `note` where the gap or the eyelets are.
+than its tunnel, usually 75 to 95 percent of it, and gathers it. Around a tube there is no way in:
 
-## Piping
+- End a side seam below the hem
+- Or leave a gap in a side seam where the hem is: with a hem 2 cm deep at the end of a seam of 20 cm,
+  `opening = (91 * pct, 99 * pct), open_for = "the cord"`
+- Or say in the `note` where the gap or the eyelets are
 
-Cut a strip as a piece, and make it the middle layer of the seam. Draw it at its folded width:
+For a shell and a lining in one hem, put the edges of both into `hem()`, one `work()`, and
+`through`, and say in the note of `work()` that both are folded toward the lining. A tunnel between
+two rows of stitching, away from the edge, is not modeled: draw the rows as `marks`, put the cord on
+the list with `buy()`, and write the steps with `manual()`.
+
+## Piping and binding
+
+Cut a piping strip as a piece, and make it the middle layer of the seam. Its width reaches from the
+seam around the cord to its other cut edge, so draw it as wide as the way around the cord plus one
+allowance:
 
 ```python
+wide = 3.1416 * 5 * mm + 10 * mm      # for a cord of 5 mm
+finish(piping.other, "raw", allowance = 0 * mm)
 seam("edge", top.edge, layer(piping.long, face = "up"), base.edge, allowance = 10 * mm)
-steps([manual("Fold the bias strip around the cord, and baste close to it"), sew("edge")])
+steps([manual("Fold the strip around the cord, wrong sides together, and baste close to it"), sew("edge")])
 ```
+
+Around a corner, the strip has to be cut on the bias: draw it at 45 degrees. Binding is on the
+shopping list by its length. To cut it from your own fabric, add a `strap()` of that length and a
+`manual()` step, or a piece on the bias.
 
 ## Bows
 
@@ -97,5 +115,5 @@ piece of foam, use `buy()` and a `manual()` step.
 
 ## Things to buy
 
-`buy("zip, 40 cm", count = 1)` and `buy("lace", length = 1.5 * m)` add to the shopping list. Bought
-straps and cords, stuffing, and binding are on it by themselves.
+`buy("snap", count = 1)` and `buy("lace", length = 1.5 * m)` add to the shopping list. Bought straps
+and cords, zips, stuffing, and binding are on it by themselves.

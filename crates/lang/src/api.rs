@@ -504,6 +504,7 @@ fn sewn_shut(piece: &str, dart: &Dart) -> Seam {
         },
         layers: vec![layer(&legs[0], Face::Up), layer(&legs[1], Face::Down)],
         opening: None,
+        open_for: None,
         caught: Vec::new(),
     }
 }
@@ -925,6 +926,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] allowance: Option<Value<'v>>,
         #[starlark(require = named, default = "plain")] kind: &str,
         #[starlark(require = named, default = NoneOr::None)] opening: NoneOr<Pair<'v>>,
+        #[starlark(require = named)] open_for: Option<String>,
         #[starlark(require = named, default = UnpackListOrTuple::default())]
         caught: UnpackListOrTuple<Pair<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
@@ -934,6 +936,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             layers: layers.items,
             allowance_mm: allowance.map(self::allowance).transpose()?,
             opening: opening.into_option(),
+            open_for,
             caught: caught.items,
         };
         let seam = edit(eval, |design, _| written.into_seam(design))

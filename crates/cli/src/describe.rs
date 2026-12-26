@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use seamwright_kernel::{
-    LayerLength, Pressed, bends, edge_names, finished_length_mm, layer_lengths, pressed, run_names,
-    seam_ends, seam_letters, worked_on,
+    LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm, is_folded_late,
+    layer_lengths, pressed, run_names, seam_ends, seam_letters, tunnel_length_mm, worked_on,
 };
 use seamwright_model::{
     Attached, Bow, Caught, Construction, Design, EdgeName, Face, Finish, Layer, Made, Operation,
@@ -55,7 +55,7 @@ fn sew_dart(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
     )
 }
 
-fn fold_pleat(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
+fn fold_pleat(design: &Design, name: &str, letter: &str, seam: &Seam, is_late: bool) -> String {
     let run = &seam.layers[0].runs[0];
     let depth = layer_lengths(design, seam)
         .first()
@@ -73,8 +73,16 @@ fn fold_pleat(design: &Design, name: &str, letter: &str, seam: &Seam) -> String 
     } else {
         "along the edge"
     };
+    let (layers, hold) = if is_late {
+        (
+            " and the layers sewn to it as one",
+            format!("stitch it down {ends}, close to the edge"),
+        )
+    } else {
+        ("", format!("baste it {ends} inside the allowance"))
+    };
     format!(
-        "Fold pleat {letter} ({name}): fold {} along the fold line, lay the fold onto the dotted line that the arrow points to, and baste it {ends} inside the allowance. It takes up {}",
+        "Fold pleat {letter} ({name}): fold {}{layers} along the fold line, lay the fold onto the dotted line that the arrow points to, and {hold}. It takes up {}",
         run.piece,
         length(2.0 * depth)
     )
@@ -124,6 +132,7 @@ fn lay(design: &Design, seam: &Seam) -> String {
         [Face::Up, Face::Down] if seam.kind == SeamKind::French => layers.join(" to "),
         [Face::Up, Face::Down] => format!("{}, right sides together", layers.join(" to ")),
         [Face::Up, Face::Up] => format!("{}, both right sides up", layers.join(" to ")),
+        [Face::Down, Face::Up] => format!("{}, wrong sides together", layers.join(" to ")),
         _ => {
             let side = |layer: &Layer| {
                 let panel = design.panel_of(&layer.runs[0].piece);
@@ -173,10 +182,8 @@ fn sides_after_turning(seam: &Seam) -> Option<String> {
 }
 
 fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
-    match seam.kind {
-        SeamKind::Dart => return sew_dart(design, name, letter, seam),
-        SeamKind::Pleat => return fold_pleat(design, name, letter, seam),
-        _ => {}
+    if seam.kind == SeamKind::Dart {
+        return sew_dart(design, name, letter, seam);
     }
     let mut widths: Vec<String> = seam.layers.iter().map(|l| length(l.allowance_mm)).collect();
     widths.dedup();
@@ -184,8 +191,7 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
     let total = layer_lengths(design, seam)
         .first()
         .map_or(0.0, |l| l.first_mm);
-    let is_edge_bound =
-        seam.kind == SeamKind::Bound && seam.layers.iter().all(|l| l.allowance_mm <= 0.0);
+    let is_edge_bound = seam.is_edge_bound();
     let what = lay(design, seam);
     let how = match seam.kind {
         SeamKind::French => format!(
@@ -226,28 +232,21 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
     }
     sentences.extend(caught(design, seam, total));
     if let Some((start, end)) = seam.opening {
-        // From the end that is nearer to the opening.
-        let is_from_end = 1.0 - end < start;
-        let (from, to) = if is_from_end {
-            (1.0 - end, 1.0 - start)
-        } else {
-            (start, end)
-        };
-        let (from, to) = (from * total, to * total);
+        let (from, to, origin) = nearer_end(design, seam, total, start, end);
         sentences.push(if from < 0.5 {
-            format!(
-                "Leave it open for the first {} from {}",
-                rounded(to),
-                origin(design, seam, is_from_end)
-            )
+            format!("Leave it open for the first {} from {origin}", rounded(to))
         } else {
             format!(
-                "Leave it open between the notches at {} and {} from {}",
+                "Leave it open between the notches at {} and {} from {origin}",
                 rounded(from),
-                rounded(to),
-                origin(design, seam, is_from_end)
+                rounded(to)
             )
         });
+        if let Some(why) = &seam.open_for {
+            sentences.push(format!(
+                "It stays open for {why}: press the allowance back there, and stitch around the gap"
+            ));
+        }
     }
     sentences.extend(sides_after_turning(seam));
     let bends = bends(design, seam);
@@ -280,6 +279,34 @@ fn origin(design: &Design, seam: &Seam, is_last: bool) -> String {
     }
 }
 
+/// A part of a seam in millimeters from the nearer end of its edge, and that end in words. A part that
+/// goes on over a corner is measured from the nearer end of the seam.
+fn nearer_end(
+    design: &Design,
+    seam: &Seam,
+    total: f64,
+    start: f64,
+    end: f64,
+) -> (f64, f64, String) {
+    let edge = edge_around(design, seam, start)
+        .filter(|([_, stop], ends)| end <= stop + 1e-9 && ends.iter().all(|e| e.is_at_corner));
+    let [first, last] = edge.as_ref().map_or([0.0, 1.0], |(range, _)| *range);
+    let is_from_end = last - end < start - first;
+    let (from, to) = if is_from_end {
+        (last - end, last - start)
+    } else {
+        (start - first, end - first)
+    };
+    let origin = edge.map_or_else(
+        || origin(design, seam, is_from_end),
+        |(_, ends)| {
+            let end = &ends[usize::from(is_from_end)];
+            format!("the {} end of {}", end.side, end.edge)
+        },
+    );
+    (from * total, to * total, origin)
+}
+
 /// The straps that lie between the layers.
 fn caught(design: &Design, seam: &Seam, total: f64) -> Vec<String> {
     let mut out = Vec::new();
@@ -295,16 +322,15 @@ fn caught(design: &Design, seam: &Seam, total: f64) -> Vec<String> {
         } else {
             format!("the {} of {}", caught.end.edge(), caught.trim)
         };
-        let is_from_end = caught.at > 0.5;
-        let at = if is_from_end {
-            1.0 - caught.at
+        let (at, _, origin) = nearer_end(design, seam, total, caught.at, caught.at);
+        let after = if seam.is_edge_bound() {
+            ". Once bound, fold it outward and stitch it to the binding"
         } else {
-            caught.at
+            ""
         };
         out.push(format!(
-            "Catch {what} between the layers, with its middle {} from {} and the rest of it lying inward",
-            rounded(at * total),
-            origin(design, seam, is_from_end)
+            "Catch {what} between the layers, with its middle {} from {origin} and the rest of it lying inward{after}",
+            rounded(at)
         ));
     }
     out
@@ -405,7 +431,7 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
         Operation::Thread { trim, through } => {
             let name = edge_names(design, through).join(" + ");
             let (tunnel, trim_mm) = (
-                finished_length_mm(design, through),
+                tunnel_length_mm(design, through),
                 design.trims[trim].length_mm,
             );
             let gathers = if trim_mm < tunnel {
@@ -435,6 +461,13 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
 
 fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String {
     match &design.steps[i].operation {
+        Operation::Sew { seam } if design.seams[seam].kind == SeamKind::Pleat => fold_pleat(
+            design,
+            seam,
+            &letters[seam],
+            &design.seams[seam],
+            is_folded_late(design, i),
+        ),
         Operation::Sew { seam } => sew(design, seam, &letters[seam], &design.seams[seam]),
         Operation::Close { seam } => {
             format!("Sew the opening of seam {} ({seam}) shut", letters[seam])
@@ -473,13 +506,14 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             let finish = |e: &EdgeName| design.pieces[&e.piece].finishes.get(&e.edge);
             match edges.first().and_then(finish) {
                 Some(Finish::Hem { depth_mm, folds }) => format!(
-                    "Hem {name}: fold {} to the wrong side {}, and stitch",
+                    "Hem {name}: fold {} to the wrong side {}, and stitch{}",
                     length(*depth_mm),
                     match folds {
                         1 => "once".to_owned(),
                         2 => "twice".to_owned(),
                         n => format!("{n} times"),
-                    }
+                    },
+                    pulled_through(design, i, edges)
                 ),
                 Some(Finish::Serged { .. }) => format!("Serge {name}"),
                 Some(Finish::Bound) => {
@@ -493,6 +527,20 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
         }
         _ => String::new(),
     }
+}
+
+/// What later steps pull through a hem, so that the way in is not sewn shut.
+fn pulled_through(design: &Design, step: usize, hem: &[EdgeName]) -> String {
+    let later = design.steps.iter().enumerate().skip(step + 1);
+    let threads = later.filter_map(|(i, s)| match &s.operation {
+        Operation::Thread { trim, through } if through.iter().any(|e| hem.contains(e)) => {
+            let note = s.note.as_ref().map(|n| n.trim_end_matches('.'));
+            let how = note.map_or(String::new(), |n| format!(", {n}"));
+            Some(format!(". Step {} pulls {trim} through it{how}", i + 1))
+        }
+        _ => None,
+    });
+    threads.collect()
 }
 
 fn capitalized(text: &str) -> String {

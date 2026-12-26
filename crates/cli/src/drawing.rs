@@ -363,10 +363,10 @@ impl Sketch<'_> {
 
     /// A text in a box beside a line, on the side that `inward` points to.
     fn beside(&mut self, on_line: Point, inward: Vec2, role: Role, text: &str) {
-        self.beside_if(on_line, inward, role, text, false);
+        let _ = self.beside_if(on_line, inward, role, text, false); // Always drawn.
     }
 
-    /// The same, for a text that can be left out where there is no room for it.
+    /// The same, for a text that can be left out where there is no room for it. False when it is.
     fn beside_if(
         &mut self,
         on_line: Point,
@@ -374,35 +374,56 @@ impl Sketch<'_> {
         role: Role,
         text: &str,
         can_be_left_out: bool,
-    ) {
-        let (style, class) = match role {
-            Role::Letter => (&self.look.style.boxes.letter, "letter"),
-            _ => (&self.look.style.boxes.note, "note"),
-        };
+    ) -> bool {
         let (size, angle, reach) = self.box_beside(inward, role, text);
         let (width, height) = (size.x, size.y);
-        let capital = self.look.capital(role);
         // Beside the line, or as little as possible along it or away from it to a free place.
         let first = on_line + inward * reach;
         let along = inward.turn_90();
-        let step = 0.5 * (width * along.x.abs() + height * along.y.abs()).max(height);
-        let mut places = vec![(0.0, first)];
+        // In small steps, as a narrow space can be missed, and up to where the next text lies clear.
+        let level = Vec2::from_angle(angle);
+        let extent = width * along.dot(level).abs() + height * along.cross(level).abs();
+        let step = 0.5 * height;
+        let shifts = std::iter::successors(Some(0.0), |s| Some(s + step));
+        let shifts: Vec<f64> = shifts.take_while(|s| *s <= 2.0 * extent + step).collect();
+        let mut places = Vec::new();
         for away in [0.0, 1.0, 2.0, 3.0] {
-            for shift in [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0] {
-                let place = first + along * (shift * step) + inward * (away * height);
-                places.push((f64::abs(shift) + 1.5 * away, place));
+            for shift in shifts.iter().flat_map(|s| [*s, -*s]) {
+                let place = first + along * shift + inward * (away * height);
+                places.push((shift.abs() + 1.5 * away * height, place));
             }
         }
         places.sort_by(|a, b| a.0.total_cmp(&b.0));
         let is_free = |(_, center): &&(f64, Point)| self.room.has_room(*center, size, angle);
+        let hides_no_text =
+            |(_, center): &&(f64, Point)| self.room.covers_no_box(*center, size, angle);
         let center = match places.iter().find(is_free) {
             Some((_, place)) => *place,
             // On a narrow piece, a name would only hide the lines.
-            None if can_be_left_out => return,
-            None => first,
+            None if can_be_left_out => return false,
+            None => places.iter().find(hides_no_text).map_or(first, |p| p.1),
+        };
+        self.put(center, size, angle, role, text);
+        true
+    }
+
+    /// A text that goes on from the end of a mark, where there is room for it.
+    fn ahead(&mut self, end: Point, inward: Vec2, role: Role, text: &str) {
+        let (size, _, _) = self.box_beside(inward, role, text);
+        let center = end + inward * (size.x / 2.0 + 0.4 * self.look.capital(role));
+        let angle = readable(inward);
+        if self.room.has_room(center, size, angle) {
+            self.put(center, size, angle, role, text);
+        }
+    }
+
+    fn put(&mut self, center: Point, size: Vec2, angle: f64, role: Role, text: &str) {
+        let (style, class) = match role {
+            Role::Letter => (&self.look.style.boxes.letter, "letter"),
+            _ => (&self.look.style.boxes.note, "note"),
         };
         self.out.boxed(center, size, angle, style, class);
-        let baseline = center - Vec2::from_angle(angle).turn_90() * (capital / 2.0);
+        let baseline = center - Vec2::from_angle(angle).turn_90() * (self.look.capital(role) / 2.0);
         self.out
             .text(self.look, role, baseline, Anchor::Middle, angle, text);
         self.room.fill(center, size, angle);
@@ -539,7 +560,10 @@ impl Sketch<'_> {
     fn mark_names(&mut self, pattern: &CutPattern) {
         let arm = self.look.style.text.note.size;
         for strap in &pattern.caught {
-            self.beside_if(strap.foot, strap.inward, Role::Note, &strap.name, true);
+            let (foot, inward) = (strap.foot, strap.inward);
+            if !self.beside_if(foot, inward, Role::Note, &strap.name, true) {
+                self.ahead(foot, inward, Role::Note, &strap.name);
+            }
         }
         for (name, mark) in &pattern.marks {
             if let [place] = mark[..] {

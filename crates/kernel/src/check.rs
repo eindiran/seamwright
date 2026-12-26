@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
 use seamwright_model::{
-    Code, Design, Diagnostic, EdgeName, Kind, Piece, Relation, Requirement, SeamKind,
+    Code, Design, Diagnostic, EdgeName, Kind, Panel, Piece, Relation, Requirement, SeamKind,
 };
 
 use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, used_materials};
 use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
-use crate::path::{LayerLength, edge_names, layer_lengths, run_names};
+use crate::path::{LayerLength, edge_names, layer_lengths, pleats_across, run_names};
 use crate::trims;
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
@@ -46,6 +46,21 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found
 }
 
+/// The dart with a leg through a place.
+fn dart_near(panel: &Panel, place: Point) -> Option<&str> {
+    let is_on = |leg: &String| {
+        let shape = panel.edges.get(leg).and_then(|e| EdgeShape::new(panel, e));
+        shape.is_some_and(|s| {
+            let (from, to) = (s.points[0], s.points[s.points.len() - 1]);
+            let square = (to - from).cross(place - from).abs() / from.distance(to).max(1e-9);
+            square < 1.0 && place.distance(from.midpoint(to)) <= from.distance(to) / 2.0 + 1.0
+        })
+    };
+    let mut darts = panel.darts.iter();
+    let (name, _) = darts.find(|(_, dart)| dart.legs.iter().any(is_on))?;
+    Some(name)
+}
+
 fn outlines(design: &Design) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for (name, panel) in &design.panels {
@@ -67,7 +82,13 @@ fn outlines(design: &Design) -> Vec<Diagnostic> {
                 "panel \"{name}\" crosses its own outline near ({:.1} mm, {:.1} mm)",
                 p.x, p.y
             );
-            found.push(Diagnostic::error(Code::CrossedOutline, message).at(at));
+            let error = Diagnostic::error(Code::CrossedOutline, message).at(at);
+            found.push(match dart_near(panel, p) {
+                Some(dart) => error.with_help(format!(
+                    "\"{dart}\" reaches across the panel there: make it less deep, or move its tip"
+                )),
+                None => error,
+            });
         } else if signed_area(&line) <= 0.0 {
             let message = format!("the outline of panel \"{name}\" runs clockwise");
             found.push(
@@ -177,11 +198,21 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                 layer + 1,
                 run_names(design, runs).join(" + "),
             );
-            let help = format!(
-                "change a panel by {:.1} mm, or give the layer ease = {:.1} * pct if the difference is meant to be eased in",
-                (actual_mm - wanted_mm).abs(),
-                (actual_mm / first_mm - 1.0) * 100.0
-            );
+            let pleats = [0, layer].map(|i| pleats_across(design, seam, i));
+            let help = if pleats[0] == pleats[1] {
+                format!(
+                    "change a panel by {:.1} mm, or give the layer ease = {:.1} * pct if the difference is meant to be eased in",
+                    (actual_mm - wanted_mm).abs(),
+                    (actual_mm / first_mm - 1.0) * 100.0
+                )
+            } else {
+                format!(
+                    "layer 1 has {} darts or pleats along the seam, and layer {} has {}",
+                    pleats[0],
+                    layer + 1,
+                    pleats[1]
+                )
+            };
             found.push(
                 Diagnostic::error(Code::SeamLength, message)
                     .with_help(help)
@@ -245,9 +276,14 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
                 "{gap:.1} mm of {} is in no seam and has no finish, so its allowance is not known",
                 edge_names(design, &edges).join(" + ")
             );
+            let help = if design.is_strap(name) {
+                "catch the end in a seam, or give the strap ends = \"square\", which are sewn shut"
+            } else {
+                "add the edge to a seam, or give it a hem() or finish()"
+            };
             found.push(
                 Diagnostic::error(Code::UnfinishedEdge, message)
-                    .with_help("add the edge to a seam, or give it a hem() or finish()")
+                    .with_help(help)
                     .at(at.clone()),
             );
         }

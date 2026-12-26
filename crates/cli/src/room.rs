@@ -75,6 +75,12 @@ impl Room {
         }
     }
 
+    /// True when a turned box on the piece covers lines at most, and no other box.
+    pub fn covers_no_box(&self, center: Point, size: Vec2, angle: f64) -> bool {
+        let area = around(center, size, angle);
+        is_inside(&self.outline, center) && !self.boxes.iter().any(|b| b.overlaps(area))
+    }
+
     /// Takes the space of a line.
     pub fn block(&mut self, line: &[Point]) {
         self.lines.extend(line.windows(2).map(|w| (w[0], w[1])));

@@ -81,9 +81,17 @@ pub struct Seam {
     pub caught: Vec<Caught>,
     /// Fractions of the seam left unsewn, for turning the work right side out.
     pub opening: Option<(f64, f64)>,
+    /// What the opening is for when it stays, such as "the cord".
+    pub open_for: Option<String>,
 }
 
 impl Seam {
+    /// True when a binding goes around the cut edges of all layers, which then have no allowance.
+    #[must_use]
+    pub fn is_edge_bound(&self) -> bool {
+        self.kind == SeamKind::Bound && self.layers.iter().all(|l| l.allowance_mm <= 0.0)
+    }
+
     /// True when the seam follows a layer's runs from the edge's `to` point toward its `from`
     /// point. The first layer is 0.
     #[must_use]

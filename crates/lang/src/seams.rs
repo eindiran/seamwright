@@ -28,6 +28,7 @@ pub(crate) struct Written<'v> {
     pub layers: Vec<Value<'v>>,
     pub allowance_mm: Option<f64>,
     pub opening: Option<(Value<'v>, Value<'v>)>,
+    pub open_for: Option<String>,
     pub caught: Vec<(Value<'v>, Value<'v>)>,
 }
 
@@ -38,6 +39,19 @@ impl Written<'_> {
         let mut layers: Vec<WrittenLayer> = layers
             .map(|(i, value)| WrittenLayer::new(value, i, kind, self.allowance_mm))
             .collect::<anyhow::Result<_>>()?;
+        // A binding goes around the outside of the finished work, with the backing below.
+        if kind == SeamKind::Bound && layers.iter().all(|l| l.allowance_mm <= 0.0) {
+            for (i, layer) in layers
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, l)| !l.is_face_given)
+            {
+                layer.face = if i == 0 { Face::Down } else { Face::Up };
+            }
+        }
+        if self.open_for.is_some() && self.opening.is_none() {
+            bail!("open_for says why an opening stays open, but the seam has no opening");
+        }
         let total: f64 = layers
             .first()
             .map_or(0.0, |l| l.edges.iter().map(EdgeRef::length_mm).sum());
@@ -81,6 +95,7 @@ impl Written<'_> {
             kind,
             layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
             opening,
+            open_for: self.open_for,
             caught,
         })
     }
@@ -127,6 +142,7 @@ fn runs(edge: EdgeRef, is_reversed: impl Fn(bool) -> bool) -> Vec<EdgeRun> {
 struct WrittenLayer {
     edges: Vec<EdgeRef>,
     face: Face,
+    is_face_given: bool,
     ease: f64,
     allowance_mm: f64,
 }
@@ -152,6 +168,7 @@ impl WrittenLayer {
             .context("give the seam an allowance, such as allowance = 10 * mm")?;
         Ok(Self {
             edges,
+            is_face_given: face.is_some(),
             // Right sides together, unless the author says otherwise. A lapped seam is sewn from
             // the right side, with every layer facing up.
             face: face.unwrap_or(match (index, kind) {

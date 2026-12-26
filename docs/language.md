@@ -116,7 +116,8 @@ front_shape = panel(..., darts = {
 `pleats = {"p1": pleat("right", at = 4 * cm, depth = 12 * mm, to = "left", toward = "down")}` works
 like `darts`. `depth` is from the visible fold to the hidden one, so the edge gets shorter by twice
 as much: draw the panel at its flat size. `toward` is where the visible fold points, as drawn. With
-`to`, the folds run across to that edge. `[sew(p) for p in front.pleats]` are its steps.
+`to`, the folds run across to that edge. `[sew(p) for p in front.pleats]` are its steps. They come
+before a seam across the pleats, or after it when all of its layers are pleated alike.
 
 ### Cutting on a fold
 
@@ -143,23 +144,24 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
 - A layer is an edge, or a list of edges that follow each other along the seam. List every
   layer **from the same end** of the seam: the first edges of all layers meet
 - A seam that crosses other seams passes through several pieces. For an armhole, start at the
-  underarm and list both layers from there: `[back.armhole, front.armhole]` over the shoulder,
-  and `[sleeve.cap_back, sleeve.cap_front]` over the peak. The other armhole then starts with
-  the front, because its sleeve is mirrored
+  underarm: `[back.armhole, front.armhole]` over the shoulder, and `[sleeve.cap_back,
+  sleeve.cap_front]` over the peak. The other armhole starts with the front: its sleeve is mirrored
 - The first layer lies right side up, and the others right side down: right sides together. The
-  right edge of one piece then meets the left edge of another copy that is not mirrored, and the
-  other half of a shape that is not symmetric has to be mirrored. Say `layer(edge, face = "up")`
-  for a layer that lies the other way, such as a flap that is turned already
+  right edge of one piece then meets the left edge of another copy that is not mirrored. A lining or
+  other half of a shape that is not symmetric has to be the mirrored one. Say
+  `layer(edge, face = "up")` for a layer that lies the other way, such as a flap that is turned
 - Layers have to be equally long. `ease = 4 * pct` makes a layer 4 percent longer than the first
 - An edge that meets different pieces along its length needs a seam for each `part()`
 - `opening` is the part left unsewn, for turning or for a zip, as fractions of the whole seam. They
-  count from the first point of the first edge that you list, or from where a list of edges starts
+  count from the first point of the first edge that you list, or from where a list of edges starts,
+  with darts and pleats folded. `open_for = "the cord"` says why one is never closed
 - `kind` is `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`, and changes the
-  instructions. Layers of a lapped seam all lie right side up unless you say otherwise. For a
-  quilt or a pot holder, make every layer a layer of one `"bound"` seam with `allowance = 0 * mm`
-- Notches are added by themselves: along long seams, at the ends of an opening, where a seam
-  starts or stops inside an edge, and where a crossing seam meets a smooth edge, such as the peak
-  of a sleeve
+  instructions. Layers of a lapped seam all lie right side up unless you say otherwise
+- For a quilt or a pot holder, make every layer a layer of one `"bound"` seam with
+  `allowance = 0 * mm`. The backing comes first and lies right side down, so its edges run the other
+  way: `[back.bottom, back.left, back.top, back.right]` on `[front.bottom, front.right, ...]`
+- Notches are added by themselves: along long seams, at the ends of an opening, and where a seam
+  starts, stops, or is crossed on a smooth edge
 
 Every edge of every piece needs a seam or a finish:
 
@@ -169,8 +171,7 @@ finish(strap.end, "raw", allowance = 5 * mm)      # or "serged", "bound"
 ```
 
 A hem adds `depth * folds` of fabric outside the drawn edge, which is where the last fold ends
-up. Each hem, serged, or bound edge needs a `work()` step. A raw edge does not, so use `"raw"`
-with `allowance = 0 * mm` for interfacing.
+up. Each edge that is not raw needs a `work()` step. Use `"raw"` with `0 * mm` for interfacing.
 
 ## Steps
 
@@ -181,7 +182,7 @@ steps([
     sew("base"),
     turn(through = "base"),              # or an edge that is still open
     close("base"),
-    insert_zip("side"),                  # into an opening, instead of close()
+    insert_zip("side"),                  # instead of close(). The zip is on the shopping list
     work([front.top, back.top]),         # sews the hem or finish of edges in one go
     press("side", note = "toward the back"),
     topstitch("side"),
@@ -191,9 +192,8 @@ steps([
 ])
 ```
 
-`steps()` may be called more than once. A seam comes after the seams that it crosses. Work that is
-sewn right sides together has to be turned, and everything has to end as one thing: one file is one
-product.
+A seam comes after the seams that it crosses. Work that is sewn right sides together has to be
+turned, and everything has to end as one thing: one file is one product.
 
 ## Requirements
 

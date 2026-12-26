@@ -6,16 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Vec2};
-use seamwright_model::{Code, Design, Diagnostic, Face, Kind, Panel, Seam};
+use seamwright_model::{Code, Design, Diagnostic, Face, Kind, Layer, Panel, Seam};
 
 use crate::cut::SMOOTH_DEG;
 use crate::meet::{Groups, Stretch, ends_of, is_symmetric, joined_by};
 use crate::outline::{EdgeShape, corner_angles};
-use crate::path::{Path, paths};
+use crate::path::{Path, SAME_PLACE_MM, paths};
 
 pub(crate) fn check(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
-    let mut found = corners_torn(design, all);
+    let (mut found, torn) = corners_torn(design, all);
     found.extend(twisted(design, all));
+    found.extend(turned_around(design, all, torn));
     for (name, seam) in &design.seams {
         found.extend(apart(design, name, seam).map(|d| d.at(design.source(Kind::Seam, name))));
     }
@@ -47,7 +48,9 @@ fn join_bands(design: &Design, own: &mut Groups) {
 ///
 /// Two corners of one piece do meet where the piece is sewn to itself, as at the seam of a tube.
 /// Where only other pieces bring them together, an edge is in the wrong seam or turned around.
-fn corners_torn(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
+///
+/// Gives the pairs of pieces that it reports as well, with their names in order.
+fn corners_torn(design: &Design, all: &[Stretch]) -> (Vec<Diagnostic>, BTreeSet<[String; 2]>) {
     let (mut met, mut own) = (Groups::default(), Groups::default());
     let mut seams_at: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for stretch in all {
@@ -74,7 +77,7 @@ fn corners_torn(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
     }
     join_bands(design, &mut own);
     let mut found = Vec::new();
-    let mut reported: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut reported: BTreeSet<[String; 2]> = BTreeSet::new();
     for group in met.groups() {
         let names: Vec<&String> = group.iter().collect();
         for (i, first) in names.iter().enumerate() {
@@ -107,7 +110,9 @@ fn corners_torn(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 continue;
             };
             let partner = piece(between).cloned().unwrap_or_default();
-            if !reported.insert((torn.clone(), partner.clone())) {
+            let mut pair = [torn.clone(), partner.clone()];
+            pair.sort_unstable();
+            if !reported.insert(pair) {
                 continue;
             }
             let seams: BTreeSet<&str> = [first, second]
@@ -133,7 +138,7 @@ fn corners_torn(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
             );
         }
     }
-    found
+    (found, reported)
 }
 
 /// A place of a strip where a seam of another piece starts, ends, or turns.
@@ -239,8 +244,143 @@ fn direction(design: &Design, strip: &str, places: &[Met]) -> Option<Vec2> {
     found
 }
 
-/// A hint for two pieces of one shape that are both cut the same way around.
+/// A stretch of a seam along one edge of each of two pieces.
+pub(crate) struct Side<'a> {
+    pub pieces: [&'a str; 2],
+    pub seam: &'a str,
+    /// From the start of the stretch to its end, on each piece as drawn. The second piece is
+    /// turned over where it lies that way on the first one.
+    pub directions: [Vec2; 2],
+    ends: [[Point; 2]; 2],
+    is_turned_over: bool,
+}
+
+/// Every stretch for every two pieces that it holds, with the pieces in the order of their names.
+pub(crate) fn sides<'a>(design: &Design, all: &[Stretch<'a>]) -> Vec<Side<'a>> {
+    let mut out = Vec::new();
+    for stretch in all {
+        let [starts, stops] = &stretch.ends;
+        let layers = &design.seams[stretch.seam].layers;
+        if design.seams[stretch.seam].kind.is_within_piece() || starts.len() != layers.len() {
+            continue;
+        }
+        let is_over = |i: usize| {
+            let mirrored = design
+                .pieces
+                .get(starts[i].piece)
+                .is_some_and(|p| p.mirrored);
+            (layers[i].face == Face::Down) != mirrored
+        };
+        for i in 0..layers.len() {
+            for j in 0..layers.len() {
+                if starts[i].piece >= starts[j].piece {
+                    continue;
+                }
+                let is_turned_over = is_over(i) != is_over(j);
+                let ends = [i, j].map(|k| [starts[k].position, stops[k].position]);
+                let [first, second] = ends.map(|[a, b]| b - a);
+                let second = if is_turned_over {
+                    Vec2::new(-second.x, second.y)
+                } else {
+                    second
+                };
+                out.push(Side {
+                    pieces: [starts[i].piece, starts[j].piece],
+                    seam: stretch.seam,
+                    directions: [first, second],
+                    ends,
+                    is_turned_over,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The angle from one direction to another, in degrees from -180 to 180.
+pub(crate) fn turn(from: Vec2, to: Vec2) -> f64 {
+    from.cross(to).atan2(from.dot(to)).to_degrees()
+}
+
+/// Two seams between the same pieces, one of which lays the second piece the other way up.
+///
+/// Pieces can wrap around each other, so only a turn by more than a right angle counts. It is
+/// right along a strip, which goes straight on around a corner, and at an inset corner.
+fn turned_around(
+    design: &Design,
+    all: &[Stretch],
+    mut reported: BTreeSet<[String; 2]>,
+) -> Vec<Diagnostic> {
+    const TWISTED_DEG: f64 = 120.0;
+    /// A piece that turns by less is a strip.
+    const STRIP_DEG: f64 = 30.0;
+    let sides = sides(design, all);
+    let mut found = Vec::new();
+    for (i, a) in sides.iter().enumerate() {
+        for b in &sides[i + 1..] {
+            let is_comparable = a.pieces == b.pieces
+                && a.seam != b.seam
+                && a.is_turned_over == b.is_turned_over
+                && !a.pieces.iter().any(|p| design.is_strap(p));
+            if !is_comparable {
+                continue;
+            }
+            let touches = (0..2).any(|k| {
+                let near = |p: &Point| {
+                    b.ends[k]
+                        .iter()
+                        .any(|q| p.distance(*q) < 5.0 * SAME_PLACE_MM)
+                };
+                a.ends[k].iter().any(near)
+            });
+            let turns = [0, 1].map(|k| turn(a.directions[k], b.directions[k]));
+            let between = turn(
+                Vec2::from_angle(turns[1].to_radians()),
+                Vec2::from_angle(turns[0].to_radians()),
+            );
+            let is_strip = turns.iter().any(|t| t.abs() < STRIP_DEG);
+            if touches
+                || is_strip
+                || between.abs() < TWISTED_DEG
+                || !reported.insert(a.pieces.map(str::to_owned))
+            {
+                continue;
+            }
+            let [first, second] = a.pieces;
+            let message = format!(
+                "\"{first}\" and \"{second}\" cannot lie on each other at both seam \"{}\" and seam \"{}\": from one to the other, \"{second}\" is turned around by {:.0} degrees",
+                a.seam,
+                b.seam,
+                between.abs()
+            );
+            found.push(
+                Diagnostic::warning(Code::CornersApart, message)
+                    .with_help("check which edges these seams join. Right sides together, a right edge meets the left edge of the other piece, as in seam(\"side\", front.side_r, back.side_l)")
+                    .at(design.source(Kind::Seam, b.seam)),
+            );
+        }
+    }
+    found
+}
+
+/// A hint for two pieces of one shape that are both cut the same way around. The one that is laid
+/// on the other is to be changed.
 fn hand(design: &Design, first: &str, second: &str) -> String {
+    let is_in = |layers: &[Layer], piece: &str| {
+        layers
+            .iter()
+            .flat_map(|l| &l.runs)
+            .any(|r| r.piece == piece)
+    };
+    let is_below = design
+        .seams
+        .values()
+        .any(|s| is_in(&s.layers[..1], second) && is_in(&s.layers[1..], first));
+    let (first, second) = if is_below {
+        (second, first)
+    } else {
+        (first, second)
+    };
     let (Some(a), Some(b)) = (design.pieces.get(first), design.pieces.get(second)) else {
         return String::new();
     };
@@ -275,14 +415,21 @@ fn is_same_shape(design: &Design, first: &str, second: &str) -> bool {
 }
 
 /// A layer as a line of evenly spaced points, seen from above the stack.
-fn seen_from_above(design: &Design, seam: &Seam, layer: usize, path: &Path) -> Vec<Point> {
+///
+/// There is none on a joint. At a pleat, two layers could be read on different sides of it.
+fn seen_from_above(design: &Design, seam: &Seam, layer: usize, path: &Path) -> Vec<Option<Point>> {
     const POINTS: u32 = 48;
     let is_turned_over = |piece: &str| {
         let mirrored = design.pieces.get(piece).is_some_and(|p| p.mirrored);
         (seam.layers[layer].face == Face::Down) != mirrored
     };
+    let joints = path.joints();
     let at = |i: u32| {
         let fraction = f64::from(i) / f64::from(POINTS);
+        let is_near = |j: &f64| (j - fraction).abs() * path.length_mm < 2.0 * SAME_PLACE_MM;
+        if joints.iter().any(is_near) {
+            return None;
+        }
         let leg = path.leg_at(fraction)?;
         let p = leg.shape.at(leg.on_edge(fraction)).0;
         Some(if is_turned_over(&leg.run.piece) {
@@ -291,31 +438,38 @@ fn seen_from_above(design: &Design, seam: &Seam, layer: usize, path: &Path) -> V
             p
         })
     };
-    (0..=POINTS).filter_map(at).collect()
+    (0..=POINTS).map(at).collect()
 }
 
 /// How far two lines are apart when one is moved and turned onto the other as well as possible,
 /// and where along them, as a fraction.
-fn distance_apart(a: &[Point], b: &[Point]) -> (f64, f64) {
-    let count = f64::from(u32::try_from(a.len()).unwrap_or(u32::MAX));
-    let center = |line: &[Point]| line.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2()) / count;
-    let (center_a, center_b) = (center(a), center(b));
+fn distance_apart(a: &[Option<Point>], b: &[Option<Point>]) -> (f64, f64) {
+    let last = f64::from(u32::try_from(a.len()).unwrap_or(u32::MAX)) - 1.0;
+    let both = (0_u32..).zip(a.iter().zip(b));
+    let both: Vec<(f64, Vec2, Vec2)> = both
+        .filter_map(|(i, (p, q))| Some((f64::from(i) / last, (*p)?.to_vec2(), (*q)?.to_vec2())))
+        .collect();
+    let count = f64::from(u32::try_from(both.len()).unwrap_or(u32::MAX)).max(1.0);
+    let sum = both
+        .iter()
+        .fold((Vec2::ZERO, Vec2::ZERO), |sum, (_, p, q)| {
+            (sum.0 + *p, sum.1 + *q)
+        });
+    let (center_a, center_b) = (sum.0 / count, sum.1 / count);
     let pairs = || {
-        a.iter()
-            .zip(b)
-            .map(|(p, q)| (p.to_vec2() - center_a, q.to_vec2() - center_b))
+        both.iter()
+            .map(|(at, p, q)| (*at, *p - center_a, *q - center_b))
     };
-    let (dot, cross) = pairs().fold((0.0, 0.0), |(dot, cross), (p, q)| {
+    let (dot, cross) = pairs().fold((0.0, 0.0), |(dot, cross), (_, p, q)| {
         (dot + q.dot(p), cross + q.cross(p))
     });
     let turn = Vec2::from_angle(f64::atan2(cross, dot));
     let turned = |v: Vec2| Vec2::new(v.x * turn.x - v.y * turn.y, v.x * turn.y + v.y * turn.x);
-    let gaps = pairs().map(|(p, q)| (p - turned(q)).hypot());
-    let widest = gaps.zip(0_u32..).fold(
-        (0.0, 0_u32),
+    let gaps = pairs().map(|(at, p, q)| ((p - turned(q)).hypot(), at));
+    gaps.fold(
+        (0.0, 0.0),
         |best, gap| if gap.0 > best.0 { gap } else { best },
-    );
-    (widest.0, f64::from(widest.1) / (count - 1.0))
+    )
 }
 
 /// Two pieces of the same shape whose outlines do not lie on each other along their seam.

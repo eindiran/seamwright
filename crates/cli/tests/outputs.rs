@@ -407,6 +407,52 @@ fn a_reader_that_stops_early_is_no_failure() {
     );
 }
 
+/// A place in a seam is told from the edge that it lies on, and what goes through a hem before that
+/// hem is sewn shut.
+#[test]
+fn places_and_gaps_are_told_where_they_are_needed() {
+    let text = check_rectangles(
+        r#"
+backing, outer = [rectangle(n, 20 * cm, 20 * cm) for n in ["backing", "outer"]]
+loop = strap("loop", fabric = canvas, width = 1 * cm, length = 10 * cm)
+seam("edge", [backing.bottom, backing.left, backing.top, backing.right], [outer.bottom, outer.right, outer.top, outer.left],
+     kind = "bound", allowance = 0 * mm, caught = [(loop.start, 43 * cm), (loop.end, 43 * cm)])
+skirt = rectangle("skirt", 60 * cm, 30 * cm)
+seam("back", skirt.left, skirt.right, allowance = 1 * cm)
+hem([skirt.top, skirt.bottom], depth = 2 * cm)
+band = elastic("band", width = 1 * cm, length = 50 * cm)
+steps(loop.steps + [sew("edge"), sew("back"), turn(through = skirt.top), work([skirt.top]), work([skirt.bottom]),
+      thread(band, through = skirt.top, note = "through a gap of 4 cm")])
+"#,
+    );
+    assert!(text.contains("wrong sides together"), "{text}");
+    assert!(text.contains("with its middle 30 mm from the "), "{text}");
+    assert!(text.contains(" end of backing.top and the rest"), "{text}");
+    assert!(
+        text.contains("Step 7 pulls band through it, through a gap of 4 cm"),
+        "{text}"
+    );
+}
+
+/// The other end of a pleat has a name that no author wrote.
+#[test]
+fn messages_use_the_names_of_the_author() {
+    let source = r#"
+shape = panel("shape", fabric = canvas, pleats = {"tuck": pleat("right", at = 8 * cm, depth = 1 * cm, to = "left", toward = "down")},
+    points = {"a": (0 * cm, 0 * cm), "b": (18 * cm, 0 * cm), "c": (18 * cm, 17 * cm), "d": (0 * cm, 17 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+one = piece("one", shape)
+two = rectangle("two", 18 * cm, 15 * cm)
+seam("left", one.left, two.right, allowance = 1 * cm)
+steps([sew("left"), turn(through = one.top)])
+"#;
+    let text = check_rectangles(source);
+    assert!(text.contains("before \"one.tuck\" joins them"), "{text}");
+    assert!(!text.contains("tuck_end"), "{text}");
+    let quoted = check_rectangles(&source.replace("one.top)", "\"one.top\")"));
+    assert!(quoted.contains("leave out the quotes"), "{quoted}");
+}
+
 #[test]
 fn accents_survive_in_the_pdf() {
     let dir = tempfile::tempdir().unwrap();

@@ -217,6 +217,17 @@ pub(crate) fn other_end<'a>(design: &'a Design, seam: &Seam) -> Option<&'a str> 
     found.map(|(name, _)| name.as_str())
 }
 
+/// The name that the author gave a pleat, for the seam at either of its ends.
+pub(crate) fn pleat_name<'a>(design: &'a Design, name: &'a str) -> &'a str {
+    let first = design
+        .seams
+        .get(name)
+        .and_then(|seam| other_end(design, seam));
+    first
+        .filter(|first| name.strip_suffix("_end") == Some(first))
+        .unwrap_or(name)
+}
+
 /// The two lines of a pleat. The fabric is folded along the first one, and the fold is laid onto
 /// the second one.
 #[derive(Debug, Clone, PartialEq)]

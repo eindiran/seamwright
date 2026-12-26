@@ -337,9 +337,17 @@ fn openings(
             let mouth = Mouth::new(dart, dart.width_mm * scale, curve, length)?;
             let (start, end) = mouth.range;
             if start < reached + ON_LINE_MM || end > length - ON_LINE_MM {
+                // The author has not named the other end of a pleat.
+                let what = match &dart.tip {
+                    DartTip::Fold(Pleat {
+                        partner: Some(p), ..
+                    }) if dart.name.strip_suffix("_end") == Some(p) => {
+                        format!("the other end of \"{p}\"")
+                    }
+                    _ => format!("\"{}\"", dart.name),
+                };
                 return Err(format!(
-                    "\"{}\" does not fit on edge \"{name}\": it reaches from {start:.1} to {end:.1} mm of {length:.1} mm, over an end or into the next dart or pleat",
-                    dart.name
+                    "{what} does not fit on edge \"{name}\": it reaches from {start:.1} to {end:.1} mm of {length:.1} mm, over an end or into the next dart or pleat"
                 ));
             }
             reached = end;

@@ -125,56 +125,98 @@ pub struct SeamEnd {
     pub is_at_corner: bool,
 }
 
+/// An end of a leg, by the edge as its author named it.
+fn end_of(design: &Design, leg: &Leg, fraction: f64) -> SeamEnd {
+    let run = leg.run;
+    let at = leg.on_edge(fraction);
+    let here = leg.shape.at(at).0;
+    // Darts and folds split edges. The author's name for the whole one is used at its ends.
+    let whole = design.panel_of(&run.piece).and_then(|panel| {
+        let chains = panel.chains.iter().filter(|(_, parts)| {
+            let end = if at < 0.5 {
+                parts.first()
+            } else {
+                parts.last()
+            };
+            parts.len() > 1 && end == Some(&run.edge)
+        });
+        let (name, parts) = chains.min_by_key(|(_, parts)| parts.len())?;
+        let far = if at < 0.5 {
+            parts.last()
+        } else {
+            parts.first()
+        };
+        let shape = EdgeShape::new(panel, panel.edges.get(far?)?)?;
+        Some((
+            name,
+            if at < 0.5 {
+                *shape.points.last()?
+            } else {
+                *shape.points.first()?
+            },
+        ))
+    });
+    let far = leg.shape.at(if at < 0.5 { 1.0 } else { 0.0 }).0;
+    let (name, there) = whole.unwrap_or((&run.edge, far));
+    let away = there - here;
+    SeamEnd {
+        edge: format!("{}.{name}", run.piece),
+        side: match (away.x.abs() > away.y.abs(), away.x > 0.0, away.y > 0.0) {
+            (true, true, _) => "left",
+            (true, false, _) => "right",
+            (false, _, true) => "lower",
+            (false, _, false) => "upper",
+        },
+        is_at_corner: !leg.shape.is_inside(at, SAME_PLACE_MM),
+    }
+}
+
 /// The two ends of a seam, its start first.
 #[must_use]
 pub fn seam_ends(design: &Design, seam: &Seam) -> Option<[SeamEnd; 2]> {
     let paths = paths(design, seam);
     let path = paths.first()?;
-    let end = |leg: &Leg, fraction: f64| {
-        let run = leg.run;
-        let at = leg.on_edge(fraction);
-        let here = leg.shape.at(at).0;
-        // Darts and folds split edges. The author's name for the whole one is used at its ends.
-        let whole = design.panel_of(&run.piece).and_then(|panel| {
-            let chains = panel.chains.iter().filter(|(_, parts)| {
-                let end = if at < 0.5 {
-                    parts.first()
-                } else {
-                    parts.last()
-                };
-                parts.len() > 1 && end == Some(&run.edge)
-            });
-            let (name, parts) = chains.min_by_key(|(_, parts)| parts.len())?;
-            let far = if at < 0.5 {
-                parts.last()
-            } else {
-                parts.first()
-            };
-            let shape = EdgeShape::new(panel, panel.edges.get(far?)?)?;
-            Some((
-                name,
-                if at < 0.5 {
-                    *shape.points.last()?
-                } else {
-                    *shape.points.first()?
-                },
-            ))
-        });
-        let far = leg.shape.at(if at < 0.5 { 1.0 } else { 0.0 }).0;
-        let (name, there) = whole.unwrap_or((&run.edge, far));
-        let away = there - here;
-        SeamEnd {
-            edge: format!("{}.{name}", run.piece),
-            side: match (away.x.abs() > away.y.abs(), away.x > 0.0, away.y > 0.0) {
-                (true, true, _) => "left",
-                (true, false, _) => "right",
-                (false, _, true) => "lower",
-                (false, _, false) => "upper",
-            },
-            is_at_corner: !leg.shape.is_inside(at, SAME_PLACE_MM),
-        }
+    let (first, last) = (path.legs.first()?, path.legs.last()?);
+    Some([end_of(design, first, 0.0), end_of(design, last, 1.0)])
+}
+
+/// The edge of the first layer that a place on a seam lies on: where it starts and stops, as
+/// fractions of the seam, and its two ends. A seam along several edges is measured on each.
+#[must_use]
+pub fn edge_around(design: &Design, seam: &Seam, place: f64) -> Option<([f64; 2], [SeamEnd; 2])> {
+    let paths = paths(design, seam);
+    let legs = &paths.first()?.legs;
+    let is_one_edge = |a: &Leg, b: &Leg| {
+        let chains = design.panel_of(&a.run.piece).map(|p| &p.chains);
+        let mut chains = chains.into_iter().flatten();
+        a.run.piece == b.run.piece
+            && chains.any(|(_, parts)| parts.contains(&a.run.edge) && parts.contains(&b.run.edge))
     };
-    Some([end(path.legs.first()?, 0.0), end(path.legs.last()?, 1.0)])
+    let at = legs.iter().position(|leg| place <= leg.end)?;
+    let (mut from, mut to) = (at, at);
+    while from > 0 && is_one_edge(&legs[from - 1], &legs[from]) {
+        from -= 1;
+    }
+    while to + 1 < legs.len() && is_one_edge(&legs[to], &legs[to + 1]) {
+        to += 1;
+    }
+    let (first, last) = (&legs[from], &legs[to]);
+    let ends = [
+        end_of(design, first, first.begin),
+        end_of(design, last, last.end),
+    ];
+    Some(([first.begin, last.end], ends))
+}
+
+/// How many darts and pleats a layer passes.
+pub(crate) fn pleats_across(design: &Design, seam: &Seam, layer: usize) -> usize {
+    let path = Path::new(design, seam, layer);
+    let is_folded = |pair: &&[Leg]| {
+        let end = pair[0].shape.at(pair[0].on_edge(pair[0].end)).0;
+        let start = pair[1].shape.at(pair[1].on_edge(pair[1].begin)).0;
+        pair[0].run.piece == pair[1].run.piece && end.distance(start) > SAME_PLACE_MM
+    };
+    path.legs.windows(2).filter(is_folded).count()
 }
 
 /// What the layers of a seam do that lies flat only after clipping.

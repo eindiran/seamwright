@@ -15,8 +15,9 @@ use crate::trims::{StrapLines, catching, caught_allowance, spans, straps_on};
 const MIN_NOTCHED_SEAM_MM: f64 = 80.0;
 /// Edges that meet at this angle or closer to straight look like one edge.
 pub(crate) const SMOOTH_DEG: f64 = 15.0;
-/// Seams longer than this get three notches.
+/// Seams longer than this get three notches, and more where they would be too far apart.
 const LONG_SEAM_MM: f64 = 300.0;
+const SPACING_MM: f64 = 350.0;
 
 /// A mark across the seam allowance that meets the same mark on the other layers.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -199,11 +200,15 @@ fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>
             .chain(spans.last().map(|s| s.1));
         wanted.extend(sides);
     }
-    let even: &[f64] = match length {
-        l if l >= LONG_SEAM_MM => &[0.25, 0.5, 0.75],
-        l if l >= MIN_NOTCHED_SEAM_MM => &[0.5],
-        _ => &[],
+    let parts = match length {
+        l if l >= LONG_SEAM_MM => (l / SPACING_MM).ceil().max(4.0),
+        l if l >= MIN_NOTCHED_SEAM_MM => 2.0,
+        _ => 1.0,
     };
+    let even: Vec<f64> = (1..100_u32)
+        .map(|i| f64::from(i) / parts)
+        .take_while(|f| *f < 1.0 - 1e-9)
+        .collect();
     let is_clear = |f: &f64| {
         let clear = CLEAR_MM / length;
         // Only its two ends are marked in an opening, so that nobody takes another mark for one.

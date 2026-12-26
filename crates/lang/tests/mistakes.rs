@@ -1,6 +1,6 @@
 //! Mistakes that people make with real products, and the right version of each next to it.
 
-use seamwright_kernel::check;
+use seamwright_kernel::{check, cut_patterns, fabric_needs};
 use seamwright_lang::evaluate;
 use seamwright_model::Code;
 
@@ -258,4 +258,206 @@ fn sizes_and_units_that_cannot_be_meant() {
 fn stretch_can_be_read() {
     let source = "print(canvas.stretch)\nrequire('goes over the hip', 70 * cm * (1 + canvas.stretch[1]), at_least = 73 * cm)\np = piece('p', square)\nplain([p.top, p.left, p.bottom, p.right])\nsteps([manual('Look at it')])\n";
     assert_eq!(found(source), []);
+}
+
+/// Every length matches when both side seams cross from the left to the right. Only the crotch
+/// shows that the back is upside down at the sides.
+#[test]
+fn side_seams_that_cross() {
+    let brief = r#"
+shape = panel("shape", fabric = canvas,
+    points = {"a": (14 * cm, 0 * cm), "b": (22 * cm, 0 * cm), "c": (36 * cm, 14 * cm), "d": (36 * cm, 24 * cm), "e": (0 * cm, 24 * cm), "f": (0 * cm, 14 * cm)},
+    edges = {"crotch": line("a", "b"), "leg_r": line("b", "c"), "side_r": line("c", "d"), "waist": line("d", "e"), "side_l": line("e", "f"), "leg_l": line("f", "a")})
+front = piece("front", shape)
+back = piece("back", shape)
+seam("crotch", front.crotch, back.crotch, allowance = 1 * cm)
+seam("one", front.side_r, back.side_l, allowance = 1 * cm)
+seam("two", front.side_l, back.side_r, allowance = 1 * cm)
+rims = [front.waist, back.waist, front.leg_r, front.leg_l, back.leg_r, back.leg_l]
+hem(rims, depth = 1 * cm)
+steps([sew("crotch"), sew("one"), sew("two"), turn(through = front.waist), work(rims)])
+"#;
+    assert_eq!(found(brief), []);
+    let crossed = brief
+        .replace("front.side_r, back.side_l", "front.side_r, back.side_r")
+        .replace("front.side_l, back.side_r", "front.side_l, back.side_l");
+    assert_eq!(found(&crossed), [Code::CornersApart]);
+}
+
+/// Two sides of a triangle turn by less than those of a square, and make a pocket all the same.
+#[test]
+fn a_triangle_that_is_never_turned() {
+    let cup = r#"
+cup = panel("cup", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (18 * cm, 0 * cm), "c": (9 * cm, 16 * cm)},
+    edges = {"low": line("a", "b"), "outer": line("b", "c"), "inner": line("c", "a")})
+shell = piece("shell", cup)
+lining = piece("lining", cup, mirrored = True)
+seam("outer", shell.outer, lining.outer, allowance = 1 * cm)
+seam("inner", shell.inner, lining.inner, allowance = 1 * cm)
+hem([shell.low, lining.low], depth = 2 * cm, folds = 1)
+steps([sew("outer"), sew("inner"), turn(through = shell.low), work([shell.low, lining.low])])
+"#;
+    mistake(cup, "turn(through = shell.low), ", "", Code::NoWayToTurn);
+}
+
+/// The waist of a shell and of its lining lie in each other. The elastic goes around once.
+#[test]
+fn one_elastic_in_a_shell_and_its_lining() {
+    let waist = r#"
+names = ["front", "back", "front_lining", "back_lining"]
+f, b, fl, bl = [piece(n, square) for n in names]
+for n, p, q in [("shell", f, b), ("lining", fl, bl)]:
+    seam(n + "_1", p.right, q.left, allowance = 1 * cm)
+    seam(n + "_2", p.left, q.right, allowance = 1 * cm)
+    plain([p.bottom, q.bottom])
+rim = [f.top, b.top, fl.top, bl.top]
+hem(rim, depth = 2 * cm, folds = 1)
+band = elastic("band", width = 1 * cm, length = 70 * cm)
+steps([sew(n + i) for n in ["shell", "lining"] for i in ["_1", "_2"]])
+steps([turn(through = f.top), insert(fl, into = f), work(rim), thread(band, through = rim, note = "through a gap in the hem")])
+"#;
+    mistake(waist, "70 * cm", "150 * cm", Code::TrimPlace);
+    mistake(waist, "70 * cm", "40 * cm", Code::TrimPlace);
+}
+
+const PLEATED: &str = r#"
+folds = {"p" + str(i): pleat("right", at = (5 + 4 * i) * cm, depth = 12.5 * mm, to = "left", toward = "down") for i in range(3)}
+shape = panel("shape", fabric = canvas, pleats = folds,
+    points = {"a": (0 * cm, 0 * cm), "b": (18 * cm, 0 * cm), "c": (18 * cm, 17 * cm), "d": (0 * cm, 17 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+outer = piece("outer", shape)
+inner = piece("inner", shape)
+ear = elastic("ear", width = 6 * mm, length = 14 * cm)
+seam("top", outer.top, inner.top, allowance = 1 * cm)
+seam("bottom", outer.bottom, inner.bottom, allowance = 1 * cm, opening = (25 * pct, 75 * pct))
+seam("right", outer.right, inner.left, allowance = 1 * cm, caught = [(ear.start, 1 * cm), (ear.end, 8.5 * cm)])
+seam("left", outer.left, inner.right, allowance = 1 * cm)
+rows = [sew(p) for p in outer.pleats] + [sew(p) for p in inner.pleats]
+around = [sew("top"), sew("bottom"), sew("right"), sew("left"), turn(through = "bottom"), close("bottom")]
+"#;
+
+/// Two layers with the same pleats lie on each other, and an elastic is as long as it is between
+/// folded pleats. Layers can be pleated one by one, or as one after they are sewn together.
+#[test]
+fn pleats_before_and_after_the_seams_across_them() {
+    let before = PLEATED.to_owned() + "steps(rows + around)";
+    assert_eq!(found(&before), []);
+    assert_eq!(found(&(PLEATED.to_owned() + "steps(around + rows)")), []);
+    mistake(&before, "14 * cm", "7 * cm", Code::TrimPlace);
+}
+
+/// A dart takes its seam along, so it cannot wait like a pleat.
+#[test]
+fn a_dart_after_the_seam_across_it() {
+    let lined = r#"
+shape = panel("shape", fabric = canvas, darts = {"tuck": dart("bottom", at = 50 * pct, width = 3 * cm, depth = 7 * cm)},
+    points = {"a": (0 * cm, 0 * cm), "b": (18 * cm, 0 * cm), "c": (18 * cm, 17 * cm), "d": (0 * cm, 17 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+outer = piece("outer", shape)
+inner = piece("inner", shape)
+for p in [outer, inner]:
+    plain([p.right, p.top, p.left])
+seam("low", outer.bottom, inner.bottom, allowance = 1 * cm)
+darts = [sew(d) for d in outer.darts] + [sew(d) for d in inner.darts]
+steps(darts + [sew("low")])
+"#;
+    mistake(
+        lined,
+        "darts + [sew(\"low\")]",
+        "[sew(\"low\")] + darts",
+        Code::StepOrder,
+    );
+}
+
+/// A gap for a cord stays open on purpose, and helps only where the hem is.
+#[test]
+fn a_gap_for_a_cord() {
+    let bag = r#"
+one, two = [piece(n, square) for n in ["one", "two"]]
+string = cord("string", "cotton cord", diameter = 4 * mm, length = 110 * cm)
+seam("low", one.bottom, two.bottom, allowance = 1 * cm)
+seam("side", one.right, two.left, allowance = 1 * cm, opening = (96 * pct, 99 * pct), open_for = "the cord")
+seam("other", one.left, two.right, allowance = 1 * cm)
+rim = [one.top, two.top]
+hem(rim, depth = 2 * cm)
+steps([sew("low"), sew("side"), sew("other"), turn(through = one.top), work(rim), thread(string, through = rim)])
+"#;
+    mistake(bag, ", open_for = \"the cord\"", "", Code::StepOrder);
+    mistake(
+        bag,
+        "(96 * pct, 99 * pct)",
+        "(80 * pct, 83 * pct)",
+        Code::TrimPlace,
+    );
+    mistake(
+        bag,
+        "work(rim),",
+        "work(rim), close(\"side\"),",
+        Code::StepOrder,
+    );
+}
+
+/// The backing of a quilt shows its right side, so its edges run the other way around.
+#[test]
+fn a_bound_quilt_with_its_backing_down() {
+    let holder = r#"
+backing, middle, outer = [piece(n, square) for n in ["backing", "middle", "outer"]]
+loop = strap("loop", fabric = canvas, width = 1 * cm, length = 10 * cm)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("edge", [backing.bottom, backing.left, backing.top, backing.right], around(middle), around(outer), kind = "bound", allowance = 0 * mm,
+     caught = [(loop.start, 80 * cm), (loop.end, 80 * cm)])
+steps(loop.steps + [stack([backing, middle, outer]), sew("edge")])
+"#;
+    mistake(
+        holder,
+        "[backing.bottom, backing.left, backing.top, backing.right]",
+        "around(backing)",
+        Code::LooseJoint,
+    );
+}
+
+/// The strip of a piping reaches around its cord, and as far as the seam's allowance on both sides.
+#[test]
+fn a_piping_as_the_guide_says() {
+    let design = evaluate(
+        "test.star",
+        &(START.to_owned()
+            + r#"
+wide = 3.1416 * 5 * mm + 10 * mm
+top, base = [piece(n, square) for n in ["top", "base"]]
+piping = piece("piping", rectangle("piping", 40 * cm, wide))
+plain([e for p in [top, base] for e in [p.right, p.top, p.left]] + [piping.left, piping.right])
+finish(piping.top, "raw", allowance = 0 * mm)
+seam("edge", top.bottom, layer(piping.bottom, face = "up"), base.bottom, allowance = 10 * mm)
+steps([manual("Fold the strip around the cord, and baste close to it"), sew("edge")])
+"#),
+    )
+    .expect("the design runs");
+    assert_eq!(check(&design), []);
+    let patterns = cut_patterns(&design);
+    let strip = patterns.iter().find(|p| p.panel == "piping");
+    let height = strip.expect("the strip has a pattern").size_mm().1;
+    // Around the cord, and two allowances.
+    let wanted = std::f64::consts::PI * 5.0 + 20.0;
+    assert!((height - wanted).abs() < 0.1, "{height}");
+}
+
+/// Strips on the bias lie beside each other, and take less than a square each.
+#[test]
+fn bias_strips_are_laid_close_together() {
+    let strips = r#"
+def bias(name):
+    return panel(name, fabric = canvas,
+        points = {"a": (0 * cm, 0 * cm), "b": (60 * cm, 60 * cm), "c": (57 * cm, 63 * cm), "d": (-3 * cm, 3 * cm)},
+        edges = {"low": line("a", "b"), "end": line("b", "c"), "high": line("c", "d"), "start": line("d", "a")})
+for i in range(4):
+    p = piece("strip" + str(i), bias("strip" + str(i)))
+    finish([p.low, p.end, p.high, p.start], "raw", allowance = 0 * mm)
+"#;
+    let design = evaluate("test.star", &(START.to_owned() + strips)).expect("the design runs");
+    let needs = fabric_needs(&design, &cut_patterns(&design));
+    // One row of 63 cm. Squares would take two.
+    assert!((needs[0].length_mm - 630.0).abs() < 1.0, "{needs:?}");
 }

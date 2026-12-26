@@ -15,6 +15,11 @@ use crate::path::{edge_names, paths};
 
 /// The allowance that an end of a trim gets from the seam that it is caught in.
 pub(crate) fn caught_allowance(seam: &Seam) -> f64 {
+    /// What a binding covers of an end that lies even with the cut edges.
+    const UNDER_BINDING_MM: f64 = 10.0;
+    if seam.is_edge_bound() {
+        return UNDER_BINDING_MM;
+    }
     seam.layers
         .iter()
         .map(|l| l.allowance_mm)
@@ -260,7 +265,8 @@ fn misplaced(design: &Design, name: &str, seam: &Seam) -> Vec<Diagnostic> {
                         && angles.any(|(n, angle)| n == point && (angle - 180.0).abs() > SMOOTH_DEG)
                 })
         });
-        if is_over_corner {
+        // Under a binding, a loop at a corner is as usual as one on a side.
+        if is_over_corner && !seam.is_edge_bound() {
             let message =
                 format!("{end} lies over a corner in seam \"{name}\", where it cannot lie flat");
             found.push(Diagnostic::warning(Code::TrimPlace, message));
@@ -364,6 +370,17 @@ fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
         .iter()
         .filter_map(|(piece, a)| Some((piece, a.distance(*end.get(piece)?))));
     let (piece, apart) = apart.max_by(|a, b| a.1.total_cmp(&b.1))?;
+    // Along one seam, the ends are closer once its pleats are folded.
+    let all: Vec<_> = catching(design, name).collect();
+    let along = all.iter().enumerate().flat_map(|(i, (first, seam, a))| {
+        let same = all[i + 1..]
+            .iter()
+            .filter(move |(second, _, b)| first == second && a.end != b.end);
+        same.map(move |(_, _, b)| {
+            (a.at - b.at).abs() * paths(design, seam).first().map_or(0.0, |p| p.length_mm)
+        })
+    });
+    let apart = along.fold(apart, f64::min);
     (trim.length_mm + 1.0 < apart).then(|| {
         let message = format!(
             "\"{name}\" is {:.0} mm long, but its ends are {apart:.0} mm apart on \"{piece}\", so it pulls the piece together",
@@ -384,6 +401,45 @@ pub fn finished_length_mm(design: &Design, edges: &[EdgeName]) -> f64 {
         Some(finished.map(|(from, to, _)| to - from).sum::<f64>() * shape.length_mm)
     };
     edges.iter().filter_map(length).sum()
+}
+
+/// The two corners of each edge, as the names of places.
+fn corners(design: &Design, edges: &[EdgeName]) -> Vec<[String; 2]> {
+    let of = |name: &EdgeName| {
+        let edge = design.panel_of(&name.piece)?.edges.get(&name.edge)?;
+        Some([&edge.from, &edge.to].map(|corner| format!("{}.{corner}", name.piece)))
+    };
+    edges.iter().filter_map(of).collect()
+}
+
+/// How far a cord goes through some edges. Closed rings, such as the waist of a shell and of its
+/// lining, lie in each other, and the cord goes around once.
+#[must_use]
+pub fn tunnel_length_mm(design: &Design, through: &[EdgeName]) -> f64 {
+    let joined = joined_by(design, design.seams.iter().map(|(n, s)| (n.as_str(), s)));
+    let corners = corners(design, through);
+    let meets = |a: &[String; 2], b: &[String; 2]| {
+        a.iter()
+            .any(|p| b.iter().any(|q| p == q || joined.has_both(p, q)))
+    };
+    // The edges of each part of the tunnel, by their places in the list.
+    let mut parts: Vec<Vec<usize>> = Vec::new();
+    for i in 0..corners.len() {
+        let (near, far): (Vec<_>, Vec<_>) = parts
+            .into_iter()
+            .partition(|part| part.iter().any(|j| meets(&corners[i], &corners[*j])));
+        parts = far;
+        parts.push(near.into_iter().flatten().chain([i]).collect());
+    }
+    let edges_of =
+        |part: &Vec<usize>| -> Vec<EdgeName> { part.iter().map(|i| through[*i].clone()).collect() };
+    let parts: Vec<Vec<EdgeName>> = parts.iter().map(edges_of).collect();
+    let lengths = parts.iter().map(|part| finished_length_mm(design, part));
+    if corners.len() == through.len() && parts.iter().all(|part| !has_open_end(design, part)) {
+        lengths.fold(0.0, f64::max)
+    } else {
+        lengths.sum()
+    }
 }
 
 /// Whether cords and elastics fit through their hems, reach around, and can get in.
@@ -414,36 +470,41 @@ fn tunnels(design: &Design) -> Vec<Diagnostic> {
             } else {
                 1.0
             };
+        // Edges with the same problem are told together.
+        let mut tight: BTreeMap<(String, &str), Vec<EdgeName>> = BTreeMap::new();
         for edge in through {
-            let name_of_edge = edge_names(design, std::slice::from_ref(edge)).join("");
             let taken = filled.entry(edge).or_default();
             *taken += flat;
             let needed = *taken + EASE_MM;
-            let (message, help) = match design.pieces[&edge.piece].finishes.get(&edge.edge) {
+            let problem = match design.pieces[&edge.piece].finishes.get(&edge.edge) {
                 Some(Finish::Hem { depth_mm, .. }) if *depth_mm + 1e-6 >= needed => continue,
                 Some(Finish::Hem { depth_mm, .. }) => (
                     format!(
-                        "{} a hem {needed:.0} mm deep to go through, but the one at {name_of_edge} is {depth_mm:.0} mm",
+                        "{} a hem {needed:.0} mm deep to go through, and there is one of {depth_mm:.0} mm at",
                         if *taken > flat + 1e-6 {
                             format!("\"{name}\" and what is in it already need")
                         } else {
                             format!("\"{name}\" needs")
                         }
                     ),
-                    "make the hem deeper, or the cord thinner",
+                    "make the hem deeper, or what goes through it narrower",
                 ),
                 _ => (
-                    format!("\"{name}\" goes through {name_of_edge}, which has no hem"),
-                    "give the edge a hem(), which is the tunnel for the cord",
+                    format!("\"{name}\" goes through edges without a hem:"),
+                    "give the edges a hem(), which is the tunnel",
                 ),
             };
+            tight.entry(problem).or_default().push(edge.clone());
+        }
+        for ((message, help), edges) in tight {
+            let message = format!("{message} {}", edge_names(design, &edges).join(" + "));
             found.push(
                 Diagnostic::error(Code::TrimPlace, message)
                     .with_help(help)
                     .at(at.clone()),
             );
         }
-        let tunnel = finished_length_mm(design, through);
+        let tunnel = tunnel_length_mm(design, through);
         found.extend(reaches(name, trim.length_mm, tunnel, kind).map(|d| d.at(at.clone())));
         if step.note.is_none() && !has_way_in(design, through) {
             let message = format!(
@@ -452,7 +513,7 @@ fn tunnels(design: &Design) -> Vec<Diagnostic> {
             );
             found.push(
                 Diagnostic::warning(Code::TrimPlace, message)
-                    .with_help("end a side seam below the hem, or say in the step's note how it gets in, such as a gap in the hem or two eyelets")
+                    .with_help(format!("end a side seam below the hem, give one an opening less than the hem's depth from its end, with open_for = \"{name}\", or say in the step's note how it gets in, such as a gap in the hem or two eyelets"))
                     .at(at),
             );
         }
@@ -479,22 +540,41 @@ fn reaches(name: &str, length: f64, tunnel: f64, kind: BoughtKind) -> Option<Dia
 }
 
 /// True when a tunnel has an open end: one that no seam brings to another end of the same tunnel.
-/// Around a tube, every end meets the next one, and there is no way in.
-fn has_way_in(design: &Design, through: &[EdgeName]) -> bool {
+/// Around a tube, every end meets the next one.
+fn has_open_end(design: &Design, through: &[EdgeName]) -> bool {
     let all = design.seams.iter().map(|(n, s)| (n.as_str(), s));
     let joined = joined_by(design, all);
-    let mut ends: Vec<String> = Vec::new();
-    for name in through {
-        let Some(panel) = design.panel_of(&name.piece) else {
-            continue;
-        };
-        let edge = &panel.edges[&name.edge];
-        ends.extend([&edge.from, &edge.to].map(|corner| format!("{}.{corner}", name.piece)));
-    }
+    let ends: Vec<String> = corners(design, through).into_iter().flatten().collect();
     ends.iter().enumerate().any(|(i, end)| {
         let mut others = ends.iter().enumerate().filter(|(j, _)| i != *j);
         !others.any(|(_, other)| end == other || joined.has_both(end, other))
     })
+}
+
+/// True when a cord gets into its tunnel at an open end, or through a gap in a seam that lies in the
+/// tunnel.
+fn has_way_in(design: &Design, through: &[EdgeName]) -> bool {
+    let ends: Vec<String> = corners(design, through).into_iter().flatten().collect();
+    let depths =
+        through
+            .iter()
+            .filter_map(|e| match design.pieces[&e.piece].finishes.get(&e.edge) {
+                Some(Finish::Hem { depth_mm, .. }) => Some(*depth_mm),
+                _ => None,
+            });
+    let depth = depths.fold(0.0, f64::max);
+    let has_gap = |seam: &Seam| {
+        let Some((start, end)) = seam.opening else {
+            return false;
+        };
+        paths(design, seam).iter().any(|path| {
+            ends_of(design, path).is_some_and(|(first, last)| {
+                (ends.contains(&first) && start * path.length_mm < depth - 1.0)
+                    || (ends.contains(&last) && (1.0 - end) * path.length_mm < depth - 1.0)
+            })
+        })
+    };
+    has_open_end(design, through) || design.seams.values().any(has_gap)
 }
 
 /// Something to buy by length.

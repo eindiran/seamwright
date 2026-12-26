@@ -288,7 +288,15 @@ impl Design {
     }
 
     fn seam_error(&self, seam: &str) -> Option<Diagnostic> {
-        (!self.seams.contains_key(seam)).then(|| unknown("a step", "seam", seam))
+        let error = (!self.seams.contains_key(seam)).then(|| unknown("a step", "seam", seam))?;
+        let is_edge = seam
+            .split_once('.')
+            .is_some_and(|(piece, _)| self.pieces.contains_key(piece));
+        Some(if is_edge {
+            error.with_help("a text names a seam. For an edge of a piece, leave out the quotes")
+        } else {
+            error
+        })
     }
 
     fn trim_error(&self, user: &str, trim: &str) -> Option<Diagnostic> {
@@ -461,6 +469,7 @@ mod tests {
                 layer("back", "base", Face::Down),
             ],
             opening: None,
+            open_for: None,
             caught: Vec::new(),
         };
         let sew = Step {
@@ -576,6 +585,7 @@ mod tests {
             kind,
             layers,
             opening: None,
+            open_for: None,
             caught: Vec::new(),
         };
         seam.is_reversed(0, false) == seam.is_reversed(1, second_mirrored)
