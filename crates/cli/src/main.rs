@@ -4,11 +4,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use seamwright::{Look, Paper, Report, built_in, built_in_names, pdf, picture, png, sheet, svg};
-use seamwright_kernel::CutPattern;
-use seamwright_model::Design;
+use seamwright::{
+    Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_names, pdf, picture, png,
+    sheet, svg,
+};
+use seamwright_lang::{evaluate, evaluate_sizes};
 
 /// Sewing CAD for agents. Exit code 0 is success, 1 is a design with errors, and 2 is any other
 /// failure.
@@ -26,6 +28,10 @@ struct Input {
     /// Print the report as JSON
     #[arg(long)]
     json: bool,
+    /// Only these sizes of a design that has several, such as M or S,M,L. All of them otherwise,
+    /// nested in one pattern
+    #[arg(long, value_delimiter = ',')]
+    sizes: Vec<String>,
 }
 
 #[derive(Args)]
@@ -36,9 +42,9 @@ struct StyleChoice {
 }
 
 impl StyleChoice {
-    fn load(&self, patterns: &[CutPattern]) -> anyhow::Result<Look> {
+    fn load(&self, nests: &[Nest]) -> anyhow::Result<Look> {
         let look = Look::load(&self.style)?;
-        for name in look.unused_materials(patterns) {
+        for name in look.unused_materials(nests) {
             eprintln!("warning: the style has a color for \"{name}\", but no piece is cut from it");
         }
         for text in look.missing_fonts() {
@@ -73,7 +79,7 @@ enum Command {
         output: PathBuf,
         /// Pixels along the longer side
         #[arg(long, default_value_t = 1600, value_parser = clap::value_parser!(u16).range(100..=8000))]
-        size: u16,
+        pixels: u16,
     },
     /// Write the patterns as SVG and as a PDF for a home printer
     Export {
@@ -95,6 +101,8 @@ enum Page {
     Design,
     /// Straps, belts, cords, elastic, bows, stuffing, and things to buy
     Trims,
+    /// One design in several sizes
+    Sizes,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -114,20 +122,65 @@ fn main() -> ExitCode {
     }
 }
 
-/// A design that ran, with its patterns.
-type Loaded = (Design, Vec<CutPattern>);
-
-fn load(file: &Path) -> anyhow::Result<(Report, Option<Loaded>)> {
+/// Runs a design file in the sizes that were asked for. The range is `None` when none of them ran.
+fn load(input: &Input) -> anyhow::Result<(Report, Option<SizeRange>)> {
+    let file = &input.file;
     let source =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let name = file.display().to_string();
-    Ok(match seamwright_lang::evaluate(&name, &source) {
-        Ok(design) => {
-            let (report, patterns) = Report::new(&design);
-            (report, Some((design, patterns)))
+    let base = match evaluate(&name, &source) {
+        Ok(base) => base,
+        Err(diagnostic) => return Ok((Report::failed(&name, diagnostic), None)),
+    };
+    let Some(table) = base.sizes.clone() else {
+        if let Some(size) = input.sizes.first() {
+            bail!("there is no size \"{size}\": the design has no sizes()");
         }
-        Err(diagnostic) => (Report::failed(&name, diagnostic), None),
-    })
+        let range = SizeRange {
+            sizes: vec![Sized::new(base)],
+        };
+        return Ok((Report::new(&range, Vec::new()), Some(range)));
+    };
+    let place = |size: &String| {
+        let known = table
+            .names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(size.trim()));
+        known.with_context(|| {
+            format!(
+                "there is no size \"{size}\". There are {}",
+                table.names.join(", ")
+            )
+        })
+    };
+    let wanted: Vec<usize> = if input.sizes.is_empty() {
+        (0..table.names.len()).collect()
+    } else {
+        input
+            .sizes
+            .iter()
+            .map(place)
+            .collect::<anyhow::Result<_>>()?
+    };
+    let mut runs = evaluate_sizes(&name, &source, &base, &wanted);
+    if wanted.contains(&table.base) {
+        runs.push((table.base, Ok(base)));
+    }
+    runs.sort_by_key(|(place, _)| *place);
+    let (mut sizes, mut failed) = (Vec::new(), Vec::new());
+    for (place, run) in runs {
+        match run {
+            Ok(design) => sizes.push(Sized::new(design)),
+            Err(diagnostic) => failed.push((table.names[place].clone(), diagnostic)),
+        }
+    }
+    if sizes.is_empty() {
+        let (size, mut diagnostic) = failed.swap_remove(0);
+        diagnostic.sizes = vec![size];
+        return Ok((Report::failed(&name, diagnostic), None));
+    }
+    let range = SizeRange { sizes };
+    Ok((Report::new(&range, failed), Some(range)))
 }
 
 fn print(report: &Report, json: bool) -> anyhow::Result<()> {
@@ -153,6 +206,10 @@ fn run(command: Command) -> anyhow::Result<bool> {
             say(include_str!("../../../docs/trims.md"))?;
             Ok(true)
         }
+        Command::Guide { page: Page::Sizes } => {
+            say(include_str!("../../../docs/sizes.md"))?;
+            Ok(true)
+        }
         Command::Guide { page: Page::Design } => {
             say(include_str!("../../../docs/language.md"))?;
             say("## A whole design
@@ -170,7 +227,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
             Ok(true)
         }
         Command::Check(input) => {
-            let (report, _) = load(&input.file)?;
+            let (report, _) = load(&input)?;
             print(&report, input.json)?;
             Ok(report.ok)
         }
@@ -178,18 +235,19 @@ fn run(command: Command) -> anyhow::Result<bool> {
             input,
             style,
             output,
-            size,
+            pixels,
         } => {
-            let (report, loaded) = load(&input.file)?;
+            let (report, range) = load(&input)?;
             print(&report, input.json)?;
-            match loaded.filter(|(_, patterns)| !patterns.is_empty()) {
-                None => eprintln!("nothing to draw until the errors above are fixed"),
-                Some((design, patterns)) => {
-                    let look = style.load(&patterns)?;
-                    let drawing = picture(&design.name, &patterns, &look, size);
-                    write(&output, &png(&drawing, &look, size)?)?;
-                }
-            }
+            let Some(range) = range.filter(|r| r.sizes.iter().all(|s| !s.patterns.is_empty()))
+            else {
+                eprintln!("nothing to draw until the errors above are fixed");
+                return Ok(report.ok);
+            };
+            let nests = range.nests()?;
+            let look = style.load(&nests)?;
+            let drawing = picture(&range.title(), &nests, &look, pixels);
+            write(&output, &png(&drawing, &look, pixels)?)?;
             Ok(report.ok)
         }
         Command::Export {
@@ -198,27 +256,31 @@ fn run(command: Command) -> anyhow::Result<bool> {
             output,
             paper,
         } => {
-            let (report, loaded) = load(&input.file)?;
+            let (report, range) = load(&input)?;
             print(&report, input.json)?;
-            let Some((design, patterns)) = loaded.filter(|_| report.ok) else {
+            let Some(range) = range.filter(|_| report.ok) else {
                 eprintln!("nothing was exported, because the design has errors");
                 return Ok(false);
             };
-            let look = style.load(&patterns)?;
+            let nests = range.nests()?;
+            let look = style.load(&nests)?;
             std::fs::create_dir_all(&output)
                 .with_context(|| format!("making {}", output.display()))?;
-            let stem = file_stem(&design.name);
+            let mut stem = file_stem(&range.base().design.name);
+            if !input.sizes.is_empty() {
+                stem = format!("{stem}-{}", file_stem(&range.names().join("-")));
+            }
             let (paper, size) = match paper {
                 PaperSize::A4 => (Paper::A4, "a4"),
                 PaperSize::Letter => (Paper::Letter, "letter"),
             };
             write(
                 &output.join(format!("{stem}.svg")),
-                svg(&sheet(&design.name, &patterns, &look), &look).as_bytes(),
+                svg(&sheet(&range.title(), &nests, &look), &look).as_bytes(),
             )?;
             write(
                 &output.join(format!("{stem}-{size}.pdf")),
-                &pdf(&design, &patterns, &look, paper)?,
+                &pdf(&range, &nests, &look, paper)?,
             )?;
             Ok(true)
         }

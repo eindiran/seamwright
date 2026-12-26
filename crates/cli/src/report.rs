@@ -2,14 +2,17 @@
 
 use std::fmt;
 
-use seamwright_kernel::{CutPattern, check, cut_patterns};
+use seamwright_kernel::{check, check_sizes};
 use seamwright_model::{
-    Design, Diagnostic, Origin, Requirement, SCHEMA, Severity, Sourced, Unknown,
+    Code, Design, Diagnostic, Origin, Quantity, Requirement, SCHEMA, Severity, Sourced, Unknown,
 };
 use serde::Serialize;
 
+use crate::cover::slashes;
 use crate::describe::instructions;
 use crate::lists::{cutting_list, fabric_list, shopping_list};
+use crate::merge::words;
+use crate::range::{SizeRange, Sized};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -18,6 +21,11 @@ pub struct Report {
     /// False when there is an error. Warnings do not stop an export.
     pub ok: bool,
     pub diagnostics: Vec<Diagnostic>,
+    /// The results of each size, from small to large. Empty for a design without sizes.
+    ///
+    /// The lists below are for all of them. Numbers that differ are written like "80 / 84 / 88".
+    pub sizes: Vec<SizeResult>,
+    /// The results of the base size, like the preferences and unknowns.
     pub requirements: Vec<RequirementResult>,
     pub preferences: Vec<RequirementResult>,
     /// The values that the solver chose. They are its best attempt when the design has an
@@ -31,6 +39,27 @@ pub struct Report {
     /// What to buy besides the fabric.
     pub shopping_list: Vec<String>,
     pub instructions: Vec<String>,
+    /// What the slashes in the lists stand for, when there are several sizes.
+    #[serde(skip)]
+    pub slashes: Option<String>,
+}
+
+/// What one size measures, and how it came out.
+#[derive(Debug, Serialize)]
+pub struct SizeResult {
+    pub name: String,
+    pub is_base: bool,
+    pub ok: bool,
+    pub measurements: Vec<Measurement>,
+    pub requirements: Vec<RequirementResult>,
+    pub preferences: Vec<RequirementResult>,
+    pub unknowns: Vec<Unknown>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Measurement {
+    pub name: String,
+    pub value: Quantity,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,47 +106,121 @@ pub(crate) fn assumptions(design: &Design) -> Vec<String> {
     out
 }
 
-impl Report {
-    /// Checks a design. The patterns are empty when names or outlines are broken.
-    #[must_use]
-    pub fn new(design: &Design) -> (Self, Vec<CutPattern>) {
-        let diagnostics = check(design);
-        let drawable = design.structure_errors().is_empty();
-        let patterns = if drawable {
-            cut_patterns(design)
-        } else {
-            Vec::new()
-        };
-        let results = |list: &[Requirement]| {
-            let result = |r: &Requirement| RequirementResult {
-                met: r.is_met(),
-                requirement: r.clone(),
+fn results(list: &[Requirement]) -> Vec<RequirementResult> {
+    let result = |r: &Requirement| RequirementResult {
+        met: r.is_met(),
+        requirement: r.clone(),
+    };
+    list.iter().map(result).collect()
+}
+
+fn has_error(found: &[Diagnostic]) -> bool {
+    found.iter().any(|d| d.severity == Severity::Error)
+}
+
+/// The findings of every size as one list. The same finding in several sizes is told once, with the
+/// numbers of the first of them, or of the base size when all have it.
+fn joined(found: Vec<(&str, Vec<Diagnostic>)>, base: &str) -> Vec<Diagnostic> {
+    let count = found.len();
+    let mut out: Vec<(String, Vec<Diagnostic>)> = Vec::new();
+    for (size, list) in found {
+        for mut one in list {
+            one.sizes = vec![size.to_owned()];
+            let key = format!("{:?} {:?} {}", one.code, one.source, words(&one.message));
+            let is_new = |group: &&mut (String, Vec<Diagnostic>)| {
+                group.0 == key && group.1.iter().all(|d| d.sizes != one.sizes)
             };
-            list.iter().map(result).collect()
+            match out.iter_mut().find(is_new) {
+                Some((_, same)) => same.push(one),
+                None => out.push((key, vec![one])),
+            }
+        }
+    }
+    let one = |(_, same): (String, Vec<Diagnostic>)| {
+        let sizes: Vec<String> = same.iter().flat_map(|d| d.sizes.clone()).collect();
+        let is_everywhere = sizes.len() == count;
+        let of_base = same.iter().position(|d| d.sizes == [base]);
+        let shown = of_base.filter(|_| is_everywhere).unwrap_or(0);
+        let mut one = same.into_iter().nth(shown).expect("a group has a finding");
+        one.sizes = if is_everywhere { Vec::new() } else { sizes };
+        one
+    };
+    let mut out: Vec<Diagnostic> = out.into_iter().map(one).collect();
+    out.sort_by_key(|d| d.severity == Severity::Warning);
+    out
+}
+
+impl Report {
+    /// Checks a design in its sizes. `failed` has the sizes that did not run.
+    #[must_use]
+    pub fn new(range: &SizeRange, failed: Vec<(String, Diagnostic)>) -> Self {
+        let base = range.base();
+        let is_sized = base.size.is_some();
+        let found: Vec<Vec<Diagnostic>> = range.sizes.iter().map(|s| check(&s.design)).collect();
+        let size_result = |(sized, found): (&Sized, &Vec<Diagnostic>)| {
+            let table = sized.design.sizes.as_ref()?;
+            let measurement = |column: &seamwright_model::SizeColumn| Measurement {
+                name: column.name.clone(),
+                value: column.values[table.current],
+            };
+            Some(SizeResult {
+                name: table.names[table.current].clone(),
+                is_base: table.current == table.base,
+                ok: !has_error(found),
+                measurements: table.columns.iter().map(measurement).collect(),
+                requirements: results(&sized.design.requirements),
+                preferences: results(&sized.design.preferences),
+                unknowns: sized.design.unknowns.clone(),
+            })
         };
-        let report = Self {
+        let sizes = range
+            .sizes
+            .iter()
+            .zip(&found)
+            .filter_map(size_result)
+            .collect();
+        let mut diagnostics = if is_sized {
+            let named = range.names().into_iter().zip(found).collect();
+            joined(named, base.size.as_ref().map_or("", |(name, _)| name))
+        } else {
+            found.into_iter().flatten().collect()
+        };
+        let designs: Vec<Option<&Design>> = range.sizes.iter().map(|s| Some(&s.design)).collect();
+        let across = check_sizes(&designs);
+        // What is wrong with the table comes first, because the rest can follow from it.
+        let (table, across): (Vec<_>, Vec<_>) =
+            across.into_iter().partition(|d| d.code == Code::SizeTable);
+        diagnostics.splice(0..0, table);
+        diagnostics.extend(across);
+        diagnostics.extend(failed.into_iter().map(|(size, mut diagnostic)| {
+            diagnostic.sizes = vec![size];
+            diagnostic
+        }));
+        let drawn = |of: &dyn Fn(&Sized) -> Vec<String>| {
+            range.list(|s| {
+                if s.design.structure_errors().is_empty() {
+                    of(s)
+                } else {
+                    Vec::new()
+                }
+            })
+        };
+        Self {
             schema: SCHEMA,
-            design: design.name.clone(),
-            ok: !diagnostics.iter().any(|d| d.severity == Severity::Error),
-            requirements: results(&design.requirements),
-            preferences: results(&design.preferences),
-            unknowns: design.unknowns.clone(),
-            assumptions: assumptions(design),
-            cutting_list: cutting_list(&patterns),
-            fabric_list: fabric_list(design, &patterns),
-            shopping_list: if drawable {
-                shopping_list(design)
-            } else {
-                Vec::new()
-            },
-            instructions: if drawable {
-                instructions(design)
-            } else {
-                Vec::new()
-            },
+            design: base.design.name.clone(),
+            ok: !has_error(&diagnostics),
+            sizes,
+            requirements: results(&base.design.requirements),
+            preferences: results(&base.design.preferences),
+            unknowns: base.design.unknowns.clone(),
+            assumptions: range.list(|s| assumptions(&s.design)),
+            cutting_list: range.list(|s| cutting_list(&s.patterns)),
+            fabric_list: range.list(|s| fabric_list(&s.design, &s.patterns)),
+            shopping_list: drawn(&|s| shopping_list(&s.design)),
+            instructions: drawn(&|s| instructions(&s.design)),
+            slashes: (range.sizes.len() > 1).then(|| slashes(range)),
             diagnostics,
-        };
-        (report, patterns)
+        }
     }
 
     /// The report for a design file that did not run.
@@ -128,6 +231,8 @@ impl Report {
             design: design.to_owned(),
             ok: false,
             diagnostics: vec![diagnostic],
+            sizes: Vec::new(),
+            slashes: None,
             requirements: Vec::new(),
             preferences: Vec::new(),
             unknowns: Vec::new(),
@@ -153,20 +258,31 @@ impl fmt::Display for Report {
             if let Some(at) = &d.source {
                 write!(f, " {}:{}:{}", at.file, at.line, at.column)?;
             }
+            match &d.sizes[..] {
+                [] => {}
+                [one] => write!(f, " (size {one})")?,
+                [first, ..] => write!(f, " (sizes {}, numbers for {first})", d.sizes.join(", "))?,
+            }
             writeln!(f, ": {}", d.message)?;
             if let Some(help) = &d.help {
                 writeln!(f, "  help: {help}")?;
             }
         }
-        let solved = self
-            .unknowns
-            .iter()
+        for line in self.size_table() {
+            writeln!(f, "{line}")?;
+        }
+        // The table has them for every size.
+        let unknowns = self.unknowns.iter().filter(|_| self.sizes.is_empty());
+        let solved = unknowns
             .map(|u| format!("{} is {}", u.name, u.value))
             .collect();
         let missed = self.preferences.iter().filter(|p| !p.met).map(|p| {
             let r = &p.requirement;
             format!("{} is {}, and {} was preferred", r.name, r.actual, r.target)
         });
+        if let Some(slashes) = &self.slashes {
+            writeln!(f, "{slashes}.")?;
+        }
         for (title, lines) in [
             ("Solved, or the best attempt:", &solved),
             (
@@ -186,13 +302,94 @@ impl fmt::Display for Report {
                 }
             }
         }
-        let met = self.requirements.iter().filter(|r| r.met).count();
-        let state = if self.ok { "ok" } else { "has errors" };
+        let is_warning = |d: &&Diagnostic| d.severity == Severity::Warning;
+        let state = match self.diagnostics.iter().filter(is_warning).count() {
+            _ if !self.ok => "has errors".to_owned(),
+            0 => "ok".to_owned(),
+            1 => "no errors, but 1 warning".to_owned(),
+            n => format!("no errors, but {n} warnings"),
+        };
+        if self.sizes.is_empty() {
+            let met = self.requirements.iter().filter(|r| r.met).count();
+            let count = self.requirements.len();
+            return write!(
+                f,
+                "{}: {state}, {met} of {count} requirements met",
+                self.design
+            );
+        }
+        let is_good = |s: &&SizeResult| s.ok && s.requirements.iter().all(|r| r.met);
+        let good = self.sizes.iter().filter(is_good).count();
         write!(
             f,
-            "{}: {state}, {met} of {} requirements met",
+            "{}: {state}, every requirement met in {good} of {} sizes",
             self.design,
-            self.requirements.len()
+            self.sizes.len()
         )
+    }
+}
+
+/// A row of the size table: its title, and a cell for each size.
+type Row = (String, Vec<String>);
+
+impl Report {
+    /// A row for each measurement, solved value, and requirement, and a column for each size.
+    fn size_table(&self) -> Vec<String> {
+        let Some(first) = self.sizes.first() else {
+            return Vec::new();
+        };
+        let row = |name: &str, value: &dyn Fn(&SizeResult) -> Option<String>| -> Row {
+            let cells = self.sizes.iter().map(|s| value(s).unwrap_or_default());
+            (format!("  {name}"), cells.collect())
+        };
+        let measured = first.measurements.iter().enumerate();
+        let measured = measured.map(|(i, m)| {
+            row(&m.name, &|s| {
+                s.measurements.get(i).map(|m| m.value.to_string())
+            })
+        });
+        let solved = first.unknowns.iter().enumerate();
+        let solved =
+            solved.map(|(i, u)| row(&u.name, &|s| s.unknowns.get(i).map(|u| u.value.to_string())));
+        let required = first.requirements.iter().enumerate().map(|(i, r)| {
+            row(&r.requirement.name, &|s| {
+                let result = s.requirements.get(i)?;
+                let note = if result.met { "" } else { " (missed)" };
+                Some(format!("{}{note}", result.requirement.actual))
+            })
+        });
+        // What is the same in every size and met, such as an angle, says nothing here.
+        let differs =
+            |(_, cells): &Row| cells.iter().any(|c| *c != cells[0] || c.contains("missed"));
+        let names = self.sizes.iter().map(|s| {
+            let base = if s.is_base { " (base)" } else { "" };
+            format!("{}{base}", s.name)
+        });
+        let mut rows: Vec<Row> = vec![("Sizes:".to_owned(), names.collect())];
+        rows.extend(measured);
+        for (title, part) in [
+            ("Solved:", solved.collect::<Vec<Row>>()),
+            ("Finished:", required.filter(differs).collect()),
+        ] {
+            if !part.is_empty() {
+                rows.push((title.to_owned(), Vec::new()));
+                rows.extend(part);
+            }
+        }
+        let width = |cells: &mut dyn Iterator<Item = &String>| {
+            cells.map(|c| c.chars().count()).max().unwrap_or(0)
+        };
+        let first = width(&mut rows.iter().map(|r| &r.0));
+        let columns: Vec<usize> = (0..self.sizes.len())
+            .map(|i| width(&mut rows.iter().filter_map(|r| r.1.get(i))))
+            .collect();
+        let line = |(name, cells): &Row| {
+            let cells = cells.iter().zip(&columns);
+            let cells: Vec<String> = cells.map(|(c, w)| format!("{c:>w$}")).collect();
+            format!("{name:<first$}  {}", cells.join("  "))
+                .trim_end()
+                .to_owned()
+        };
+        rows.iter().map(line).collect()
     }
 }

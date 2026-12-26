@@ -139,6 +139,8 @@ struct Work<'a> {
     /// Pieces of work that something was put into, and the seams that were sewn on it after that.
     filled: BTreeSet<&'a str>,
     late: BTreeSet<&'a str>,
+    /// Two pieces with their right sides outside, since the seam between them was turned.
+    turned: BTreeSet<[&'a str; 2]>,
     zipped: BTreeSet<&'a str>,
     /// Pieces of work that was stuffed.
     stuffed: BTreeSet<&'a str>,
@@ -190,6 +192,7 @@ impl<'a> Work<'a> {
             inside_out: BTreeSet::new(),
             filled: BTreeSet::new(),
             late: BTreeSet::new(),
+            turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
@@ -313,6 +316,7 @@ impl<'a> Work<'a> {
             .filter_map(|c| self.unmade(&c.trim, "sewn in"));
         let mut found: Vec<Diagnostic> = unmade.collect();
         found.extend(self.crosses_too_early(name, seam));
+        found.extend(self.lies_inside_out(name, seam));
         let layers = seam.layers.iter().flat_map(|l| &l.runs);
         if layers
             .into_iter()
@@ -335,6 +339,37 @@ impl<'a> Work<'a> {
         }
         found.extend(self.sealed(name));
         found
+    }
+
+    /// Two pieces that were sewn right sides together and turned have their wrong sides against each
+    /// other. Next to each other in a later seam, one lies with its right side up and one down.
+    fn lies_inside_out(&self, name: &str, seam: &Seam) -> Option<Diagnostic> {
+        let is_flat = !matches!(seam.kind, SeamKind::Lapped) && !seam.kind.is_within_piece();
+        let pair = seam.layers.windows(2).filter(|_| is_flat).find_map(|pair| {
+            let is_same_way = pair[0].face == pair[1].face;
+            pair[0].runs.iter().filter(|_| is_same_way).find_map(|a| {
+                let mut others = pair[1]
+                    .runs
+                    .iter()
+                    .map(|b| [a.piece.as_str(), b.piece.as_str()]);
+                others.find(|[a, b]| self.turned.contains(&[*a.min(b), *a.max(b)]))
+            })
+        });
+        let [first, second] = pair?;
+        let layer = seam
+            .layers
+            .iter()
+            .find(|l| l.runs.iter().any(|r| r.piece == second))?;
+        let (side, other) = match layer.face {
+            Face::Up => ("up", "down"),
+            Face::Down => ("down", "up"),
+        };
+        let message = format!(
+            "\"{first}\" and \"{second}\" were turned right side out before seam \"{name}\", but both lie in it with their right side {side}"
+        );
+        Some(Diagnostic::warning(Code::StepOrder, message).with_help(format!(
+            "their wrong sides lie against each other, so one has to lie the other way: layer([{second}. ...], face = \"{other}\")"
+        )))
     }
 
     /// A seam passes from one edge to the next where another seam or a dart joins them, so that
@@ -731,7 +766,14 @@ impl<'a> Work<'a> {
             }
             Target::Edges { edges } => {
                 let open = |e: &EdgeName| open_length(self.design, &e.piece, &e.edge, &self.sewn);
-                let gap = edges.iter().map(open).sum();
+                let named: f64 = edges.iter().map(open).sum();
+                // Laid flat, an opening is half as wide as it is around.
+                let around: f64 = self.open_around(edges).iter().map(open).sum();
+                let gap = if named < 0.5 {
+                    named
+                } else {
+                    named.max(around / 2.0)
+                };
                 let name = edge_names(self.design, edges).join(" + ");
                 if gap < 0.5 {
                     return refuse(
@@ -750,6 +792,31 @@ impl<'a> Work<'a> {
         })
     }
 
+    /// The open edges that run on from some others, over the seams that are sewn.
+    fn open_around(&self, edges: &[EdgeName]) -> Vec<EdgeName> {
+        let sewn = self.sewn.iter().map(|n| (*n, &self.design.seams[*n]));
+        let joined = joined_by(self.design, sewn);
+        let corners = |e: &EdgeName| -> Option<[String; 2]> {
+            let edge = self.design.panel_of(&e.piece)?.edges.get(&e.edge)?;
+            Some([&edge.from, &edge.to].map(|corner| format!("{}.{corner}", e.piece)))
+        };
+        let meets = |a: &EdgeName, b: &EdgeName| {
+            let (Some(a), Some(b)) = (corners(a), corners(b)) else {
+                return false;
+            };
+            a.iter()
+                .any(|p| b.iter().any(|q| p == q || joined.has_both(p, q)))
+        };
+        let work = self.joined_to(&edges[0].piece);
+        let mut left = self.open_edges(&work);
+        let mut out: Vec<EdgeName> = edges.to_vec();
+        left.retain(|e| !out.contains(e));
+        while let Some(at) = left.iter().position(|e| out.iter().any(|o| meets(e, o))) {
+            out.push(left.swap_remove(at));
+        }
+        out
+    }
+
     fn turn(&mut self, through: &'a Target) -> Vec<Diagnostic> {
         match self.way_in(through, "turned") {
             Err(refused) => vec![refused],
@@ -759,6 +826,17 @@ impl<'a> Work<'a> {
                 for seam in seams {
                     if self.pieces_of(seam).iter().any(|p| work.contains(p)) {
                         self.inside_out.remove(seam);
+                        let layers = &self.design.seams[seam].layers;
+                        let Some(up) = face_to_face(layers.iter()) else {
+                            continue;
+                        };
+                        for a in &layers[up].runs {
+                            let pairs = layers[up + 1].runs.iter().map(|b| {
+                                let (a, b) = (a.piece.as_str(), b.piece.as_str());
+                                [a.min(b), a.max(b)]
+                            });
+                            self.turned.extend(pairs.filter(|[a, b]| a != b));
+                        }
                     }
                 }
                 narrow(gap, &place, "turn").into_iter().collect()

@@ -15,6 +15,8 @@ pub(crate) struct Draft {
     pub design: RefCell<Design>,
     /// Names and values of the unknowns, while the solver is at work.
     pub trial: Option<Vec<(String, f64)>>,
+    /// The place in the size table that the file runs for. `None` is the base size.
+    pub size: Option<usize>,
     /// What the design file printed. The solver runs a file many times, and only the last run's
     /// lines are shown.
     pub printed: RefCell<Vec<String>>,

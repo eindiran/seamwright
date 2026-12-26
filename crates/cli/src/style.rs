@@ -69,6 +69,7 @@ pub(crate) struct Style {
     pub header: Header,
     pub pieces: Pieces,
     pub lines: Lines,
+    pub sizes: SizeLines,
     pub notches: Notches,
     pub text: Texts,
     pub boxes: Boxes,
@@ -133,6 +134,13 @@ impl Lines {
             ("mark", &mut self.mark),
         ]
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SizeLines {
+    pub colors: Vec<Paint>,
+    pub dashes: Vec<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -298,6 +306,7 @@ pub(crate) struct Show {
     pub grain: bool,
     pub marks: bool,
     pub notes: bool,
+    pub sizes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -412,6 +421,22 @@ impl Style {
                 positive(format!("a part of lines.{name}.dash"), *part)?;
             }
         }
+        if self.sizes.colors.is_empty() || self.sizes.dashes.is_empty() {
+            bail!("sizes.colors and sizes.dashes need at least one entry each");
+        }
+        if self.sizes.colors.iter().any(|c| c.0.is_none()) {
+            bail!("sizes.colors has \"none\", but nobody can cut along a line that is not there");
+        }
+        for dash in &self.sizes.dashes {
+            if dash.len() % 2 == 1 {
+                bail!(
+                    "a list in sizes.dashes needs a gap for every stretch of ink, so an even count"
+                );
+            }
+            for part in dash {
+                positive("a part of sizes.dashes".into(), *part)?;
+            }
+        }
         for role in Role::ALL {
             positive(
                 format!("text.{}.size", role.name()),
@@ -447,6 +472,9 @@ impl Style {
             line.width *= by;
             line.dash.iter_mut().for_each(|part| *part *= by);
         }
+        for part in out.sizes.dashes.iter_mut().flatten() {
+            *part *= by;
+        }
         for role in Role::ALL {
             out.text.of_mut(role).size *= by;
         }
@@ -464,6 +492,21 @@ impl Style {
         out
     }
 
+    /// The same look with the lines of one of several nested sizes, by its place in the table.
+    pub fn for_size(&self, place: usize) -> Self {
+        let mut out = self.clone();
+        let color = self.sizes.colors[place % self.sizes.colors.len()];
+        for (_, line) in out.lines.all_mut() {
+            line.color = color;
+        }
+        let dash = &self.sizes.dashes[place % self.sizes.dashes.len()];
+        // A dart is told from the others by its line as well, which is thinner than a cut line.
+        out.lines.cut.dash.clone_from(dash);
+        out.lines.dart.dash.clone_from(dash);
+        out.text.note.color = color;
+        out
+    }
+
     /// The same look for white paper. Light lines and letters get darker, and dark areas light.
     pub fn on_paper(&self) -> Self {
         let mut out = self.clone();
@@ -472,6 +515,7 @@ impl Style {
         for (_, line) in out.lines.all_mut() {
             darker(&mut line.color);
         }
+        out.sizes.colors.iter_mut().for_each(darker);
         // Letters of seams have a box of their own color behind them, unless it is left out.
         let has_box = out.boxes.letter.fill.0.is_some();
         for role in Role::ALL

@@ -11,6 +11,7 @@ mod operation;
 mod panel;
 mod quantity;
 mod seam;
+mod size;
 mod trim;
 mod unknown;
 
@@ -21,5 +22,6 @@ pub use operation::{Attached, EdgeName, Operation, Step, Target};
 pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat, Point};
 pub use quantity::{Origin, Quantity, Sourced, Unit};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
+pub use size::{SizeColumn, SizeTable};
 pub use trim::{BoughtKind, Bow, Caught, Filling, Made, Purchase, StripFold, Trim, TrimEnd};
 pub use unknown::{LimitHit, Solution, Unknown};

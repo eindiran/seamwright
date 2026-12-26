@@ -557,13 +557,15 @@ fn undetermined(unknowns: &[Unknown], slopes: Vec<Vec<f64>>) -> Vec<String> {
 }
 
 /// Solves a design. `run` gives the design for a set of values, in the order of its unknowns,
-/// and `first` is the design at their start.
+/// and `first` is the design at their start. `near` has values to start from instead, such as the
+/// answer of the next size.
 ///
 /// The result has the best values found and says how the solve ended. An error is returned only
 /// when the design cannot be run at the values that were chosen.
 pub fn solve(
     run: &dyn Fn(&[f64]) -> Result<Design, Diagnostic>,
     first: Design,
+    near: Option<&[f64]>,
 ) -> Result<Design, Diagnostic> {
     if first.unknowns.is_empty() || !first.structure_errors().is_empty() {
         return Ok(first);
@@ -579,7 +581,12 @@ pub fn solve(
     };
     let unknowns = first.unknowns.clone();
     let ranges: Vec<Range> = unknowns.iter().map(Range::new).collect();
-    let Some(start) = solver.trial(unknowns.iter().map(|u| u.start).collect()) else {
+    let near = near.filter(|n| n.len() == ranges.len()).and_then(|near| {
+        let within = near.iter().zip(&ranges);
+        solver.trial(within.map(|(v, r)| v.clamp(r.low, r.high)).collect())
+    });
+    let start = near.or_else(|| solver.trial(unknowns.iter().map(|u| u.start).collect()));
+    let Some(start) = start else {
         return Ok(first);
     };
     let (mut best, met) = solver.search(&start, &ranges, &[]);
@@ -674,7 +681,7 @@ mod tests {
     ) -> (Vec<f64>, Solution) {
         let run = |values: &[f64]| Ok(design(unknowns, values, conditions(values)));
         let starts: Vec<f64> = unknowns.iter().map(|u| u.0).collect();
-        let solved = solve(&run, run(&starts).unwrap()).unwrap();
+        let solved = solve(&run, run(&starts).unwrap(), None).unwrap();
         (
             solved.unknowns.iter().map(|u| u.value.value).collect(),
             solved.solution.unwrap(),
@@ -734,7 +741,7 @@ mod tests {
             ];
             Ok(design)
         };
-        let solved = solve(&run, run(&[1.0, 1.0]).unwrap()).unwrap();
+        let solved = solve(&run, run(&[1.0, 1.0]).unwrap(), None).unwrap();
         assert!(solved.solution.unwrap().met);
         for unknown in &solved.unknowns {
             assert!((unknown.value.value - 30.0).abs() < 1e-3, "{unknown:?}");
@@ -752,7 +759,7 @@ mod tests {
             Ok(design)
         };
         let starts: Vec<f64> = unknowns.iter().map(|u| u.0).collect();
-        let solved = solve(&run, run(&starts).unwrap()).unwrap();
+        let solved = solve(&run, run(&starts).unwrap(), None).unwrap();
         assert!(solved.solution.unwrap().met);
         solved.unknowns.iter().map(|u| u.value.value).collect()
     }
@@ -889,7 +896,7 @@ mod tests {
             let height = condition("height", (values[0] - 1.0).ln(), Relation::Equals, -3.0);
             Ok(design(&[(5.0, ANY.0, ANY.1)], values, vec![height]))
         };
-        let solved = solve(&run, run(&[5.0]).unwrap()).unwrap();
+        let solved = solve(&run, run(&[5.0]).unwrap(), None).unwrap();
         assert!(solved.solution.unwrap().met);
         assert!((solved.unknowns[0].value.value - (1.0 + (-3.0_f64).exp())).abs() < 1e-6);
     }

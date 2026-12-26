@@ -107,8 +107,8 @@ front_shape = panel(..., darts = {
   length or a fraction from the edge's first point. `depth` goes square into the panel
 - Sewn, the dart makes the edge shorter by `width`. `front.waist` is the sewn edge without the
   dart: its `length`, `part()`, seams, and finishes leave the dart out
-- The legs, the cut line, and the edge on both sides are trued for the sewn dart. The steps are yours
-  to write: `[sew(d) for d in front.darts]`
+- The legs, the cut line, and the edge on both sides are trued for the sewn dart, which bends a straight
+  edge by some millimeters. The steps are yours to write: `[sew(d) for d in front.darts]`
 - A dart has one tip. For a dart with two, split the panel at its widest place
 
 ### Pleats
@@ -247,4 +247,4 @@ each curve square to the seam.
 - Snaps and buckles. Put them on the shopping list with `buy("snap", count = 1)`, and check with
   `front.distance("snap", "top_l")` that both halves meet
 
-`seamwright guide trims` is about straps, belts, cords, elastic, bows, and stuffing.
+`seamwright guide trims` is about straps, cords, elastic, bows, and stuffing, `guide sizes` about sizes.

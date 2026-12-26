@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 
 use seamwright_kernel::{
-    LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm, is_folded_late,
-    layer_lengths, pressed, run_names, seam_ends, seam_letters, tunnel_length_mm, worked_on,
+    LAP_MM, LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm,
+    is_folded_late, is_tunnel_closed, layer_lengths, pressed, run_names, seam_ends, seam_letters,
+    tunnel_length_mm, worked_on,
 };
 use seamwright_model::{
-    Attached, Bow, Caught, Construction, Design, EdgeName, Face, Finish, Layer, Made, Operation,
-    Quantity, Seam, SeamKind, Step, StripFold, Target, Trim,
+    Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, Layer, Made,
+    Operation, Quantity, Seam, SeamKind, Step, StripFold, Target, Trim,
 };
 
 use crate::lists::{about, stuffing};
@@ -443,7 +444,19 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
             } else {
                 String::new()
             };
-            format!("Pull {trim} through the hem of {name}{gathers}")
+            let is_elastic = matches!(
+                design.trims[trim].made,
+                Made::Bought {
+                    kind: BoughtKind::Elastic,
+                    ..
+                }
+            );
+            let cut = if is_elastic {
+                format!("Cut {trim} {} long. ", rounded(trim_mm + LAP_MM))
+            } else {
+                String::new()
+            };
+            format!("{cut}Pull {trim} through the hem of {name}{gathers}")
         }
         Operation::Stuff { through, .. } => {
             let how_much = stuffing(design, i).map_or(String::new(), |(name, grams, _)| {
@@ -529,6 +542,30 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
     }
 }
 
+/// What is left to do with an elastic once it is in its hem.
+fn fasten(design: &Design, operation: &Operation) -> String {
+    let Operation::Thread { trim, through } = operation else {
+        return String::new();
+    };
+    let made = &design.trims[trim].made;
+    if !matches!(
+        made,
+        Made::Bought {
+            kind: BoughtKind::Elastic,
+            ..
+        }
+    ) {
+        String::new()
+    } else if is_tunnel_closed(design, through) {
+        format!(
+            " Lay its ends {} over each other, sew them together, and sew the way in shut.",
+            length(LAP_MM)
+        )
+    } else {
+        " Stitch both ends down at the ends of the hem.".to_owned()
+    }
+}
+
 /// What later steps pull through a hem, so that the way in is not sewn shut.
 fn pulled_through(design: &Design, step: usize, hem: &[EdgeName]) -> String {
     let later = design.steps.iter().enumerate().skip(step + 1);
@@ -543,7 +580,7 @@ fn pulled_through(design: &Design, step: usize, hem: &[EdgeName]) -> String {
     threads.collect()
 }
 
-fn capitalized(text: &str) -> String {
+pub(crate) fn capitalized(text: &str) -> String {
     let mut letters = text.chars();
     let first = letters.next().map(|c| c.to_uppercase().to_string());
     first.unwrap_or_default() + letters.as_str()
@@ -556,11 +593,12 @@ pub fn instructions(design: &Design) -> Vec<String> {
     let describe = |i| trim_step(design, &letters, i).unwrap_or_else(|| step(design, &letters, i));
     let line = |(i, step): (usize, &Step)| {
         let (text, note) = (describe(i), &step.note);
+        let after = fasten(design, &step.operation);
         let note = note.as_ref().map(|n| n.trim_end_matches('.').to_owned());
         match note {
             Some(note) if text.is_empty() => format!("{note}."),
-            Some(note) => format!("{text}. {}.", capitalized(&note)),
-            None => format!("{text}."),
+            Some(note) => format!("{text}. {}.{after}", capitalized(&note)),
+            None => format!("{text}.{after}"),
         }
     };
     design.steps.iter().enumerate().map(line).collect()

@@ -587,11 +587,18 @@ pub struct Bought {
     pub lengths_mm: Vec<f64>,
 }
 
+/// How far the ends of an elastic lie over each other where they are sewn together.
+pub const LAP_MM: f64 = 20.0;
+
+/// True when some edges go all the way around, as at a waist.
+#[must_use]
+pub fn is_tunnel_closed(design: &Design, through: &[EdgeName]) -> bool {
+    !has_open_end(design, through)
+}
+
 /// Every bought strap and cord, with pieces of the same kind together.
 #[must_use]
 pub fn bought(design: &Design) -> Vec<Bought> {
-    /// An elastic that goes around has its ends sewn over each other.
-    const LAP_MM: f64 = 20.0;
     let mut out: BTreeMap<(String, String), Bought> = BTreeMap::new();
     for (name, trim) in &design.trims {
         let Made::Bought { what, kind } = &trim.made else {

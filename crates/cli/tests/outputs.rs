@@ -432,6 +432,14 @@ steps(loop.steps + [sew("edge"), sew("back"), turn(through = skirt.top), work([s
         text.contains("Step 7 pulls band through it, through a gap of 4 cm"),
         "{text}"
     );
+    assert!(
+        text.contains("7. Cut band 520 mm long. Pull band"),
+        "{text}"
+    );
+    assert!(
+        text.contains("20 mm over each other, sew them together"),
+        "{text}"
+    );
 }
 
 /// The other end of a pleat has a name that no author wrote.
@@ -451,6 +459,104 @@ steps([sew("left"), turn(through = one.top)])
     assert!(!text.contains("tuck_end"), "{text}");
     let quoted = check_rectangles(&source.replace("one.top)", "\"one.top\")"));
     assert!(quoted.contains("leave out the quotes"), "{quoted}");
+}
+
+/// Exports the skirt in some sizes, or in all of them, and returns the files' names and the SVG.
+fn export_skirt(sizes: Option<&str>) -> (Vec<String>, String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let to = dir.path().to_str().expect("a plain path");
+    let mut args = vec!["export", "examples/skirt.star", "-o", to];
+    args.extend(sizes.map(|s| ["--sizes", s]).into_iter().flatten());
+    let out = seamwright(&args);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{text}");
+    let files = std::fs::read_dir(dir.path()).expect("the directory exists");
+    let name = |f: std::io::Result<std::fs::DirEntry>| {
+        f.expect("a file")
+            .file_name()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut names: Vec<String> = files.map(name).collect();
+    names.sort();
+    let is_svg = |n: &&String| Path::new(n).extension().is_some_and(|e| e == "svg");
+    let svg = names.iter().find(is_svg).expect("an SVG");
+    let svg = std::fs::read_to_string(dir.path().join(svg)).expect("a readable SVG");
+    (names, svg, dir)
+}
+
+/// The width and height of each cut line of an SVG, in millimeters.
+fn cut_sizes(svg: &str) -> Vec<(f64, f64)> {
+    let document = roxmltree::Document::parse(svg).expect("valid XML");
+    let cut = document
+        .descendants()
+        .filter(|n| n.attribute("class") == Some("cut") && n.has_attribute("points"));
+    let size = |node: roxmltree::Node| {
+        let points = node.attribute("points").expect("points").split_whitespace();
+        let points: Vec<(f64, f64)> = points
+            .map(|p| {
+                let (x, y) = p.split_once(',').expect("x,y");
+                (x.parse().expect("a number"), y.parse().expect("a number"))
+            })
+            .collect();
+        let range = |of: fn(&(f64, f64)) -> f64| {
+            let all = || points.iter().map(of);
+            all().fold(f64::MIN, f64::max) - all().fold(f64::MAX, f64::min)
+        };
+        (range(|p| p.0), range(|p| p.1))
+    };
+    cut.map(size).collect()
+}
+
+/// Nested or alone, a size has the same cut lines.
+#[test]
+fn sizes_are_nested_or_drawn_alone() {
+    let (names, nested, _dir) = export_skirt(None);
+    assert_eq!(names, ["skirt-a4.pdf", "skirt.svg"]);
+    let (names, alone, _dir) = export_skirt(Some("42"));
+    assert_eq!(names, ["skirt-42-a4.pdf", "skirt-42.svg"]);
+    let nested = cut_sizes(&nested);
+    let alone = cut_sizes(&alone);
+    // The key to the lines has a sample for each size, which is no pattern.
+    let is_pattern = |s: &&(f64, f64)| s.1 > 1.0;
+    assert_eq!(nested.iter().filter(is_pattern).count(), 6 * 3);
+    let patterns: Vec<_> = alone.iter().filter(is_pattern).collect();
+    assert_eq!(patterns.len(), 3);
+    for (width, height) in patterns {
+        let same = |s: &&(f64, f64)| (s.0 - width).abs() < 0.01 && (s.1 - height).abs() < 0.01;
+        assert!(nested.iter().any(|s| same(&s)), "{width} x {height}");
+    }
+}
+
+#[test]
+fn a_report_has_every_size() {
+    let out = seamwright(&["check", "examples/skirt.star", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    let sizes = report["sizes"].as_array().expect("a list of sizes");
+    assert_eq!(sizes.len(), 6);
+    assert_eq!(sizes[4]["name"], "42");
+    assert_eq!(sizes[4]["measurements"][1]["value"]["value"], 1070.0);
+    assert_eq!(sizes[2]["is_base"], true);
+    let cut = report["cutting_list"][0].as_str().expect("a text");
+    assert!(
+        cut.contains("265 / 275 / 285 / 295 / 308 / 320 mm across"),
+        "{cut}"
+    );
+
+    let some = seamwright(&["check", "examples/skirt.star", "--sizes", "36,44"]);
+    let text = String::from_utf8(some.stdout).expect("text");
+    assert!(text.contains("for the sizes 36 / 44"), "{text}");
+    assert!(text.contains("in 2 of 2 sizes"), "{text}");
+
+    for (file, says) in [
+        ("examples/skirt.star", "There are 34, 36, 38"),
+        ("examples/pouch.star", "the design has no sizes()"),
+    ] {
+        let wrong = seamwright(&["check", file, "--sizes", "XXL"]);
+        assert_eq!(wrong.status.code(), Some(2));
+        let text = String::from_utf8_lossy(&wrong.stderr).into_owned();
+        assert!(text.contains(says), "{text}");
+    }
 }
 
 #[test]
@@ -561,7 +667,7 @@ fn render_draws_a_png_of_the_asked_size() {
         "examples/pouch.star",
         "-o",
         file.to_str().unwrap(),
-        "--size",
+        "--pixels",
         "800",
     ]);
     assert!(out.status.success());

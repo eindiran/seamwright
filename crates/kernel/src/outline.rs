@@ -610,7 +610,10 @@ mod tests {
                 let to = outline[(i + 1) % outline.len()];
                 let out = outward(unit(to - *from));
                 for step in 0..=20 {
-                    let on_line = from.lerp(to, f64::from(step) / 20.0);
+                    // Beside a neighbor without allowance, the cut line goes straight out from the
+                    // corner, and rounding would decide whether a place on it is inside.
+                    let share = (f64::from(step) / 20.0).clamp(1e-6, 1.0 - 1e-6);
+                    let on_line = from.lerp(to, share);
                     let edge = on_line + out * (widths[i] - 1e-6);
                     prop_assert!(widths[i] < 1e-3 || region.contains(edge), "side {i} at step {step}");
                 }

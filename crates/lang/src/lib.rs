@@ -9,6 +9,7 @@ mod draft;
 mod item;
 mod number;
 mod seams;
+mod sizes;
 mod trims;
 
 use std::cell::RefCell;
@@ -16,7 +17,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use seamwright_kernel::solve;
-use seamwright_model::{Code, Design, Diagnostic, SourceSpan};
+use seamwright_model::{Code, Design, Diagnostic, SizeColumn, SourceSpan, Unit};
 use starlark::environment::{Globals, GlobalsBuilder, LibraryExtension, Module};
 use starlark::eval::Evaluator;
 use starlark::syntax::{AstModule, Dialect};
@@ -43,6 +44,7 @@ fn globals() -> Globals {
     GlobalsBuilder::extended_by(&extensions)
         .with(api::functions)
         .with(trims::functions)
+        .with(sizes::functions)
         .build()
 }
 
@@ -55,13 +57,77 @@ pub fn check_syntax(file: &str, source: &str) -> Result<(), Diagnostic> {
     parse(file, source).map(|_| ())
 }
 
-/// Runs a design file, and solves for its unknowns. The design it returns may still have errors
-/// that a check finds.
+/// Runs a design file, and solves for its unknowns. A design with sizes runs for its base size. The
+/// design it returns may still have errors that a check finds.
 pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
+    let (design, printed) = evaluate_for(file, source, None, None)?;
+    for line in printed {
+        eprintln!("{line}");
+    }
+    Ok(design)
+}
+
+/// Runs a design file for the other sizes of its table, by their places in it. `base` is what
+/// [`evaluate`] returned.
+///
+/// Each size starts from the answer of its neighbor toward the base, so that all of them have the
+/// same kind of answer. The sizes on the way to a wanted one are solved as well.
+#[must_use]
+pub fn evaluate_sizes(
+    file: &str,
+    source: &str,
+    base: &Design,
+    wanted: &[usize],
+) -> Vec<(usize, Result<Design, Diagnostic>)> {
+    let Some(table) = &base.sizes else {
+        return Vec::new();
+    };
+    let (Some(first), Some(last)) = (wanted.iter().min(), wanted.iter().max()) else {
+        return Vec::new();
+    };
+    let chain = |places: Vec<usize>| {
+        let mut near = answer(base);
+        let mut out = Vec::new();
+        for place in places {
+            let design = evaluate_for(file, source, Some(place), near.as_deref()).map(|(d, _)| d);
+            if let Ok(solved) = &design {
+                near = answer(solved).or(near);
+            }
+            out.push((place, design));
+        }
+        out
+    };
+    let smaller: Vec<usize> = (*first..table.base).rev().collect();
+    let larger: Vec<usize> = (table.base + 1..=*last).collect();
+    let mut all = std::thread::scope(|scope| {
+        let smaller = scope.spawn(|| chain(smaller));
+        let mut all = chain(larger);
+        all.extend(smaller.join().expect("a design that fails is an error"));
+        all
+    });
+    all.retain(|(place, _)| wanted.contains(place));
+    all.sort_by_key(|(place, _)| *place);
+    all
+}
+
+/// The values of the unknowns, when they meet every condition.
+fn answer(design: &Design) -> Option<Vec<f64>> {
+    let is_met = design.solution.as_ref().is_some_and(|s| s.met);
+    is_met.then(|| design.unknowns.iter().map(|u| u.value.value).collect())
+}
+
+/// Runs a design file for one size, and solves for its unknowns from a neighbor's answer. Returns
+/// what the last run printed as well.
+fn evaluate_for(
+    file: &str,
+    source: &str,
+    size: Option<usize>,
+    near: Option<&[f64]>,
+) -> Result<(Design, Vec<String>), Diagnostic> {
     let globals = globals();
     let printed = RefCell::new(Vec::new());
     let run = |trial| {
-        let (design, lines) = run(file, source, &globals, trial)?;
+        let (design, lines) = run(file, source, &globals, size, trial)?;
         printed.replace(lines);
         Ok(design)
     };
@@ -72,15 +138,12 @@ pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
             names.iter().cloned().zip(values.iter().copied()).collect(),
         ))
     };
-    let mut design = solve(&try_values, first)?;
-    for line in printed.take() {
-        eprintln!("{line}");
-    }
+    let mut design = solve(&try_values, first, near)?;
     if design.name.is_empty() {
         let stem = Path::new(file).file_stem();
         design.name = stem.map_or_else(|| "design".into(), |s| s.to_string_lossy().into_owned());
     }
-    Ok(design)
+    Ok((design, printed.take()))
 }
 
 /// Runs a design file once. Returns the design, and the lines it printed.
@@ -88,11 +151,13 @@ fn run(
     file: &str,
     source: &str,
     globals: &Globals,
+    size: Option<usize>,
     trial: Option<Vec<(String, f64)>>,
 ) -> Result<(Design, Vec<String>), Diagnostic> {
     let ast = parse(file, source)?;
     let draft = Draft {
         trial,
+        size,
         ..Draft::default()
     };
     let run = || {
@@ -112,8 +177,37 @@ fn run(
         let message = "the design file made a value that is too large to hold";
         return Err(Diagnostic::error(Code::Evaluation, message));
     };
-    result.map_err(|e| diagnostic(Code::Evaluation, &e))?;
+    result.map_err(|e| {
+        let error = diagnostic(Code::Evaluation, &e);
+        match table_hint(&draft.design.borrow(), &error.message) {
+            Some(hint) if error.help.is_none() || hint.contains("no unit") => error.with_help(hint),
+            _ => error,
+        }
+    })?;
     Ok((draft.design.into_inner(), draft.printed.into_inner()))
+}
+
+/// What the size table has to do with an error. A wrong number fails where it is used, far from the
+/// table.
+fn table_hint(design: &Design, message: &str) -> Option<String> {
+    let table = design.sizes.as_ref()?;
+    let value = |c: &SizeColumn| c.values[table.current];
+    let is_plain = |c: &&SizeColumn| value(c).unit == Unit::One && message.contains("plain number");
+    if let Some(plain) = table.columns.iter().find(is_plain) {
+        return Some(format!(
+            "\"{}\" in sizes() has no unit. Write its list as [80, 88] * cm",
+            plain.name
+        ));
+    }
+    let list = table
+        .columns
+        .iter()
+        .map(|c| format!("{} {}", c.name, value(c)));
+    Some(format!(
+        "this is size {}, with {}",
+        table.names[table.current],
+        list.collect::<Vec<_>>().join(", ")
+    ))
 }
 
 fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {

@@ -4,6 +4,7 @@ mod check;
 mod cut;
 mod draft;
 mod fit;
+mod grade;
 mod halve;
 mod layout;
 mod meet;
@@ -18,6 +19,7 @@ mod trims;
 pub use check::check;
 pub use cut::{CutPattern, EdgeLabel, LabelKind, Notch, cut_patterns, seam_letters};
 pub use draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfold};
+pub use grade::check_sizes;
 pub use layout::{FabricNeed, Rows, fabric_needs, rows};
 pub use mouth::{PleatLines, Pressed, pressed};
 pub use order::{is_folded_late, stuffed_volume_mm3, worked_on};
@@ -28,5 +30,6 @@ pub use path::{
 };
 pub use solve::solve;
 pub use trims::{
-    Bought, StrapLines, bought, catching, finished_length_mm, tunnel_length_mm, uncut_length_mm,
+    Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,
+    tunnel_length_mm, uncut_length_mm,
 };

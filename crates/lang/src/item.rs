@@ -226,6 +226,17 @@ pub(crate) enum Item {
     },
     Step(Step),
     Origin(Origin),
+    /// The size that the file runs for, with its measurements.
+    Size {
+        name: String,
+        values: Vec<(String, Number)>,
+    },
+    /// A measurement of the base size, with one step between all sizes or one for each two.
+    Grade {
+        at_base: Number,
+        by: Vec<Number>,
+        origin: Option<Origin>,
+    },
     /// A number or a pair, with an origin of its own.
     Sourced {
         values: Vec<Number>,
@@ -303,6 +314,8 @@ impl fmt::Display for ItemValue {
             Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
             Item::Pleat { edge, .. } => write!(f, "a pleat on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),
+            Item::Size { name, .. } => write!(f, "size \"{name}\""),
+            Item::Grade { at_base, .. } => write!(f, "a measurement graded from {at_base}"),
             Item::Trim(trim) => write!(f, "strap or cord \"{}\"", trim.name),
             Item::TrimEnd { trim, end } => write!(f, "{trim}.{}", end.edge()),
             Item::Bow { name, .. } => write!(f, "bow \"{name}\""),
@@ -412,9 +425,14 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                     piece: PieceRef { name, .. },
                     ..
                 }
-                | Item::Seam(name),
+                | Item::Seam(name)
+                | Item::Size { name, .. },
                 "name",
             ) => Some(heap.alloc(name.as_str())),
+            (Item::Size { values, .. }, _) => {
+                let (_, value) = values.iter().find(|(name, _)| name == attribute)?;
+                Some(value.alloc(heap))
+            }
             (Item::Material { facts, .. }, _) if attribute != "name" => facts.get(attribute, heap),
             (Item::Piece { piece, shape, .. }, "darts" | "pleats") => {
                 let list = if attribute == "darts" {
@@ -449,6 +467,10 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 .map(str::to_owned)
                 .to_vec(),
             Item::Seam(_) => vec!["name".to_owned()],
+            Item::Size { values, .. } => {
+                let names = values.iter().map(|(name, _)| name.clone());
+                names.chain(["name".to_owned()]).collect()
+            }
             _ => Vec::new(),
         }
     }

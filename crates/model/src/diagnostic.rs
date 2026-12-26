@@ -77,6 +77,12 @@ pub enum Code {
     Undetermined,
     /// The finished product does not meet a requirement.
     UnmetRequirement,
+    /// A measurement does not grow steadily from size to size.
+    SizeTable,
+    /// The sizes of a design do not have the same pieces, edges, seams, and steps.
+    SizesDiffer,
+    /// The pattern jumps between two sizes, while the measurements grow evenly.
+    UnevenGrade,
 }
 
 /// A position in a design file. Lines and columns start at 1.
@@ -95,6 +101,9 @@ pub struct Diagnostic {
     pub source: Option<SourceSpan>,
     /// What to change, when the check can tell.
     pub help: Option<String>,
+    /// The sizes that have the problem. Empty for a design in one size, and when all have it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<String>,
 }
 
 impl Diagnostic {
@@ -106,6 +115,7 @@ impl Diagnostic {
             message: message.into(),
             source: None,
             help: None,
+            sizes: Vec::new(),
         }
     }
 

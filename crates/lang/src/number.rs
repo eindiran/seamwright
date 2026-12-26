@@ -13,7 +13,10 @@ use seamwright_model::{Quantity, Unit};
 use starlark::any::ProvidesStaticType;
 use starlark::starlark_simple_value;
 use starlark::values::float::StarlarkFloat;
-use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike, starlark_value};
+use starlark::values::list_or_tuple::UnpackListOrTuple;
+use starlark::values::{
+    Heap, NoSerialize, StarlarkValue, UnpackValue, Value, ValueLike, starlark_value,
+};
 
 /// Powers of length, angle, and mass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Allocative)]
@@ -178,8 +181,14 @@ impl<'v> StarlarkValue<'v> for Number {
         Some(product.map(|n| n.alloc(heap)).map_err(error))
     }
 
+    /// `[80, 88, 96] * cm` gives every number of the list the unit.
     fn rmul(&self, other: Value<'v>, heap: Heap<'v>) -> Option<starlark::Result<Value<'v>>> {
-        self.mul(other, heap)
+        let Ok(Some(list)) = UnpackListOrTuple::<Value>::unpack_value(other) else {
+            return self.mul(other, heap);
+        };
+        let product = |v: Value<'v>| Ok(Self::read(v)?.product(*self, 1)?.alloc(heap));
+        let all: anyhow::Result<Vec<Value>> = list.items.into_iter().map(product).collect();
+        Some(all.map(|all| heap.alloc(all)).map_err(error))
     }
 
     fn div(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {

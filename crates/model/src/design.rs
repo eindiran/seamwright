@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Attached, Bow, Code, Diagnostic, EdgeName, EdgeRun, Filling, Made, Material, Operation, Panel,
-    Piece, Purchase, Quantity, Seam, Solution, SourceSpan, Sourced, Step, Target, Trim, Unknown,
+    Piece, Purchase, Quantity, Seam, SizeTable, Solution, SourceSpan, Sourced, Step, Target, Trim,
+    Unknown,
 };
 
 /// The version of the JSON form of [`Design`]. It changes when a reader has to change.
@@ -63,6 +64,8 @@ pub enum Kind {
     Unknown,
     /// Named by its index in [`Design::steps`].
     Step,
+    /// The size table, which has no name.
+    Sizes,
 }
 
 impl Kind {
@@ -77,6 +80,7 @@ impl Kind {
             Self::Preference => "preference",
             Self::Unknown => "unknown",
             Self::Step => "step",
+            Self::Sizes => "sizes",
         };
         format!("{kind}/{name}")
     }
@@ -86,6 +90,8 @@ impl Kind {
 pub struct Design {
     pub schema: u32,
     pub name: String,
+    /// `None` for a design in one size.
+    pub sizes: Option<SizeTable>,
     pub inputs: BTreeMap<String, Sourced<Quantity>>,
     pub materials: BTreeMap<String, Material>,
     pub panels: BTreeMap<String, Panel>,
@@ -111,6 +117,7 @@ impl Default for Design {
         Self {
             schema: SCHEMA,
             name: String::new(),
+            sizes: None,
             inputs: BTreeMap::new(),
             materials: BTreeMap::new(),
             panels: BTreeMap::new(),

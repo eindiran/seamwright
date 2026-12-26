@@ -1,12 +1,18 @@
-# A fitted knee-length skirt with a waistband and a zip in the center back.
+# A fitted knee-length skirt with a waistband and a zip in the center back, in six sizes.
 #
 # The front is drawn as a half and cut on a fold. The side seams take up part of the difference
 # between hip and waist, and the solver makes the darts as wide as the rest needs.
 
 design("skirt")
 
-waist = measured("waist", 72 * cm, source = "user message")
-hip = measured("hip", 98 * cm, source = "user message")
+size = sizes(
+    [34, 36, 38, 40, 42, 44],
+    base = 38,
+    origin = given_by("user message"),
+    waist = [64, 68, 72, 76, 81, 87] * cm,
+    hip = [90, 94, 98, 102, 107, 112] * cm,
+)
+waist, hip = size.waist, size.hip
 hip_depth = assumed("waist to hip", 20 * cm, reason = "usual for an adult")
 length = assumed("length from the waist", 58 * cm, reason = "ends at the knee")
 waist_ease = assumed("ease at the waist", 1 * cm, reason = "room to breathe")

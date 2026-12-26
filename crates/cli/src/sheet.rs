@@ -6,11 +6,12 @@ use kurbo::{Point, Rect, Vec2};
 use seamwright_kernel::{CutPattern, rows};
 
 use crate::drawing::{Anchor, Drawing, LINE, Look, fills, pattern};
+use crate::range::Nest;
 use crate::style::{Line, Paint, Role, Style};
 
 /// The color of each material that the patterns use.
-pub(crate) fn colors(patterns: &[CutPattern], style: &Style) -> BTreeMap<String, Paint> {
-    let used: BTreeSet<&str> = patterns.iter().map(|p| p.material.as_str()).collect();
+pub(crate) fn colors(nests: &[Nest], style: &Style) -> BTreeMap<String, Paint> {
+    let used: BTreeSet<&str> = nests.iter().map(|n| n.base().material.as_str()).collect();
     let colors = style.material_colors(used.into_iter());
     colors
         .into_iter()
@@ -29,14 +30,30 @@ enum Sample {
     Fabric(Paint, Paint),
 }
 
-fn entries(patterns: &[CutPattern], style: &Style) -> Vec<Entry> {
+fn entries(nests: &[Nest], style: &Style) -> Vec<Entry> {
+    let patterns: Vec<&CutPattern> = nests.iter().map(Nest::base).collect();
+    let nested = nests.first().filter(|n| n.sizes.len() > 1);
     let lines = &style.lines;
     let line = |class, line: &Line, text: &str| Entry {
         sample: Sample::Line(class, line.clone()),
         text: text.to_owned(),
     };
-    let mut out = vec![line("cut", &lines.cut, "Cut")];
-    if style.show.sewing_line {
+    let mut out = match nested {
+        None => vec![line("cut", &lines.cut, "Cut")],
+        Some(nest) => {
+            let sizes = nest.sizes.iter().filter_map(|(size, _)| size.as_ref());
+            sizes
+                .map(|(name, i)| {
+                    line(
+                        "cut",
+                        &style.for_size(*i).lines.cut,
+                        &format!("Size {name}"),
+                    )
+                })
+                .collect()
+        }
+    };
+    if style.show.sewing_line && nested.is_none() {
         out.push(line("sew", &lines.sew, "Sew"));
     }
     if patterns.iter().any(|p| p.fold.is_some()) {
@@ -45,12 +62,13 @@ fn entries(patterns: &[CutPattern], style: &Style) -> Vec<Entry> {
     if style.show.grain {
         out.push(line("grain", &lines.grain, "Grain"));
     }
-    let is_marked = |p: &CutPattern| !p.marks.is_empty() || !p.caught.is_empty();
+    let is_marked = |p: &&CutPattern| !p.marks.is_empty() || !p.caught.is_empty();
     if style.show.marks && patterns.iter().any(is_marked) {
         out.push(line("mark", &lines.mark, "Marks and places"));
     }
-    for (name, color) in colors(patterns, style) {
+    for (name, color) in colors(nests, style) {
         let (inside, allowance) = fills(style, color);
+        let allowance = if nested.is_some() { inside } else { allowance };
         if color.0.is_some() {
             out.push(Entry {
                 sample: Sample::Fabric(inside, allowance),
@@ -62,10 +80,10 @@ fn entries(patterns: &[CutPattern], style: &Style) -> Vec<Entry> {
 }
 
 /// The key to the lines and colors, in rows that are at most this wide.
-pub(crate) fn legend(patterns: &[CutPattern], look: &Look, width: f64) -> Drawing {
+pub(crate) fn legend(nests: &[Nest], look: &Look, width: f64) -> Drawing {
     let size = look.style.text.body.size;
     let (sample_width, row) = (3.6 * size, 2.0 * size);
-    let entries = entries(patterns, &look.style);
+    let entries = entries(nests, &look.style);
     let mut places: Vec<Vec2> = Vec::new();
     let mut at = Vec2::ZERO;
     let mut widest = 0.0_f64;
@@ -122,17 +140,17 @@ fn corners(area: Rect) -> Vec<Point> {
     ]
 }
 
-/// All patterns at true size.
+/// All patterns at true size. `design` is what the header says.
 #[must_use]
-pub fn sheet(design: &str, patterns: &[CutPattern], look: &Look) -> Drawing {
+pub fn sheet(design: &str, nests: &[Nest], look: &Look) -> Drawing {
     /// Wider than high, like a screen.
     const ASPECT: f64 = 1.5;
     let style = &look.style;
     let gap = style.page.gap;
-    let colors = colors(patterns, style);
-    let drawn: Vec<Drawing> = patterns
+    let colors = colors(nests, style);
+    let drawn: Vec<Drawing> = nests
         .iter()
-        .map(|p| pattern(p, look, colors[&p.material], design))
+        .map(|n| pattern(n, look, colors[&n.base().material], design))
         .collect();
     let sizes: Vec<Vec2> = drawn
         .iter()
@@ -149,7 +167,7 @@ pub fn sheet(design: &str, patterns: &[CutPattern], look: &Look) -> Drawing {
     let name = style.header.show.then(|| look.capital(Role::Header));
     let name_width = name.map_or(0.0, |_| look.width(Role::Header, design));
     let width = rows.size.x.max(name_width);
-    let key = (style.header.show && style.header.legend).then(|| legend(patterns, look, width));
+    let key = (style.header.show && style.header.legend).then(|| legend(nests, look, width));
     let below = 0.6 * style.text.header.size;
     let header = name.map_or(0.0, |h| h + gap) + key.as_ref().map_or(0.0, |k| k.height_mm + below);
     out.width_mm = width.max(key.as_ref().map_or(0.0, |k| k.width_mm)) + 2.0 * gap;
@@ -182,10 +200,10 @@ pub fn sheet(design: &str, patterns: &[CutPattern], look: &Look) -> Drawing {
 /// All patterns as a picture whose longer side has `size_px` pixels. Texts, lines, and boxes are
 /// larger than on paper, so that they can still be read.
 #[must_use]
-pub fn picture(design: &str, patterns: &[CutPattern], look: &Look, size_px: u16) -> Drawing {
+pub fn picture(design: &str, nests: &[Nest], look: &Look, size_px: u16) -> Drawing {
     /// Smaller letters are hard to read on a screen.
     const LETTER_PX: f64 = 13.0;
-    let plain = sheet(design, patterns, look);
+    let plain = sheet(design, nests, look);
     let mm_per_px = plain.width_mm.max(plain.height_mm) / f64::from(size_px);
     let smallest = look.style.text.note.size.min(look.style.text.body.size);
     let scale = (LETTER_PX * mm_per_px / smallest).clamp(1.0, 5.0);
@@ -193,7 +211,7 @@ pub fn picture(design: &str, patterns: &[CutPattern], look: &Look, size_px: u16)
         style: look.style.scaled(scale),
         fonts: look.fonts.clone(),
     };
-    sheet(design, patterns, &look)
+    sheet(design, nests, &look)
 }
 
 /// The height of some lines of text.

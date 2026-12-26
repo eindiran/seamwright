@@ -284,17 +284,29 @@ const LISTING: &str = "list the edges in the order in which the seam passes them
 fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Option<String> {
     let name = |leg: &Leg, at: f64| Place::new(leg, at).name(design);
     let (first, last) = (path.legs.first()?, path.legs.last()?);
-    let is_joined = |pair: &[Leg]| {
-        pair[0].run.piece == pair[1].run.piece
-            && name(&pair[0], pair[0].begin) == name(&pair[1], pair[1].end)
-    };
-    if !path.legs.windows(2).all(is_joined) {
+    let is_one_piece = |pair: &&[Leg]| pair[0].run.piece == pair[1].run.piece;
+    let is_joined = |pair: &[Leg]| name(&pair[0], pair[0].begin) == name(&pair[1], pair[1].end);
+    let mut within = path.legs.windows(2).filter(is_one_piece).peekable();
+    if within.peek().is_none() || !within.all(is_joined) {
         return None;
     }
-    let mut runs: Vec<EdgeRun> = path.legs.iter().map(|l| l.run.clone()).collect();
-    // Around the whole piece, the first edge can stay the first.
-    let is_ring = name(first, first.end) == name(last, last.begin);
-    runs[usize::from(is_ring)..].reverse();
+    // Each piece keeps its place in the list, and its own edges are turned around. Around a whole
+    // piece, the first edge can stay the first.
+    let is_ring = first.run.piece == last.run.piece
+        && path.legs.len() > 2
+        && name(first, first.end) == name(last, last.begin);
+    let runs: Vec<EdgeRun> = if is_ring {
+        let rest = path.legs[1..].iter().rev();
+        std::iter::once(first)
+            .chain(rest)
+            .map(|l| l.run.clone())
+            .collect()
+    } else {
+        let pieces = path.legs.chunk_by(|a, b| a.run.piece == b.run.piece);
+        pieces
+            .flat_map(|legs| legs.iter().rev().map(|l| l.run.clone()))
+            .collect()
+    };
     let names = run_names(design, &runs).join(", ");
     let (side, other) = match layer.face {
         Face::Up => ("up", "down"),
@@ -304,7 +316,9 @@ fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Op
     let or = if seam.is_edge_bound() {
         String::new()
     } else {
-        format!(", or say layer([...], face = \"{other}\") if it lies the other way")
+        format!(
+            ", cut the piece the other way around with mirrored, or say layer([...], face = \"{other}\") if it lies the other way"
+        )
     };
     Some(format!(
         "\"{}\" lies with its right side {side}, where its edges run the other way around. List them as [{names}]{or}",

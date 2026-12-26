@@ -1,13 +1,13 @@
 //! The pages before the patterns: how to print, an overview, what to cut, and how to sew it.
 
 use kurbo::{Point, Vec2};
-use seamwright_kernel::{CutPattern, rows};
-use seamwright_model::Design;
+use seamwright_kernel::rows;
 
 use crate::describe::instructions;
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
 use crate::lists::{cutting_list, fabric_list, shopping_list};
 use crate::pdf::{Paper, Plan};
+use crate::range::{Nest, SizeRange};
 use crate::report::assumptions;
 use crate::sheet::{colors, legend, text_height};
 use crate::style::{Role, TitleLine};
@@ -96,8 +96,8 @@ impl Text<'_> {
 
 /// How to print, beside the square that tells whether it worked.
 fn first_page(
-    design: &Design,
-    patterns: &[CutPattern],
+    range: &SizeRange,
+    nests: &[Nest],
     look: &Look,
     plans: &[Plan],
     size: Vec2,
@@ -111,13 +111,13 @@ fn first_page(
         Point::new(MARGIN_MM, y),
         Anchor::Start,
         0.0,
-        &design.name,
+        &range.title(),
     );
     let tiles: usize = plans.iter().map(Plan::pages).sum();
-    let pieces = design.pieces.len();
+    let pieces = range.base().design.pieces.len();
     let summary = format!(
         "{pieces} pieces, {} patterns, {tiles} pages at true size",
-        patterns.len()
+        nests.len()
     );
     y -= 2.0 * body;
     page.text(
@@ -159,9 +159,14 @@ fn first_page(
     let left = MARGIN_MM + CALIBRATION_MM + GAP_MM;
     let width = size.x - MARGIN_MM - left;
     let mut y = top;
+    let cut = if range.sizes.len() > 1 {
+        "Find the line of your size in the key, and cut on it all the way around. The seam allowance is included."
+    } else {
+        "Cut on the solid line. The seam allowance is included."
+    };
     for note in [
         "Print at 100 percent, without \"fit to page\". The square has to measure 100 mm on every side.",
-        "Cut on the solid line. The seam allowance is included.",
+        cut,
         "Lay the crosses of neighboring pages on each other, and tape. Pages are named by column and row, as in the overview.",
         "Match the small triangles when you sew.",
     ] {
@@ -182,13 +187,13 @@ fn first_page(
         }
         y -= 1.5 * body;
     }
-    let key = legend(patterns, look, width);
+    let key = legend(nests, look, width);
     let bottom = square.y.min(y - key.height_mm);
     page.place(key, 1.0, Vec2::new(left, bottom));
 
     let top = bottom.min(square.y);
     let area = Vec2::new(size.x - 2.0 * MARGIN_MM, top - 2.0 * GAP_MM - MARGIN_MM);
-    let overview = overview(design, patterns, look, plans, area);
+    let overview = overview(range, nests, look, plans, area);
     let corner = Vec2::new(
         MARGIN_MM + (area.x - overview.width_mm) / 2.0,
         top - 1.5 * GAP_MM - overview.height_mm,
@@ -198,13 +203,7 @@ fn first_page(
 }
 
 /// Every pattern in small, with the pages that it is printed on.
-fn overview(
-    design: &Design,
-    patterns: &[CutPattern],
-    look: &Look,
-    plans: &[Plan],
-    area: Vec2,
-) -> Drawing {
+fn overview(range: &SizeRange, nests: &[Nest], look: &Look, plans: &[Plan], area: Vec2) -> Drawing {
     let gap = 6.0;
     let sizes: Vec<Vec2> = plans.iter().map(Plan::size).collect();
     let mut scale: f64 = 0.4;
@@ -222,6 +221,7 @@ fn overview(
     style.show.notes = false;
     style.show.marks = false;
     style.show.grain = false;
+    style.show.sizes = false;
     style.title.lines = vec![TitleLine::Name];
     style.text.title = style.text.body.clone();
     style.boxes.title.padding *= 0.5;
@@ -229,14 +229,15 @@ fn overview(
         style,
         fonts: look.fonts.clone(),
     };
-    let colors = colors(patterns, &look.style);
+    let colors = colors(nests, &look.style);
     let mut out = Drawing {
         width_mm: layout.size.x,
         height_mm: layout.size.y,
         ..Drawing::default()
     };
-    for ((shape, plan), corner) in patterns.iter().zip(plans).zip(layout.corners) {
-        let mut drawn = pattern(shape, &small, colors[&shape.material], &design.name);
+    let title = range.title();
+    for ((nest, plan), corner) in nests.iter().zip(plans).zip(layout.corners) {
+        let mut drawn = pattern(nest, &small, colors[&nest.base().material], &title);
         if plan.pages() > 0 {
             plan.draw_grid(&small, &mut drawn);
         }
@@ -252,14 +253,14 @@ fn overview(
 
 /// The pages before the patterns.
 pub(crate) fn pages(
-    design: &Design,
-    patterns: &[CutPattern],
+    range: &SizeRange,
+    nests: &[Nest],
     look: &Look,
     plans: &[Plan],
     paper: Paper,
 ) -> Vec<Drawing> {
     let size = Vec2::from(paper.size_mm());
-    let first = first_page(design, patterns, look, plans, size);
+    let first = first_page(range, nests, look, plans, size);
     let text = |scale: f64| {
         let smaller = Look {
             style: look.style.scaled(scale),
@@ -272,15 +273,21 @@ pub(crate) fn pages(
             y: size.y - MARGIN_MM,
             done: Vec::new(),
         };
-        text.section("Cut", &cutting_list(patterns), false);
-        text.section("Fabric", &fabric_list(design, patterns), false);
-        text.section("Buy, besides the fabric", &shopping_list(design), false);
-        text.section(
-            "Assumed, and not confirmed by anyone",
-            &assumptions(design),
-            false,
-        );
-        text.section("Sew", &instructions(design), true);
+        let mut sizes = range.measurements();
+        if range.sizes.len() > 1 {
+            sizes.insert(0, slashes(range));
+        }
+        text.section("Sizes", &sizes, false);
+        let cut = range.list(|s| cutting_list(&s.patterns));
+        text.section("Cut", &cut, false);
+        let fabric = range.list(|s| fabric_list(&s.design, &s.patterns));
+        text.section("Fabric", &fabric, false);
+        let buy = range.list(|s| shopping_list(&s.design));
+        text.section("Buy, besides the fabric", &buy, false);
+        let assumed = range.list(|s| assumptions(&s.design));
+        text.section("Assumed, and not confirmed by anyone", &assumed, false);
+        let steps = range.list(|s| instructions(&s.design));
+        text.section("Sew", &steps, true);
         text.turn_page();
         text.done
     };
@@ -296,4 +303,12 @@ pub(crate) fn pages(
         (page.width_mm, page.height_mm) = paper.size_mm();
     }
     pages
+}
+
+/// What a number such as "80 / 84 / 88" means.
+pub(crate) fn slashes(range: &SizeRange) -> String {
+    format!(
+        "Numbers with slashes are for the sizes {}",
+        range.names().join(" / ")
+    )
 }

@@ -11,11 +11,10 @@ use krilla::paint::{Fill, FillRule, LineJoin, StrokeDash};
 use krilla::surface::Surface;
 use krilla::text::{Font, Tag, TextDirection};
 use kurbo::{BezPath, PathEl, Point, Rect, Shape, Vec2};
-use seamwright_kernel::CutPattern;
-use seamwright_model::Design;
 
 use crate::cover;
 use crate::drawing::{Anchor, Drawing, Look, Mark, Stroke, pattern};
+use crate::range::{Nest, SizeRange};
 use crate::room::{crosses, is_inside};
 use crate::sheet::colors;
 use crate::style::{Line, Rgb, Role};
@@ -198,7 +197,7 @@ struct Page {
 }
 
 /// The pages of a pattern, in rows from the top, as they lie on the table.
-fn tiles(shape: &CutPattern, drawn: &Drawing, plan: &Plan, look: &Look) -> Vec<Page> {
+fn tiles(name: &str, drawn: &Drawing, plan: &Plan, look: &Look) -> Vec<Page> {
     let margin = Vec2::new(MARGIN_MM, MARGIN_MM);
     let area = Rect::from_origin_size(margin.to_point(), plan.area().to_size());
     let mut out = Vec::new();
@@ -209,8 +208,7 @@ fn tiles(shape: &CutPattern, drawn: &Drawing, plan: &Plan, look: &Look) -> Vec<P
                 draw_crosses(plan, look, &mut frame);
             }
             let label = format!(
-                "{} {}: column {} of {}, row {} of {}",
-                shape.title,
+                "{name} {}: column {} of {}, row {} of {}",
                 Plan::name(column, row),
                 column + 1,
                 plan.across,
@@ -420,11 +418,12 @@ fn draw(surface: &mut Surface, marks: &[Mark], place: &Place, fonts: &Embedded) 
 
 /// The whole design as a PDF. The design must have no errors.
 pub fn pdf(
-    design: &Design,
-    patterns: &[CutPattern],
+    range: &SizeRange,
+    nests: &[Nest],
     look: &Look,
     paper: Paper,
 ) -> anyhow::Result<Vec<u8>> {
+    let title = range.title();
     let on_paper = Look {
         style: look.style.on_paper(),
         fonts: look.fonts.clone(),
@@ -432,39 +431,39 @@ pub fn pdf(
     // Where the author wants colored areas printed, the lines keep the colors that go with them.
     let with_color = look.style.pieces.print;
     let shown = if with_color { look } else { &on_paper };
-    let colors = colors(patterns, &shown.style);
+    let colors = colors(nests, &shown.style);
     let mut drawings: Vec<Drawing> = Vec::new();
-    for shape in patterns {
-        let mut drawn = pattern(shape, shown, colors[&shape.material], &design.name);
+    for nest in nests {
+        let mut drawn = pattern(nest, shown, colors[&nest.base().material], &title);
         if !with_color {
             let is_tint = |mark: &Mark| matches!(mark, Mark::Area { class, .. } if ["piece", "allowance"].contains(class));
             drawn.marks.retain(|mark| !is_tint(mark));
         }
         drawings.push(drawn);
     }
-    let plan = |(shape, drawn): (&CutPattern, &Drawing)| {
+    let plan = |(nest, drawn): (&Nest, &Drawing)| {
         let mut plan = Plan::new(drawn, paper);
-        if shape.is_strip || shape.same_as.is_some() {
+        if nest.is_unprinted() {
             plan.used.clear();
         }
         plan
     };
-    let plans: Vec<Plan> = patterns.iter().zip(&drawings).map(plan).collect();
+    let plans: Vec<Plan> = nests.iter().zip(&drawings).map(plan).collect();
 
-    let cover = cover::pages(design, patterns, &on_paper, &plans, paper).into_iter();
+    let cover = cover::pages(range, nests, &on_paper, &plans, paper).into_iter();
     let cover = cover.map(|page| Page {
         size: Vec2::new(page.width_mm, page.height_mm),
         layers: vec![(page.marks, Vec2::ZERO, None)],
     });
     let mut pages: Vec<Page> = cover.collect();
-    for ((shape, drawn), plan) in patterns.iter().zip(&drawings).zip(&plans) {
-        pages.extend(tiles(shape, drawn, plan, &on_paper));
+    for ((nest, drawn), plan) in nests.iter().zip(&drawings).zip(&plans) {
+        pages.extend(tiles(&nest.base().title, drawn, plan, &on_paper));
     }
     let count = pages.len();
     for (i, page) in pages.iter_mut().enumerate() {
         let mut footer = Drawing::default();
         let at = Point::new(page.size.x - MARGIN_MM, MARGIN_MM - 5.0);
-        let text = format!("{}, page {} of {count}", design.name, i + 1);
+        let text = format!("{title}, page {} of {count}", i + 1);
         footer.text(&on_paper, Role::Note, at, Anchor::End, 0.0, &text);
         page.layers.push((footer.marks, Vec2::ZERO, None));
     }

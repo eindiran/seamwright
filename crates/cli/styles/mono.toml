@@ -16,6 +16,9 @@ notch = { color = "#000000" }
 grain = { color = "#000000" }
 mark = { color = "#000000" }
 
+[sizes]
+colors = ["#000000"]
+
 [text]
 header = { color = "#000000" }
 title = { color = "#000000" }

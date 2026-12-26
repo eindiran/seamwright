@@ -75,6 +75,12 @@ impl Room {
         }
     }
 
+    /// True when a turned box covers another one.
+    pub fn hides_text(&self, center: Point, size: Vec2, angle: f64) -> bool {
+        let area = around(center, size, angle);
+        self.boxes.iter().any(|b| b.overlaps(area))
+    }
+
     /// True when a turned box on the piece covers lines at most, and no other box.
     pub fn covers_no_box(&self, center: Point, size: Vec2, angle: f64) -> bool {
         let area = around(center, size, angle);

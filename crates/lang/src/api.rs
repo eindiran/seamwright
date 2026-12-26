@@ -188,7 +188,7 @@ fn target(value: Value<'_>) -> anyhow::Result<Target> {
     Ok(Target::Seam { seam })
 }
 
-fn origin(value: Value<'_>) -> anyhow::Result<Origin> {
+pub(crate) fn origin(value: Value<'_>) -> anyhow::Result<Origin> {
     match ItemValue::of(value).as_deref() {
         Some(Item::Origin(origin)) => Ok(origin.clone()),
         _ => Err(wrong(
@@ -571,6 +571,13 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     }
 
     fn sourced<'v>(value: Value<'v>, origin: Value<'v>) -> anyhow::Result<ItemValue> {
+        if let Some(Item::Grade { at_base, by, .. }) = ItemValue::of(value).as_deref() {
+            return Ok(ItemValue::new(Item::Grade {
+                at_base: *at_base,
+                by: by.clone(),
+                origin: Some(self::origin(origin)?),
+            }));
+        }
         let values: anyhow::Result<Vec<_>> =
             one_or_many(value).into_iter().map(Number::read).collect();
         Ok(ItemValue::new(Item::Sourced {

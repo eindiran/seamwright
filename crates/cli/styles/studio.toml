@@ -61,6 +61,12 @@ color = "#2b6f8f"
 width = 0.3
 dash = [0.8, 1.2]
 
+[sizes]
+# The cut lines of nested sizes, from the first size on. The colors and the dashes each start again
+# when they run out. Without color, only the dashes tell the sizes apart.
+colors = ["#1d2a33", "#c2412d", "#2b6f8f", "#5b7a1f", "#8a4a9e", "#b06a10", "#b83280"]
+dashes = [[], [7.0, 1.6], [2.2, 1.4], [7.0, 1.4, 1.2, 1.4], [3.6, 1.4, 1.2, 1.4, 1.2, 1.4], [0.8, 1.3], [4.5, 3.6], [1.0, 1.0, 1.0, 3.6]]
+
 [notches]
 # "line" is a short cut into the allowance. "triangle" points at the sewing line.
 shape = "triangle"
@@ -137,6 +143,8 @@ letters = true
 grain = true
 marks = true
 notes = true
+# The names of nested sizes on their lines and notches.
+sizes = true
 
 [svg]
 # "outlines" draws letters as shapes, which look the same everywhere. "text" keeps them as text

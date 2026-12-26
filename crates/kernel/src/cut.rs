@@ -384,14 +384,22 @@ fn notches(design: &Design, piece: &str) -> Vec<Notch> {
                 let Some(leg) = path.leg_at(fraction).filter(|leg| leg.run.piece == piece) else {
                     continue;
                 };
-                let at = leg.on_edge(fraction);
-                let (on_line, direction) = leg.shape.at(at);
-                let covers = edge_covers(design, piece, &leg.run.edge);
-                let touching = covers
-                    .iter()
-                    .filter(|c| c.0 - 1e-9 <= at && at <= c.1 + 1e-9);
-                let width = touching.map(|c| c.2.width_mm()).fold(0.0, f64::max);
-                out.push(notch(on_line, outward(direction), width));
+                let on_line = leg.shape.at(leg.on_edge(fraction)).0;
+                // Where two edges run on into each other, rounding decides which one has the place.
+                // Both together give a mirrored pair of pieces the same mark.
+                let (mut across, mut width) = (Vec2::ZERO, 0.0_f64);
+                for leg in path.legs.iter().filter(|l| l.run.piece == piece) {
+                    let at = leg.on_edge(fraction.clamp(leg.begin, leg.end));
+                    let (place, direction) = leg.shape.at(at);
+                    if place.distance(on_line) > 1e-3 {
+                        continue;
+                    }
+                    across += outward(direction);
+                    let covers = edge_covers(design, piece, &leg.run.edge).into_iter();
+                    let touching = covers.filter(|c| c.0 - 1e-9 <= at && at <= c.1 + 1e-9);
+                    width = touching.map(|c| c.2.width_mm()).fold(width, f64::max);
+                }
+                out.push(notch(on_line, across / across.hypot().max(1e-9), width));
             }
         }
     }

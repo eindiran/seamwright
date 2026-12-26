@@ -100,6 +100,17 @@ sees it, so checks and the solver have no rules of their own for either.
 - The weight of stuffing rests on a guess of the volume: 0.6 of a ball with the same surface
 - Bought trims, stuffing, binding, and `buy()` make up the shopping list
 
+## Sizes
+
+- A design with `sizes()` runs, solves, and is checked once for each size. `Design::sizes` has the table
+  and says which size a design is. Nothing in the kernel stretches a pattern from one size to another
+- The base size is solved first. The others follow outward, each from its neighbor's answer, so that a
+  range has one kind of answer. A single size is solved through the same neighbors, and comes out the
+  same as in the whole range
+- `SizeRange` in `crates/cli` holds the sizes that were asked for. A `Nest` is one pattern in all of
+  them. Texts that differ in numbers only are joined into one (`merge.rs`)
+- Words and letters on a nested pattern are placed for its smallest size, so that they lie inside all
+
 ## Style
 
 - `crates/cli/styles/studio.toml` is the default look and the list of every setting, with its
@@ -145,6 +156,7 @@ suggested change where one is known.
 | Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out or through a narrow gap, work that ends inside out or in several parts |
 | Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
+| Sizes | Measurements that go up and down, sizes with other pieces or steps, patterns that jump while the measurements grow evenly |
 
 The order checks play the steps through on a record of what is sewn, closed, joined, and still has
 its right sides inside. Two pieces make a pocket when their seams go around more than 135 degrees, or
@@ -157,7 +169,7 @@ checks do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | Sizes: a table of measurements, solved row by row, each from its neighbor's answer, and `load()` from a built-in library and the project folder |
+| 1 | `load()` from a built-in library and the project folder |
 | 2 | Pictures in the instructions, a printed fabric layout, quilting lines |
 | 3 | Sewing the design in Blender |
 | 4 | DXF for pattern software |

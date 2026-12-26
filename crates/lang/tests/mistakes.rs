@@ -461,3 +461,46 @@ for i in range(4):
     // One row of 63 cm. Squares would take two.
     assert!((needs[0].length_mm - 630.0).abs() < 1.0, "{needs:?}");
 }
+
+/// Two pieces that were turned have their wrong sides against each other, so that one of them lies
+/// face up in the next seam and one face down.
+#[test]
+fn a_turned_flap_lies_with_one_side_up() {
+    let flap = r#"
+body, facing, over, under = [piece(n, square) for n in ["body", "facing", "over", "under"]]
+def around(p):
+    return [p.right, p.top, p.left]
+seam("flap", around(over), [under.left, under.top, under.right], allowance = 1 * cm)
+seam("join", body.top, layer(over.bottom, face = "down"), layer(under.bottom, face = "up"), facing.top, allowance = 1 * cm)
+plain([body.left, body.right, body.bottom, facing.left, facing.right, facing.bottom])
+steps([sew("flap"), turn(through = over.bottom), sew("join")])
+"#;
+    let wrong = flap.replace("face = \"up\"", "face = \"down\"");
+    let of = |source: &str| {
+        let found = found(source);
+        found.contains(&Code::StepOrder)
+    };
+    assert!(!of(flap), "{:?}", found(flap));
+    assert!(of(&wrong), "{:?}", found(&wrong));
+}
+
+/// A ring of four pieces is open all around, though each edge of it is short.
+#[test]
+fn an_open_ring_is_measured_all_around() {
+    let ring = r#"
+a, b, c, d = [piece(n, rectangle(n, 6 * cm, 20 * cm)) for n in ["a", "b", "c", "d"]]
+for i, (p, q) in enumerate([(a, b), (b, c), (c, d), (d, a)]):
+    seam("side" + str(i), p.right, q.left, allowance = 1 * cm)
+rims = [p.top for p in [a, b, c, d]]
+hem(rims, depth = 1 * cm)
+plain([p.bottom for p in [a, b, c, d]])
+steps([sew("side" + str(i)) for i in range(4)] + [turn(through = a.top), work(rims)])
+"#;
+    assert_eq!(found(ring), []);
+    mistake(
+        ring,
+        "6 * cm, 20 * cm",
+        "3 * cm, 20 * cm",
+        Code::SmallOpening,
+    );
+}
