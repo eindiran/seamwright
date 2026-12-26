@@ -1,0 +1,271 @@
+//! The examples, and ways to break one of them.
+
+use std::path::Path;
+
+use seamwright_kernel::{EdgeShape, Notch, check, cut_patterns};
+use seamwright_lang::{check_syntax, evaluate};
+use seamwright_model::{Code, Diagnostic, Origin};
+
+fn example(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
+    std::fs::read_to_string(path).expect("the example exists")
+}
+
+fn problems(source: &str) -> Vec<Diagnostic> {
+    match evaluate("pouch.star", source) {
+        Ok(design) => check(&design),
+        Err(diagnostic) => vec![diagnostic],
+    }
+}
+
+#[test]
+fn the_examples_have_no_problems() {
+    for name in ["pouch.star", "cushion.star", "glasses_case.star"] {
+        assert_eq!(problems(&example(name)), [], "{name}");
+    }
+}
+
+/// The lengths match in each of these, but the wrong parts of the edges meet.
+#[test]
+fn wrong_joins_with_right_lengths_are_reported() {
+    let swapped = example("pouch.star").replace(
+        "[back.box_l_side, front.box_r_side]",
+        "[front.box_r_side, back.box_l_side]",
+    );
+    let codes: Vec<_> = problems(&swapped).iter().map(|d| d.code).collect();
+    assert_eq!(
+        codes,
+        [Code::LooseJoint; 2],
+        "once for the shell and once for the lining"
+    );
+
+    let reversed = example("cushion.star")
+        .replace("lower.left.part(both, 1)", "lower.left.part(0, 1 - both)")
+        .replace("lower.left.part(0, both)", "lower.left.part(1 - both, 1)");
+    let found = problems(&reversed);
+    assert!(
+        !found.is_empty() && found.iter().all(|d| d.code == Code::SeamJump),
+        "{found:#?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|d| d.message.contains("back_lower.left jumps from 0 to 100"))
+    );
+}
+
+#[test]
+fn marks_have_to_lie_on_their_panel() {
+    let broken = example("glasses_case.star").replace("height - 2 * cm)}", "height + 2 * cm)}");
+    let codes: Vec<_> = problems(&broken).iter().map(|d| d.code).collect();
+    assert_eq!(codes, [Code::MarkOutside]);
+}
+
+#[test]
+fn an_arc_is_round_and_no_longer_than_a_quarter_circle() {
+    let design = evaluate("case.star", &example("glasses_case.star")).unwrap();
+    let panel = &design.panels["outer"];
+    let corner = EdgeShape::new(panel, &panel.edges["corner_r"]).unwrap();
+    // A quarter of a circle with a radius of 30 mm, around a center 30 mm in and up.
+    assert!((corner.length_mm - 30.0 * std::f64::consts::FRAC_PI_2).abs() < 0.02);
+    let (middle, _) = corner.at(0.5);
+    let from_center = (middle.x - (110.0 - 30.0)).hypot(middle.y - 30.0);
+    assert!((from_center - 30.0).abs() < 0.02, "{from_center}");
+
+    let short = example("glasses_case.star").replace(
+        "\"side_r\", radius = radius)",
+        "\"side_r\", radius = 2 * cm)",
+    );
+    let found = problems(&short);
+    assert_eq!(found[0].code, Code::Evaluation);
+    assert!(
+        found[0].message.contains("corner_r"),
+        "{}",
+        found[0].message
+    );
+}
+
+/// The front and back of the case differ only in the seams they meet, so they share a pattern.
+#[test]
+fn a_seam_across_side_seams_does_not_split_a_pattern() {
+    let design = evaluate("case.star", &example("glasses_case.star")).unwrap();
+    let patterns = cut_patterns(&design);
+    let outer = patterns.iter().find(|p| p.panel == "outer").unwrap();
+    assert_eq!(outer.pieces, ["outer_back", "outer_front"]);
+}
+
+/// The front's sides are sewn in three parts, and a mark shows where each one starts.
+#[test]
+fn partial_seams_are_marked_where_they_start() {
+    let design = evaluate("cushion.star", &example("cushion.star")).unwrap();
+    let front = cut_patterns(&design)
+        .into_iter()
+        .find(|p| p.panel == "front")
+        .unwrap();
+    // The back pieces are 285 mm high, so they end 165 mm from the far side.
+    for height in [165.0, 285.0] {
+        for x in [-15.0, 465.0] {
+            let at = |n: &Notch| (n.outer.x - x).abs() < 0.01 && (n.outer.y - height).abs() < 0.01;
+            assert_eq!(
+                front.notches.iter().filter(|n| at(n)).count(),
+                1,
+                "{x} {height}"
+            );
+        }
+    }
+}
+
+/// Its unknown cannot be solved for yet.
+#[test]
+fn the_sleeve_is_valid_starlark() {
+    check_syntax("sleeve.star", &example("sleeve.star")).unwrap();
+}
+
+#[test]
+fn the_pouch_prints_two_patterns_for_four_pieces() {
+    let design = evaluate("pouch.star", &example("pouch.star")).unwrap();
+    let patterns = cut_patterns(&design);
+    let pieces: Vec<_> = patterns.iter().map(|p| p.pieces.join(" ")).collect();
+    assert_eq!(
+        pieces,
+        ["lining_back lining_front", "shell_back shell_front"]
+    );
+    for pattern in &patterns {
+        // 28 x 18 cm on the sewing line, with 1 cm on every side.
+        let (width, height) = pattern.size_mm();
+        assert!(
+            (width - 300.0).abs() < 1e-6 && (height - 200.0).abs() < 1e-6,
+            "{width} {height}"
+        );
+    }
+}
+
+#[test]
+fn assumptions_are_kept_for_the_user() {
+    let design = evaluate("pouch.star", &example("pouch.star")).unwrap();
+    let assumed: Vec<_> = design
+        .inputs
+        .iter()
+        .filter(|(_, input)| matches!(input.origin, Origin::Assumed { .. }))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(assumed, ["base depth"]);
+}
+
+/// Each edit breaks the pouch in one way, and only the code for that way may come back.
+#[test]
+fn each_mistake_is_reported_as_itself() {
+    let good = example("pouch.star");
+    let cases: &[(&str, &str, &[Code])] = &[
+        (
+            "line(\"top_r\", \"top_l\")",
+            "line(\"top_r\", \"side_l\")",
+            &[Code::OpenOutline],
+        ),
+        (
+            "fabric = fabric,\n        points",
+            "fabric = canvas,\n        points",
+            &[],
+        ),
+        (
+            "line(\"base_l\", \"base_r\")",
+            "line(\"base_l\", \"base_x\")",
+            &[Code::UnknownName],
+        ),
+        (
+            "equals = height)",
+            "equals = height + 1 * cm)",
+            &[Code::UnmetRequirement],
+        ),
+        (
+            "usable_width = 145 * cm",
+            "usable_width = 29 * cm",
+            &[Code::WiderThanFabric],
+        ),
+        (
+            "    usable_width = 145 * cm,\n",
+            "",
+            &[Code::UnknownProperty],
+        ),
+        (
+            "base_opening = (30 * pct, 70 * pct)",
+            "base_opening = (45 * pct, 55 * pct)",
+            &[Code::SmallOpening],
+        ),
+        (
+            "base_opening = (30 * pct, 70 * pct)",
+            "base_opening = (70 * pct, 30 * pct)",
+            &[Code::BadEdgeRun; 2],
+        ),
+        ("    sew(\"top_back\"),\n", "", &[Code::StepOrder]),
+        ("    close(\"lining_base\"),\n", "", &[Code::StepOrder]),
+        (
+            "    press(\"top_back\"),\n",
+            "    press(\"top_bakc\"),\n",
+            &[Code::UnknownName],
+        ),
+        (
+            "    turn(through = \"lining_base\"),\n    close(\"lining_base\"),\n",
+            "    close(\"lining_base\"),\n    turn(through = \"lining_base\"),\n",
+            &[Code::NoWayToTurn; 2],
+        ),
+        (
+            "    turn(through = \"lining_base\"),\n",
+            "",
+            &[Code::NoWayToTurn],
+        ),
+        (
+            "shell_back.top, lining_back.top,",
+            "shell_back.top, lining_front.top,",
+            &[Code::UnfinishedEdge, Code::EdgeUsedTwice],
+        ),
+        (
+            "seam(\"top_front\", shell_front.top, lining_front.top,",
+            "seam(\"top_front\", shell_front.top, layer(lining_front.top, ease = 5 * pct),",
+            &[Code::SeamLength],
+        ),
+        (
+            "width = given(\"finished width\", 22 * cm",
+            "width = given(\"finished width\", 22",
+            &[Code::Evaluation],
+        ),
+        (
+            "front.base, back.base,",
+            "shape.base, back.base,",
+            &[Code::Evaluation],
+        ),
+    ];
+    for (from, to, expected) in cases {
+        assert!(good.contains(from), "the pouch no longer has {from:?}");
+        // `fabric = canvas` changes nothing that a check can see, and shows that an edit alone
+        // does not cause a report.
+        let broken = good.replacen(from, to, 1);
+        let mut codes: Vec<_> = problems(&broken).iter().map(|d| d.code).collect();
+        codes.dedup();
+        let mut expected = expected.to_vec();
+        expected.dedup();
+        assert_eq!(
+            codes,
+            expected,
+            "{from:?} -> {to:?}\n{:#?}",
+            problems(&broken)
+        );
+    }
+}
+
+#[test]
+fn every_problem_has_a_position() {
+    let broken = example("pouch.star").replace("equals = depth", "equals = 2 * depth");
+    let found = problems(&broken);
+    assert_eq!(found.len(), 1);
+    let line = found[0].source.as_ref().unwrap().line;
+    assert!(
+        broken
+            .lines()
+            .nth(line - 1)
+            .unwrap()
+            .contains("finished depth")
+    );
+}

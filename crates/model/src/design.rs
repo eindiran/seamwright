@@ -1,0 +1,518 @@
+//! A whole product, and the checks that need only its names.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Code, Diagnostic, EdgeRun, Material, Operation, Panel, Piece, Quantity, Seam, SourceSpan,
+    Sourced, Step, Target,
+};
+
+/// The version of the JSON form of [`Design`]. It changes when a reader has to change.
+pub const SCHEMA: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Relation {
+    Equals,
+    AtLeast,
+    AtMost,
+}
+
+/// A condition on the finished product. `actual` and `target` have the same unit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Requirement {
+    pub name: String,
+    pub actual: Quantity,
+    pub relation: Relation,
+    pub target: Quantity,
+    /// How far `actual` may miss, in the same unit.
+    pub within: f64,
+}
+
+impl Requirement {
+    #[must_use]
+    pub fn is_met(&self) -> bool {
+        let excess = self.actual.value - self.target.value;
+        match self.relation {
+            Relation::Equals => excess.abs() <= self.within,
+            Relation::AtLeast => excess >= -self.within,
+            Relation::AtMost => excess <= self.within,
+        }
+    }
+}
+
+/// The kinds of item that record where in the design file they were made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Material,
+    Panel,
+    Piece,
+    Seam,
+    Requirement,
+    /// Named by its index in [`Design::steps`].
+    Step,
+}
+
+impl Kind {
+    fn key(self, name: &str) -> String {
+        let kind = match self {
+            Self::Material => "material",
+            Self::Panel => "panel",
+            Self::Piece => "piece",
+            Self::Seam => "seam",
+            Self::Requirement => "requirement",
+            Self::Step => "step",
+        };
+        format!("{kind}/{name}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Design {
+    pub schema: u32,
+    pub name: String,
+    pub inputs: BTreeMap<String, Sourced<Quantity>>,
+    pub materials: BTreeMap<String, Material>,
+    pub panels: BTreeMap<String, Panel>,
+    pub pieces: BTreeMap<String, Piece>,
+    pub seams: BTreeMap<String, Seam>,
+    pub steps: Vec<Step>,
+    pub requirements: Vec<Requirement>,
+    /// Where each item was made. Use [`Design::source`] to read it.
+    pub sources: BTreeMap<String, SourceSpan>,
+}
+
+impl Default for Design {
+    fn default() -> Self {
+        Self {
+            schema: SCHEMA,
+            name: String::new(),
+            inputs: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            panels: BTreeMap::new(),
+            pieces: BTreeMap::new(),
+            seams: BTreeMap::new(),
+            steps: Vec::new(),
+            requirements: Vec::new(),
+            sources: BTreeMap::new(),
+        }
+    }
+}
+
+impl Design {
+    #[must_use]
+    pub fn source(&self, kind: Kind, name: &str) -> Option<SourceSpan> {
+        self.sources.get(&kind.key(name)).cloned()
+    }
+
+    pub fn set_source(&mut self, kind: Kind, name: &str, source: Option<SourceSpan>) {
+        if let Some(source) = source {
+            self.sources.insert(kind.key(name), source);
+        }
+    }
+
+    /// The panel that a piece is cut from, when both are defined.
+    #[must_use]
+    pub fn panel_of(&self, piece: &str) -> Option<&Panel> {
+        self.panels.get(&self.pieces.get(piece)?.panel)
+    }
+
+    /// Reports names that resolve to nothing, outlines that do not close, and seams whose
+    /// runs do not lie on their edges. Every later stage relies on a design with no such
+    /// errors.
+    #[must_use]
+    pub fn structure_errors(&self) -> Vec<Diagnostic> {
+        let mut found = Vec::new();
+        for (name, panel) in &self.panels {
+            let at = self.source(Kind::Panel, name);
+            if !self.materials.contains_key(&panel.material) {
+                let user = format!("panel \"{name}\"");
+                found.push(unknown(&user, "material", &panel.material).at(at.clone()));
+            }
+            found.extend(
+                outline_errors(name, panel)
+                    .into_iter()
+                    .map(|d| d.at(at.clone())),
+            );
+        }
+        for (name, piece) in &self.pieces {
+            let at = self.source(Kind::Piece, name);
+            let user = format!("piece \"{name}\"");
+            match self.panels.get(&piece.panel) {
+                None => found.push(unknown(&user, "panel", &piece.panel).at(at)),
+                Some(panel) => {
+                    for edge in piece.finishes.keys() {
+                        if !panel.edges.contains_key(edge) {
+                            found.push(unknown(&user, "edge", edge).at(at.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        for (name, seam) in &self.seams {
+            let at = self.source(Kind::Seam, name);
+            let errors = self.seam_errors(name, seam);
+            found.extend(errors.into_iter().map(|d| d.at(at.clone())));
+        }
+        for (i, step) in self.steps.iter().enumerate() {
+            let at = self.source(Kind::Step, &i.to_string());
+            let errors = self.step_errors(step);
+            found.extend(errors.into_iter().map(|d| d.at(at.clone())));
+        }
+        found
+    }
+
+    fn seam_errors(&self, name: &str, seam: &Seam) -> Vec<Diagnostic> {
+        let user = format!("seam \"{name}\"");
+        let mut found = Vec::new();
+        if seam.layers.len() < 2 || seam.layers.iter().any(|l| l.runs.is_empty()) {
+            found.push(Diagnostic::error(
+                Code::IncompleteSeam,
+                format!("{user} needs at least two layers, each with at least one edge"),
+            ));
+        }
+        for run in seam.layers.iter().flat_map(|l| &l.runs) {
+            found.extend(self.edge_error(&user, &run.piece, &run.edge));
+            found.extend(run_error(&user, run));
+        }
+        if let Some((start, end)) = seam.opening
+            && !(0.0 <= start && start < end && end <= 1.0)
+        {
+            found.push(bad_fractions(format!(
+                "{user} has an opening from {start} to {end}"
+            )));
+        }
+        found
+    }
+
+    fn step_errors(&self, step: &Step) -> Option<Diagnostic> {
+        let target = |target: &Target| match target {
+            Target::Seam { seam } => self.seam_error(seam),
+            Target::Edge { piece, edge } => self.edge_error("a step", piece, edge),
+            Target::Piece { piece } => self.piece_error(piece),
+        };
+        match &step.operation {
+            Operation::Sew { seam } | Operation::Close { seam } => self.seam_error(seam),
+            Operation::Turn { through: on }
+            | Operation::Press { target: on }
+            | Operation::Topstitch { target: on } => target(on),
+            Operation::Finish { piece, edge } => self.edge_error("a step", piece, edge),
+            Operation::Fuse { piece, onto } => {
+                self.piece_error(piece).or_else(|| self.piece_error(onto))
+            }
+            Operation::Manual => None,
+        }
+    }
+
+    fn seam_error(&self, seam: &str) -> Option<Diagnostic> {
+        (!self.seams.contains_key(seam)).then(|| unknown("a step", "seam", seam))
+    }
+
+    fn piece_error(&self, piece: &str) -> Option<Diagnostic> {
+        (!self.pieces.contains_key(piece)).then(|| unknown("a step", "piece", piece))
+    }
+
+    fn edge_error(&self, user: &str, piece: &str, edge: &str) -> Option<Diagnostic> {
+        if !self.pieces.contains_key(piece) {
+            return Some(unknown(user, "piece", piece));
+        }
+        // A piece of an unknown panel is reported once, with the piece.
+        let panel = self.panel_of(piece)?;
+        (!panel.edges.contains_key(edge)).then(|| unknown(user, "edge", &format!("{piece}.{edge}")))
+    }
+}
+
+fn unknown(user: &str, kind: &str, name: &str) -> Diagnostic {
+    Diagnostic::error(
+        Code::UnknownName,
+        format!("{user} uses {kind} \"{name}\", which is not defined"),
+    )
+}
+
+fn bad_fractions(message: String) -> Diagnostic {
+    Diagnostic::error(Code::BadEdgeRun, message)
+        .with_help("give fractions with 0 <= start < end <= 1")
+}
+
+fn run_error(user: &str, run: &EdgeRun) -> Option<Diagnostic> {
+    let EdgeRun {
+        piece,
+        edge,
+        start,
+        end,
+    } = run;
+    // Written so that NaN fails too.
+    let lies_on_edge = 0.0 <= *start && start < end && *end <= 1.0;
+    (!lies_on_edge)
+        .then(|| bad_fractions(format!("{user} uses {piece}.{edge} from {start} to {end}")))
+}
+
+fn outline_errors(name: &str, panel: &Panel) -> Vec<Diagnostic> {
+    let user = format!("panel \"{name}\"");
+    let mut found = Vec::new();
+    let mut edges = Vec::new();
+    for edge in &panel.outline {
+        match panel.edges.get(edge) {
+            Some(e) => edges.push(e),
+            None => found.push(unknown(&user, "edge", edge)),
+        }
+    }
+    if !found.is_empty() {
+        return found;
+    }
+    for edge in &edges {
+        for point in [&edge.from, &edge.to] {
+            if !panel.points.contains_key(point) {
+                found.push(unknown(&user, "point", point));
+            }
+        }
+    }
+    // An edge to an unknown point also breaks the loop. Only the cause is reported.
+    if !found.is_empty() {
+        return found;
+    }
+    if edges.len() < 2 {
+        found.push(Diagnostic::error(
+            Code::OpenOutline,
+            format!("{user} needs at least two edges"),
+        ));
+        return found;
+    }
+    for (i, edge) in edges.iter().enumerate() {
+        let next = (i + 1) % edges.len();
+        if edge.to != edges[next].from {
+            let (here, there) = (&panel.outline[i], &panel.outline[next]);
+            found.push(
+                Diagnostic::error(
+                    Code::OpenOutline,
+                    format!(
+                        "{user}: edge \"{here}\" ends at \"{}\", but \"{there}\" starts at \"{}\"",
+                        edge.to, edges[next].from
+                    ),
+                )
+                .with_help("list the edges in order, each starting where the last one ended"),
+            );
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Construction, Curve, Edge, Face, Finish, Layer, Point, SeamKind};
+
+    fn layer(piece: &str, edge: &str, face: Face) -> Layer {
+        Layer {
+            runs: vec![EdgeRun {
+                piece: piece.into(),
+                edge: edge.into(),
+                start: 0.0,
+                end: 1.0,
+            }],
+            face,
+            ease_ratio: 1.0,
+            allowance_mm: 10.0,
+        }
+    }
+
+    /// Two 200 mm squares joined along the base.
+    fn two_squares() -> Design {
+        let corners = [
+            ("a", 0.0, 0.0),
+            ("b", 200.0, 0.0),
+            ("c", 200.0, 200.0),
+            ("d", 0.0, 200.0),
+        ];
+        let sides = [
+            ("base", "a", "b"),
+            ("right", "b", "c"),
+            ("top", "c", "d"),
+            ("left", "d", "a"),
+        ];
+        let edge = |from: &str, to: &str| Edge {
+            from: from.into(),
+            to: to.into(),
+            curve: Curve::Line,
+        };
+        let square = Panel {
+            material: "canvas".into(),
+            points: corners
+                .map(|(n, x_mm, y_mm)| (n.into(), Point { x_mm, y_mm }))
+                .into(),
+            edges: sides
+                .map(|(name, from, to)| (name.into(), edge(from, to)))
+                .into(),
+            outline: sides.map(|(name, ..)| name.into()).into(),
+            marks: BTreeMap::new(),
+        };
+        let canvas = Material {
+            construction: Construction::Woven,
+            mass_g_per_m2: None,
+            thickness_mm: None,
+            usable_width_mm: None,
+            shrinkage: None,
+            stretch: None,
+            one_way: false,
+        };
+        let piece = Piece {
+            panel: "square".into(),
+            mirrored: false,
+            finishes: BTreeMap::new(),
+        };
+        let base = Seam {
+            kind: SeamKind::Plain,
+            layers: vec![
+                layer("front", "base", Face::Up),
+                layer("back", "base", Face::Down),
+            ],
+            opening: None,
+        };
+        let sew = Step {
+            operation: Operation::Sew {
+                seam: "base".into(),
+            },
+            note: None,
+        };
+        Design {
+            name: "two squares".into(),
+            materials: [("canvas".into(), canvas)].into(),
+            panels: [("square".into(), square)].into(),
+            pieces: [("front".into(), piece.clone()), ("back".into(), piece)].into(),
+            seams: [("base".into(), base)].into(),
+            steps: vec![sew],
+            ..Design::default()
+        }
+    }
+
+    fn codes(design: &Design) -> Vec<Code> {
+        design.structure_errors().iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn a_complete_design_has_no_structure_errors() {
+        assert_eq!(two_squares().structure_errors(), []);
+    }
+
+    #[test]
+    fn a_seam_to_a_missing_edge_names_the_edge_and_the_seams_position() {
+        let mut design = two_squares();
+        let at = SourceSpan {
+            file: "bag.star".into(),
+            line: 7,
+            column: 1,
+        };
+        design.set_source(Kind::Seam, "base", Some(at.clone()));
+        design.seams.get_mut("base").unwrap().layers[1].runs[0].edge = "hem".into();
+        let found = design.structure_errors();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].code, Code::UnknownName);
+        assert!(
+            found[0].message.contains("\"back.hem\""),
+            "{}",
+            found[0].message
+        );
+        assert_eq!(found[0].source, Some(at));
+    }
+
+    #[test]
+    fn an_outline_with_a_missing_side_is_open() {
+        let mut design = two_squares();
+        design
+            .panels
+            .get_mut("square")
+            .unwrap()
+            .outline
+            .retain(|e| e != "top");
+        assert_eq!(codes(&design), [Code::OpenOutline]);
+    }
+
+    #[test]
+    fn edge_runs_must_lie_on_the_edge() {
+        for (start, end) in [
+            (0.5, 0.5),
+            (0.8, 0.2),
+            (-0.1, 0.5),
+            (0.5, 1.1),
+            (f64::NAN, 1.0),
+        ] {
+            let mut design = two_squares();
+            let run = &mut design.seams.get_mut("base").unwrap().layers[0].runs[0];
+            (run.start, run.end) = (start, end);
+            assert_eq!(codes(&design), [Code::BadEdgeRun], "{start} to {end}");
+        }
+    }
+
+    #[test]
+    fn a_seam_needs_two_layers() {
+        let mut design = two_squares();
+        design.seams.get_mut("base").unwrap().layers.pop();
+        assert_eq!(codes(&design), [Code::IncompleteSeam]);
+    }
+
+    #[test]
+    fn steps_and_finishes_must_name_defined_items() {
+        let mut design = two_squares();
+        design.steps[0].operation = Operation::Turn {
+            through: Target::Edge {
+                piece: "front".into(),
+                edge: "mouth".into(),
+            },
+        };
+        let hem = Finish::Hem {
+            depth_mm: 10.0,
+            folds: 2,
+        };
+        design
+            .pieces
+            .get_mut("back")
+            .unwrap()
+            .finishes
+            .insert("rim".into(), hem);
+        assert_eq!(codes(&design), [Code::UnknownName, Code::UnknownName]);
+    }
+
+    /// Left and right halves cut from one pattern are joined top to top.
+    #[test]
+    fn a_mirrored_layer_runs_the_same_way_as_its_partner() {
+        let left = EdgeRun::is_reversed(Face::Up, false);
+        let right = EdgeRun::is_reversed(Face::Down, true);
+        assert_eq!(left, right);
+        // Two copies that are not mirrored run against each other.
+        assert_ne!(left, EdgeRun::is_reversed(Face::Down, false));
+    }
+
+    #[test]
+    fn requirements_allow_the_stated_miss_on_the_right_side() {
+        let check = |relation, actual| {
+            Requirement {
+                name: "width".into(),
+                actual: Quantity::mm(actual),
+                relation,
+                target: Quantity::mm(100.0),
+                within: 0.5,
+            }
+            .is_met()
+        };
+        assert!(check(Relation::Equals, 100.4) && !check(Relation::Equals, 100.6));
+        assert!(check(Relation::AtLeast, 300.0) && !check(Relation::AtLeast, 99.0));
+        assert!(check(Relation::AtMost, 1.0) && !check(Relation::AtMost, 101.0));
+    }
+
+    #[test]
+    fn a_design_survives_json() {
+        let mut design = two_squares();
+        design.steps.push(Step {
+            operation: Operation::Press {
+                target: Target::Seam {
+                    seam: "base".into(),
+                },
+            },
+            note: Some("open the allowance".into()),
+        });
+        let json = serde_json::to_string(&design).unwrap();
+        assert_eq!(serde_json::from_str::<Design>(&json).unwrap(), design);
+    }
+}

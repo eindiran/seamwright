@@ -1,0 +1,130 @@
+# Architecture
+
+## Goals
+
+- An agent can turn a conversation into a pattern, find its own mistakes, and fix them
+- Seams, materials, and the order of work are part of the model, along with the outlines
+- The same design file gives the same patterns on every run
+- A lengths-must-match rule is stated once and solved, for every size (planned)
+
+Out of scope: a graphical editor, and predicting how a fabric drapes.
+
+## Terms
+
+| Term | Meaning | Mechanical CAD equivalent |
+| --- | --- | --- |
+| Panel | A flat shape on the sewing line, with named points and edges | Part, sheet-metal flat |
+| Piece | One cut copy of a panel, possibly mirrored | Part instance |
+| Seam | Two or more layers of edges sewn along one line | Mate and weld symbol |
+| Finish | What happens to an edge that is in no seam: hem, raw, serged, bound | Edge break callout |
+| Requirement | A condition on the finished product | Inspection dimension |
+| Step | One operation in the order of work | Routing sheet line |
+| Input | A number from the user, a measurement, or an assumption | Configuration parameter |
+| Pattern | A printed shape, shared by pieces whose cut lines and notches agree | Flat pattern drawing |
+
+## Stages
+
+```mermaid
+flowchart LR
+    Source["design.star"] -->|"lang"| Design["Design: plain numbers"]
+    Design -->|"check"| Report["Diagnostics, assumptions, instructions"]
+    Design -->|"cut_patterns"| Cut["Cut lines, notches, seam letters"]
+    Cut -->|"draw"| Drawing["Drawing in millimeters"]
+    Drawing --> Files["SVG, PNG, PDF"]
+```
+
+- Data flows one way. No stage changes the output of an earlier one, and every file is written
+  from the same `Drawing`, so they cannot disagree
+- `Design` holds the source position of each item. Later checks report it
+- Every stage runs from the start on each change. Nothing is cached
+- Errors stop an export. Warnings do not
+
+## Language
+
+[language.md](language.md) is the guide for authors, and `seamwright guide` prints it.
+
+- A design file is Starlark, evaluated in Rust. It cannot import, read files, or reach the
+  network. Evaluation stops at fixed limits on work, memory, and call depth. The limits catch
+  runaway designs. They are no sandbox for hostile code
+- Points and edges are named by the author. Nothing is addressed by index, so an edit does not
+  silently move a reference to another edge
+- `require()` takes its comparison as an argument, because Starlark requires `==` to return a
+  bool, and an unknown will have no value to compare
+- `given`, `measured`, and `assumed` record where each number came from. The report lists the
+  assumed ones, so that the agent can put them to the user
+- The `starlark` crate has a large dependency tree. Only `lang` depends on it
+
+## Seams
+
+- All layers of a seam list their edges from the same end, so matching ends are visible in the
+  source. The direction along each edge follows from which side of the layer faces up and
+  whether the piece is mirrored (`EdgeRun::is_reversed`)
+- Each layer has its own ease and allowance. Ease is a ratio to the first layer
+- Notches are placed at matching fractions of all layers, and where a seam starts or stops
+  inside an edge. There is none where side seams cross on every layer. Pieces that share a pattern can have
+  different seams at the same edge, so the pattern prints a letter for each piece
+
+## Checks
+
+Each check has a stable code (`Code` in `crates/model`), a message, a source position, and a
+suggested change where one is known.
+
+| Group | Checks |
+| --- | --- |
+| Structure | Undefined names, open, clockwise, or self-crossing outlines, bad edge runs |
+| Seams | Layer lengths against ease, an edge that runs on where its partner jumps, edges that follow each other but are not joined, edges in no seam and without a finish, edges used twice |
+| Cutting | Allowances that overlap, marks outside their panel, pieces wider than the fabric |
+| Order | Seams never sewn or sewn twice, work before its seam, turning with no way out or through a narrow gap, work closed without being turned |
+| Finished size | Requirements |
+
+The order checks play the steps through on a record of what is sewn, closed, and joined. They
+do not know whether a seam can still be reached under a presser foot.
+
+## Planned
+
+| Next | Work |
+| --- | --- |
+| 1 | Unknowns and a solver, ease that sits in one part of a seam, sizes, hems on slanted edges, `load()` from a built-in library and the project folder |
+| 2 | Pictures in the instructions, fabric layout and yardage, shrinkage |
+| 3 | Sewing the design in Blender |
+| 4 | DXF for pattern software |
+
+### Solver
+
+- `free(name, start, between)` makes an unknown, and arithmetic on it builds an expression. A
+  design cannot branch on an unknown
+- Bounded least squares, with residuals scaled by `within`. A second pass meets `prefer()` as
+  closely as the requirements allow. Each size starts from its neighbor's solution
+- The result reports unknowns that nothing determines, from the rank of the Jacobian at the
+  solution, and bounds that are active. Conflicts are named by solving again without one
+  requirement at a time
+- A failed solve returns its best attempt, with the misses and a picture
+
+### Simulation
+
+- Blender runs as a separate headless process, and seamwright works without it
+- The claim is that seams close, and where the pieces strain compared with each other. The
+  Cloth modifier has one mass and one isotropic stiffness for each object, so it cannot compare
+  strain with a real fabric's limit, or sew two weights of fabric together
+- Pieces need a starting position in space, which the model does not have
+- The job format is settled after the pouch has been sewn in Blender by hand-written script
+
+## Tests
+
+| Layer | Method |
+| --- | --- |
+| Geometry | Known answers, and offsets of random convex shapes that keep their distance |
+| Checks | An example is broken in one way per case, and only the matching code may come back |
+| Exports | The PDF and SVG are read back by other crates and measured, including the calibration square and the step between pages. The SVG is compared with a stored one |
+| Agents | Fresh agents get the tool and a customer's message, without the source |
+| Physical | The calibration square is measured on paper, then a sample is sewn |
+
+## Open questions
+
+- How a closure (zip, snap, drawstring) is modeled: as a material, a piece, or its own type
+- How a layer that covers only part of a seam is written, such as a strap caught in a top edge.
+  Today the seam is split into parts
+- How a strap or facing that is folded into itself is modeled, so that its finished width can
+  be required
+- Whether stretch fabrics need negative ease in the solver or only in the inputs
+- The license. A Blender script uses Blender's GPL API and has to stay a separate file

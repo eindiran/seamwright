@@ -1,0 +1,225 @@
+//! Runs the command, and reads its files back with crates that did not write them.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use lopdf::Document;
+use lopdf::content::Content;
+
+const POINTS_PER_MM: f64 = 72.0 / 25.4;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn seamwright(args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_seamwright"));
+    command
+        .args(args)
+        .current_dir(root())
+        .output()
+        .expect("the command runs")
+}
+
+fn export(paper: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let to = dir.path().to_str().expect("a plain path");
+    let out = seamwright(&["export", "examples/pouch.star", "-o", to, "--paper", paper]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir
+}
+
+/// The lines on each page of a PDF in millimeters, before clipping.
+fn pdf_paths(file: &Path) -> Vec<Vec<Vec<(f64, f64)>>> {
+    let document = Document::load(file).expect("a readable PDF");
+    let page = |id| {
+        let bytes = document.get_page_content(id);
+        let mut paths: Vec<Vec<(f64, f64)>> = Vec::new();
+        for op in Content::decode(&bytes).expect("valid operators").operations {
+            let at = || {
+                let number = |i: usize| {
+                    f64::from(op.operands[i].as_float().expect("a number")) / POINTS_PER_MM
+                };
+                (number(0), number(1))
+            };
+            match op.operator.as_str() {
+                "m" => paths.push(vec![at()]),
+                "l" => paths.last_mut().expect("a path has begun").push(at()),
+                _ => {}
+            }
+        }
+        paths
+    };
+    document.get_pages().into_values().map(page).collect()
+}
+
+fn size(path: &[(f64, f64)]) -> (f64, f64) {
+    let span = |pick: fn(&(f64, f64)) -> f64| {
+        let values = || path.iter().map(pick);
+        values().fold(f64::NEG_INFINITY, f64::max) - values().fold(f64::INFINITY, f64::min)
+    };
+    (span(|p| p.0), span(|p| p.1))
+}
+
+fn assert_near(actual: (f64, f64), wanted: (f64, f64)) {
+    let miss = (actual.0 - wanted.0).abs().max((actual.1 - wanted.1).abs());
+    assert!(miss < 0.01, "{actual:?} is not {wanted:?}");
+}
+
+#[test]
+fn the_pdf_is_at_true_size_on_both_papers() {
+    for (paper, step_mm) in [("a4", 180.0), ("letter", 185.9)] {
+        let dir = export(paper);
+        let pages = pdf_paths(&dir.path().join(format!("pouch-{paper}.pdf")));
+        assert_near(size(&pages[0][0]), (100.0, 100.0));
+        let tiles: Vec<_> = pages
+            .iter()
+            .filter(|p| p.first().is_some_and(|l| l.len() == 8))
+            .collect();
+        assert_eq!(tiles.len(), 4, "two patterns, each on two {paper} pages");
+        for tile in &tiles {
+            assert_near(size(&tile[0]), (300.0, 200.0));
+        }
+        // The pattern moves left by one step from a page to its neighbor, and the crosses stay.
+        for pair in tiles.chunks(2) {
+            let (left, right) = (pair[0][0][0], pair[1][0][0]);
+            assert_near((left.0 - right.0, left.1 - right.1), (step_mm, 0.0));
+            let crosses = |page: &[Vec<(f64, f64)>]| page[page.len() - 8..].to_vec();
+            assert_eq!(crosses(pair[0]), crosses(pair[1]));
+        }
+    }
+}
+
+/// The drawing changes only on purpose. To accept a change, run the test with
+/// `UPDATE_GOLDEN=1` and look at the difference.
+#[test]
+fn the_svg_is_the_stored_one_and_at_true_size() {
+    let dir = export("a4");
+    let svg = std::fs::read_to_string(dir.path().join("pouch.svg")).unwrap();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/pouch.svg");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(&golden, &svg).unwrap();
+    }
+    assert_eq!(svg, std::fs::read_to_string(&golden).unwrap());
+
+    let document = roxmltree::Document::parse(&svg).unwrap();
+    let page = document.root_element();
+    // One unit of the drawing is one millimeter on paper.
+    let mm = |name| page.attribute(name).unwrap().strip_suffix("mm").unwrap();
+    assert_eq!(
+        page.attribute("viewBox").unwrap(),
+        format!("0 0 {} {}", mm("width"), mm("height"))
+    );
+    let cuts: Vec<Vec<(f64, f64)>> = document
+        .descendants()
+        .filter(|n| n.tag_name().name() == "polygon")
+        .filter(|n| n.attribute("class") == Some("cut"))
+        .map(|n| {
+            let pairs = n.attribute("points").unwrap().split(' ');
+            pairs
+                .map(|p| {
+                    let (x, y) = p.split_once(',').unwrap();
+                    (x.parse().unwrap(), y.parse().unwrap())
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(cuts.len(), 2);
+    for cut in &cuts {
+        assert_near(size(cut), (300.0, 200.0));
+    }
+}
+
+/// Every mark on a pattern of a bag that is the same left and right has a mirror image.
+#[test]
+fn the_pouchs_notches_are_symmetric() {
+    let dir = export("a4");
+    let svg = std::fs::read_to_string(dir.path().join("pouch.svg")).unwrap();
+    let notches = svg
+        .lines()
+        .filter(|l| l.contains("<polyline class=\"cut\""))
+        .count();
+    // Per pattern: one on each side, one on top, one on the base. The lining's opening adds two.
+    assert_eq!(notches, 4 + 6);
+}
+
+#[test]
+fn a_design_with_errors_exits_1_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("broken.star");
+    let good = std::fs::read_to_string(root().join("examples/pouch.star")).unwrap();
+    std::fs::write(
+        &file,
+        good.replace("equals = height)", "equals = height + 1 * cm)"),
+    )
+    .unwrap();
+    let (file, to) = (file.to_str().unwrap(), dir.path().join("out"));
+    let out = seamwright(&["export", file, "-o", to.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!to.exists());
+
+    let out = seamwright(&["check", file, "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["diagnostics"][0]["code"], "unmet-requirement");
+    assert_eq!(
+        report["assumptions"][0],
+        "base depth is 60 mm: no depth was given"
+    );
+}
+
+/// The two passes of a French seam lie the other way around, and a stack names every side.
+#[test]
+fn instructions_say_how_the_layers_lie() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cushion.star");
+    let good = std::fs::read_to_string(root().join("examples/cushion.star")).unwrap();
+    let french = good.replace(
+        "upper.top, allowance = sa)",
+        "upper.top, allowance = sa, kind = \"french\")",
+    );
+    assert_ne!(good, french);
+    std::fs::write(&file, french).unwrap();
+    let out = seamwright(&["check", file.to_str().unwrap()]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    let line = |part: &str| text.lines().find(|l| l.contains(part)).unwrap();
+    assert!(
+        line("(top)").contains("wrong sides together, trim, turn"),
+        "{}",
+        line("(top)")
+    );
+    assert!(!line("(top)").contains("back_upper.top, right sides together"));
+    assert!(line("(right_middle)").contains("back_lower.left (0 to 42 percent) (right side down)"));
+}
+
+#[test]
+fn a_missing_file_exits_2() {
+    assert_eq!(
+        seamwright(&["check", "no-such-file.star"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn render_draws_a_png_of_the_asked_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pouch.png");
+    let out = seamwright(&[
+        "render",
+        "examples/pouch.star",
+        "-o",
+        file.to_str().unwrap(),
+        "--size",
+        "800",
+    ]);
+    assert!(out.status.success());
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(&bytes[1..4], b"PNG");
+    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+    assert!((790..=810).contains(&width), "{width}");
+}

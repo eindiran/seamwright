@@ -1,0 +1,111 @@
+//! Findings reported to the author of a design, in a form an agent can act on.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// A stable identifier for a kind of finding. Tests and agents match on it, so a released
+/// code is never renamed or reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum Code {
+    /// The design file is not valid Starlark.
+    Syntax,
+    /// The design file stopped with an error, or ran past a limit.
+    Evaluation,
+    /// A name refers to something the design does not define.
+    UnknownName,
+    /// A panel's edges do not form one closed loop.
+    OpenOutline,
+    /// A panel's outline runs clockwise.
+    ClockwiseOutline,
+    /// A panel's outline crosses itself.
+    CrossedOutline,
+    /// A seam's edge run lies outside its edge or has no length.
+    BadEdgeRun,
+    /// A seam has fewer than two layers, or a layer has no runs.
+    IncompleteSeam,
+    /// A seam's layers do not have the lengths that its ease asks for.
+    SeamLength,
+    /// An edge runs on from one seam into another, but an edge that is sewn to it does not.
+    SeamJump,
+    /// Two edges follow each other in a seam, but are not joined where they meet.
+    LooseJoint,
+    /// Part of an edge is in no seam and has no finish.
+    UnfinishedEdge,
+    /// The same part of an edge is used twice.
+    EdgeUsedTwice,
+    /// Seam allowances make the cut line cross itself.
+    AllowanceOverlap,
+    /// A mark lies outside its panel.
+    MarkOutside,
+    /// A piece does not fit across the fabric.
+    WiderThanFabric,
+    /// A check was skipped because a material property is not known.
+    UnknownProperty,
+    /// A seam or finish is never worked, or a step comes at the wrong time.
+    StepOrder,
+    /// The work cannot be turned at that point.
+    NoWayToTurn,
+    /// An opening is narrower than a hand. The limit is a rule of thumb.
+    SmallOpening,
+    /// The finished product does not meet a requirement.
+    UnmetRequirement,
+}
+
+/// A position in a design file. Lines and columns start at 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceSpan {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub code: Code,
+    pub severity: Severity,
+    pub message: String,
+    pub source: Option<SourceSpan>,
+    /// What to change, when the check can tell.
+    pub help: Option<String>,
+}
+
+impl Diagnostic {
+    #[must_use]
+    pub fn error(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            severity: Severity::Error,
+            message: message.into(),
+            source: None,
+            help: None,
+        }
+    }
+
+    #[must_use]
+    pub fn warning(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Warning,
+            ..Self::error(code, message)
+        }
+    }
+
+    #[must_use]
+    pub fn at(mut self, source: Option<SourceSpan>) -> Self {
+        self.source = source;
+        self
+    }
+
+    #[must_use]
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+}

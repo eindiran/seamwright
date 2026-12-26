@@ -1,0 +1,38 @@
+# seamwright
+
+Sewing CAD for agents. A design is a short program that says what the pieces are, how they
+join, in which order, and what has to be true of the finished product. seamwright checks it,
+reports what is wrong with the line and a suggested fix, and writes patterns to print.
+
+```bash
+cargo run -- check examples/pouch.star
+```
+
+`seamwright guide` prints how to write a design. `render` draws it as a PNG, and `export`
+writes an SVG and a PDF that prints at true size on A4 or letter paper. Every command that
+reads a design takes `--json`.
+
+| Example | Shows |
+| --- | --- |
+| [pouch.star](examples/pouch.star) | A lining, a flat base, and turning through a gap |
+| [glasses_case.star](examples/glasses_case.star) | Rounded corners, marks, and a seam of many edges |
+| [cushion.star](examples/cushion.star) | Hems, a seam with three layers, and seams along part of an edge |
+| [sleeve.star](examples/sleeve.star) | The solver, which is not written yet |
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `crates/model` | The design as data: panels, pieces, seams, materials, steps, diagnostics |
+| `crates/kernel` | Curves, cut lines, notches, and checks |
+| `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end |
+| `crates/cli` | The command, and the SVG, PNG, and PDF writers |
+| `docs/language.md` | The guide for authors of designs |
+| `docs/architecture.md` | The stages, the rules between them, and what comes next |
+
+## Building
+
+Install [rustup](https://rustup.rs), `cargo-audit`, `cargo-deny`,
+[checkmake](https://github.com/checkmake/checkmake), and
+[pre-commit](https://pre-commit.com). Then run `make` for the list of targets.
+`make check` runs everything.
