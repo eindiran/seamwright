@@ -3,25 +3,30 @@
 use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
-use seamwright_model::{Code, Design, Diagnostic, Kind, Relation, Requirement};
+use seamwright_model::{Code, Design, Diagnostic, Kind, Relation, Requirement, SeamKind};
 
-use crate::cut::{CutPattern, cut_patterns, edge_widths, layer_length, used_materials};
+use crate::cut::{Cover, CutPattern, cut_patterns, edge_covers, used_materials};
 use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
+use crate::path::{LayerLength, layer_lengths};
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
-const LENGTH_TOLERANCE_MM: f64 = 0.5;
+pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
 
 /// Runs every check. A design with structure errors gets only those, because the other checks
 /// need names that resolve and outlines that close.
 #[must_use]
 pub fn check(design: &Design) -> Vec<Diagnostic> {
     let mut found = design.structure_errors();
-    if found.is_empty() {
-        found = outlines(design);
-    }
     if !found.is_empty() {
+        return found;
+    }
+    // First, because an outline can be wrong only at the values of a solve that failed.
+    found = solution(design);
+    let outlines = outlines(design);
+    if !outlines.is_empty() {
+        found.extend(outlines);
         return found;
     }
     let patterns = cut_patterns(design);
@@ -59,35 +64,122 @@ fn outlines(design: &Design) -> Vec<Diagnostic> {
     found
 }
 
+/// How the solve ended, when that needs the author's attention.
+fn solution(design: &Design) -> Vec<Diagnostic> {
+    let Some(solution) = &design.solution else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let source = |name: &str| design.source(Kind::Unknown, name);
+    for hit in solution
+        .limits
+        .iter()
+        .filter(|_| solution.conflict.is_empty())
+    {
+        let Some(wanted) = &hit.wanted else { continue };
+        let message = format!(
+            "\"{}\" stops at its limit of {}, but the other conditions need {wanted}",
+            hit.unknown, hit.limit
+        );
+        found.push(
+            Diagnostic::error(Code::Unsolved, message)
+                .with_help("if that value makes sense, widen between. If not, change a number that the conditions rest on")
+                .at(source(&hit.unknown)),
+        );
+    }
+    if !solution.met && found.is_empty() {
+        let limits: Vec<String> = solution
+            .limits
+            .iter()
+            .map(|l| format!("\"{}\" at {}", l.unknown, l.limit))
+            .collect();
+        let mut message = match solution.conflict.as_slice() {
+            [] => "the solver found no values that meet every condition".to_owned(),
+            [one] => format!("no value of the unknowns can meet {one}"),
+            many => format!(
+                "these conditions contradict each other: {}",
+                many.join(", ")
+            ),
+        };
+        if !limits.is_empty() {
+            message.push_str(". Held by a limit: ");
+            message.push_str(&limits.join(", "));
+        }
+        let help = match &solution.trouble {
+            Some(trouble) => format!("some values could not be tried, because {trouble}"),
+            None => "relax or drop one of the conditions, or make another number free()".to_owned(),
+        };
+        let at = design.unknowns.first().and_then(|u| source(&u.name));
+        found.push(
+            Diagnostic::error(Code::Unsolved, message)
+                .with_help(help)
+                .at(at),
+        );
+    }
+    for name in &solution.undetermined {
+        let value = design
+            .unknowns
+            .iter()
+            .find(|u| u.name == *name)
+            .map(|u| u.value.to_string());
+        let message = format!(
+            "nothing decides \"{name}\": it could be more or less than {} without breaking a condition",
+            value.unwrap_or_default()
+        );
+        found.push(
+            Diagnostic::warning(Code::Undetermined, message)
+                .with_help(
+                    "add a require() or a prefer() that depends on it, or give it a fixed value",
+                )
+                .at(source(name)),
+        );
+    }
+    found
+}
+
 fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for (name, seam) in &design.seams {
-        let first = layer_length(design, &seam.layers[0]);
-        for (i, layer) in seam.layers.iter().enumerate().skip(1) {
-            let actual = layer_length(design, layer);
-            let wanted = first * layer.ease_ratio;
-            if (actual - wanted).abs() <= LENGTH_TOLERANCE_MM {
+        let at = design.source(Kind::Seam, name);
+        for LayerLength {
+            layer,
+            actual_mm,
+            wanted_mm,
+            first_mm,
+        } in layer_lengths(design, seam)
+        {
+            if (actual_mm - wanted_mm).abs() <= LENGTH_TOLERANCE_MM {
                 continue;
             }
-            let edges: Vec<_> = layer
-                .runs
+            let runs = &seam.layers[layer].runs;
+            let edges: Vec<_> = runs
                 .iter()
                 .map(|r| format!("{}.{}", r.piece, r.edge))
                 .collect();
             let message = format!(
-                "seam \"{name}\": layer {} ({}) is {actual:.1} mm, but layer 1 is {first:.1} mm and calls for {wanted:.1} mm",
-                i + 1,
+                "seam \"{name}\": layer {} ({}) is {actual_mm:.1} mm, but layer 1 is {first_mm:.1} mm and calls for {wanted_mm:.1} mm",
+                layer + 1,
                 edges.join(" + "),
             );
             let help = format!(
                 "change a panel by {:.1} mm, or give the layer ease = {:.1} * pct if the difference is meant to be eased in",
-                (actual - wanted).abs(),
-                (actual / first - 1.0) * 100.0
+                (actual_mm - wanted_mm).abs(),
+                (actual_mm / first_mm - 1.0) * 100.0
             );
             found.push(
                 Diagnostic::error(Code::SeamLength, message)
                     .with_help(help)
-                    .at(design.source(Kind::Seam, name)),
+                    .at(at.clone()),
+            );
+        }
+        if seam.kind != SeamKind::Bound && seam.layers.iter().any(|l| l.allowance_mm <= 0.0) {
+            let message = format!(
+                "seam \"{name}\" has a layer without allowance, so it is sewn right at the cut edge"
+            );
+            found.push(
+                Diagnostic::warning(Code::NoAllowance, message)
+                    .with_help("give the layer an allowance. A dart that is drawn as a cut-out wedge cannot have one: darts are not supported yet")
+                    .at(at),
             );
         }
     }
@@ -105,9 +197,9 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
             let Some(shape) = EdgeShape::new(panel, &panel.edges[edge]) else {
                 continue;
             };
-            let bare: f64 = edge_widths(design, name, edge)
-                .iter()
-                .filter(|(_, _, width)| width.is_none())
+            let covers = edge_covers(design, name, edge);
+            let bare = covers.iter().filter(|c| c.2 == Cover::Nothing);
+            let bare: f64 = bare
                 .map(|(start, end, _)| (end - start) * shape.length_mm)
                 .sum();
             if bare > LENGTH_TOLERANCE_MM {
@@ -117,6 +209,19 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
                 found.push(
                     Diagnostic::error(Code::UnfinishedEdge, message)
                         .with_help("add the edge to a seam, or give it a hem() or finish()")
+                        .at(design.source(Kind::Piece, name)),
+                );
+            }
+            let is_used = covers.iter().any(|c| matches!(c.2, Cover::Finish(_)));
+            if piece.finishes.contains_key(edge) && !is_used {
+                let message = format!(
+                    "{name}.{edge} has a finish, but all of it is in seams, so nothing is cut for the finish"
+                );
+                found.push(
+                    Diagnostic::error(Code::UnusedFinish, message)
+                        .with_help(
+                            "drop the finish, or leave a part() of the edge out of the seams",
+                        )
                         .at(design.source(Kind::Piece, name)),
                 );
             }

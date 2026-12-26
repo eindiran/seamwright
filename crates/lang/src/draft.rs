@@ -7,7 +7,22 @@
 use std::cell::RefCell;
 
 use seamwright_model::Design;
+use starlark::PrintHandler;
 use starlark::any::ProvidesStaticType;
 
 #[derive(Default, ProvidesStaticType)]
-pub(crate) struct Draft(pub RefCell<Design>);
+pub(crate) struct Draft {
+    pub design: RefCell<Design>,
+    /// Names and values of the unknowns, while the solver is at work.
+    pub trial: Option<Vec<(String, f64)>>,
+    /// What the design file printed. The solver runs a file many times, and only the last run's
+    /// lines are shown.
+    pub printed: RefCell<Vec<String>>,
+}
+
+impl PrintHandler for Draft {
+    fn println(&self, text: &str) -> starlark::Result<()> {
+        self.printed.borrow_mut().push(text.to_owned());
+        Ok(())
+    }
+}

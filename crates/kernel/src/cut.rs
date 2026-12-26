@@ -3,17 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Vec2};
-use seamwright_model::{Design, EdgeRun, Finish, Layer, Operation, Panel, Seam};
+use seamwright_model::{Design, Finish, Operation, Panel, Seam};
 
-use crate::meet::inner_ends;
-use crate::outline::{EdgeShape, offset, outward, sewing_line};
+use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line};
+use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
 
 /// Seams shorter than this get no notch: their ends are enough to match them by.
 const MIN_NOTCHED_SEAM_MM: f64 = 80.0;
 /// Seams longer than this get three notches.
 const LONG_SEAM_MM: f64 = 300.0;
-/// Two marks closer than this are one mark.
-pub(crate) const SAME_PLACE_MM: f64 = 1.0;
 
 /// A mark across the seam allowance that meets the same mark on the other layers.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,138 +93,158 @@ fn letter(mut index: usize) -> String {
     }
 }
 
-/// The shape of the edge that a run lies on.
-pub(crate) fn run_shape(design: &Design, run: &EdgeRun) -> Option<EdgeShape> {
-    let panel = design.panel_of(&run.piece)?;
-    EdgeShape::new(panel, panel.edges.get(&run.edge)?)
-}
-
-pub(crate) fn layer_length(design: &Design, layer: &Layer) -> f64 {
-    let length = |run: &EdgeRun| Some(run_shape(design, run)?.length_mm * (run.end - run.start));
-    layer.runs.iter().filter_map(length).sum()
-}
-
-/// The place on a layer at a fraction of the seam: the run, and the fraction of its edge.
-fn place<'a>(design: &Design, layer: &'a Layer, fraction: f64) -> Option<(&'a EdgeRun, f64)> {
-    let mut left = fraction * layer_length(design, layer);
-    let last = layer.runs.len().checked_sub(1)?;
-    for (i, run) in layer.runs.iter().enumerate() {
-        let length = run_shape(design, run)?.length_mm * (run.end - run.start);
-        if left <= length || i == last {
-            let share = if length > 0.0 {
-                (left / length).min(1.0)
-            } else {
-                0.0
-            };
-            let mirrored = design.pieces.get(&run.piece)?.mirrored;
-            let share = if EdgeRun::is_reversed(layer.face, mirrored) {
-                1.0 - share
-            } else {
-                share
-            };
-            return Some((run, run.start + share * (run.end - run.start)));
-        }
-        left -= length;
-    }
-    None
-}
-
-/// Where one run of a layer ends and the next begins, as fractions of the layer's length.
-pub(crate) fn joints(design: &Design, layer: &Layer) -> Vec<f64> {
-    let total = layer_length(design, layer);
-    let mut walked = 0.0;
-    let mut out = Vec::new();
-    for run in &layer.runs[..layer.runs.len().saturating_sub(1)] {
-        walked += run_shape(design, run).map_or(0.0, |s| s.length_mm * (run.end - run.start));
-        out.push(walked / total);
-    }
-    out
-}
-
-/// Where along a seam its layers are marked, as fractions of its length.
-fn notch_fractions(design: &Design, seam: &Seam) -> Vec<f64> {
-    let Some(first) = seam.layers.first() else {
-        return Vec::new();
+/// Joints of a layer that show on the fabric without a mark: another seam ends there, or the edge
+/// has a corner. As fractions of the layer's length.
+fn visible_joints(design: &Design, path: &Path) -> Vec<f64> {
+    /// Edges that meet at this angle or closer to straight look like one edge.
+    const SMOOTH_DEG: f64 = 15.0;
+    let is_visible = |pair: &[Leg]| {
+        let (first, second) = (pair[0].run, pair[1].run);
+        let panel = design.panel_of(&first.piece);
+        let edges =
+            panel.and_then(|p| Some((p, p.edges.get(&first.edge)?, p.edges.get(&second.edge)?)));
+        let Some((panel, first_edge, second_edge)) = edges.filter(|_| first.piece == second.piece)
+        else {
+            return true;
+        };
+        let ends =
+            |edge: &seamwright_model::Edge, name: &String| [&edge.from, &edge.to].contains(&name);
+        let corners = corner_angles(panel);
+        let mut shared = corners
+            .iter()
+            .filter(|(n, _)| ends(first_edge, n) && ends(second_edge, n));
+        !shared.any(|(_, angle)| (angle - 180.0).abs() < SMOOTH_DEG)
     };
-    let length = layer_length(design, first);
-    let mut wanted: Vec<f64> = Vec::new();
-    if let Some((start, end)) = seam.opening {
-        wanted.extend([start, end]);
-    }
-    if length >= LONG_SEAM_MM {
-        wanted.extend([0.25, 0.5, 0.75]);
-    } else if length >= MIN_NOTCHED_SEAM_MM {
-        wanted.push(0.5);
-    }
-    // A joint is a landmark on its own layer, and needs a mark on a layer that runs past it.
-    let joints: Vec<Vec<f64>> = seam.layers.iter().map(|l| joints(design, l)).collect();
+    let pairs = path.legs.windows(2);
+    pairs
+        .filter(|pair| is_visible(pair))
+        .map(|pair| pair[1].begin)
+        .collect()
+}
+
+/// The fractions of a seam at which each of its layers is marked.
+fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>> {
+    /// A mark this close to a crossing seam or to an opening would be taken for it.
+    const CLEAR_MM: f64 = 15.0;
+    let length = paths.first().map_or(0.0, |p| p.length_mm);
     let is_near = |a: f64, b: f64| (a - b).abs() * length < SAME_PLACE_MM;
-    // Where every layer has a joint, the side seams that cross there are mark enough.
-    let is_landmark = |fraction: f64| {
-        let has_joint = |on: &Vec<f64>| on.iter().any(|j| is_near(*j, fraction));
-        is_near(fraction, 0.0) || is_near(fraction, 1.0) || joints.iter().all(has_joint)
+    let all: Vec<Vec<f64>> = paths.iter().map(Path::joints).collect();
+    let visible: Vec<Vec<f64>> = paths.iter().map(|p| visible_joints(design, p)).collect();
+    let has = |list: &[f64], fraction: f64| list.iter().any(|f| is_near(*f, fraction));
+
+    let mut wanted: Vec<f64> = seam
+        .opening
+        .map_or(Vec::new(), |(start, end)| vec![start, end]);
+    let even: &[f64] = match length {
+        l if l >= LONG_SEAM_MM => &[0.25, 0.5, 0.75],
+        l if l >= MIN_NOTCHED_SEAM_MM => &[0.5],
+        _ => &[],
     };
-    let mut out: Vec<f64> = Vec::new();
-    for fraction in wanted.into_iter().chain(joints.iter().flatten().copied()) {
-        if !is_landmark(fraction) && !out.iter().any(|f| is_near(*f, fraction)) {
-            out.push(fraction);
+    let is_clear = |f: &f64| {
+        let clear = CLEAR_MM / length;
+        // Only its two ends are marked in an opening, so that nobody takes another mark for one.
+        let in_opening = seam
+            .opening
+            .is_some_and(|(s, e)| s - clear < *f && *f < e + clear);
+        !in_opening && all.iter().flatten().all(|j| (j - f).abs() > clear)
+    };
+    wanted.extend(even.iter().filter(|f| is_clear(f)));
+    // A joint is marked on the layers where it does not show. Where every layer has a joint and
+    // none shows, the edges match along their whole length.
+    wanted.extend(all.iter().flatten().filter(|j| {
+        !all.iter().all(|list| has(list, **j)) || visible.iter().any(|list| has(list, **j))
+    }));
+    let mut fractions: Vec<f64> = Vec::new();
+    for fraction in wanted {
+        let is_end = is_near(fraction, 0.0) || is_near(fraction, 1.0);
+        if !is_end && !has(&fractions, fraction) {
+            fractions.push(fraction);
         }
     }
-    out
+    let hidden = |list: &Vec<f64>| {
+        fractions
+            .iter()
+            .copied()
+            .filter(|f| !has(list, *f))
+            .collect()
+    };
+    visible.iter().map(hidden).collect()
 }
 
-/// The allowance along one edge of one piece, as fractions of the edge and a width.
-/// `None` marks a part that no seam or finish covers.
-pub(crate) fn edge_widths(
-    design: &Design,
-    piece: &str,
-    edge: &str,
-) -> Vec<(f64, f64, Option<f64>)> {
-    let mut covers: Vec<(f64, f64, f64)> = Vec::new();
+/// What decides the fabric outside a part of an edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Cover {
+    /// Seams, with the widest of their allowances.
+    Seam(f64),
+    Finish(Finish),
+    Nothing,
+}
+
+impl Cover {
+    pub fn width_mm(self) -> f64 {
+        match self {
+            Self::Seam(width) => width,
+            Self::Finish(finish) => finish.allowance_mm(),
+            Self::Nothing => 0.0,
+        }
+    }
+}
+
+/// The parts of one edge of one piece, as fractions of the edge from its first point.
+pub(crate) fn edge_covers(design: &Design, piece: &str, edge: &str) -> Vec<(f64, f64, Cover)> {
+    let mut sewn: Vec<(f64, f64, f64)> = Vec::new();
     for layer in design.seams.values().flat_map(|s| &s.layers) {
         for run in layer
             .runs
             .iter()
             .filter(|r| r.piece == piece && r.edge == edge)
         {
-            covers.push((run.start, run.end, layer.allowance_mm));
+            sewn.push((run.start, run.end, layer.allowance_mm));
         }
     }
     let finish = design.pieces.get(piece).and_then(|p| p.finishes.get(edge));
-    let mut stops: Vec<f64> = covers
+    let mut stops: Vec<f64> = sewn
         .iter()
         .flat_map(|c| [c.0, c.1])
         .chain([0.0, 1.0])
         .collect();
     stops.sort_by(f64::total_cmp);
     stops.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-    stops
-        .windows(2)
-        .map(|w| {
-            let middle = f64::midpoint(w[0], w[1]);
-            let sewn = covers
-                .iter()
-                .filter(|c| c.0 < middle && middle < c.1)
-                .map(|c| c.2);
-            let width = sewn
-                .reduce(f64::max)
-                .or_else(|| finish.map(Finish::allowance_mm));
-            (w[0], w[1], width)
-        })
-        .collect()
+    let cover = |stop: &[f64]| {
+        let middle = f64::midpoint(stop[0], stop[1]);
+        let widths = sewn
+            .iter()
+            .filter(|c| c.0 < middle && middle < c.1)
+            .map(|c| c.2);
+        let cover = match (widths.reduce(f64::max), finish) {
+            (Some(width), _) => Cover::Seam(width),
+            (None, Some(finish)) => Cover::Finish(*finish),
+            (None, None) => Cover::Nothing,
+        };
+        (stop[0], stop[1], cover)
+    };
+    stops.windows(2).map(cover).collect()
 }
 
 /// The cut line of one piece.
 pub(crate) fn cut_line(design: &Design, piece: &str, panel: &Panel) -> Vec<Point> {
-    let mut sides: Vec<(Point, f64)> = Vec::new();
+    let mut sides: Vec<Side> = Vec::new();
     for name in &panel.outline {
         let Some(shape) = panel.edges.get(name).and_then(|e| EdgeShape::new(panel, e)) else {
             continue;
         };
-        for (start, end, width) in edge_widths(design, piece, name) {
+        for (start, end, cover) in edge_covers(design, piece, name) {
+            let fold = match cover {
+                Cover::Finish(Finish::Hem { depth_mm, .. }) => Some(depth_mm),
+                _ => None,
+            };
             let points = shape.between(start, end);
-            let width = width.unwrap_or(0.0);
-            sides.extend(points[..points.len() - 1].iter().map(|p| (*p, width)));
+            let side = |from: &Point| Side {
+                from: *from,
+                width: cover.width_mm(),
+                fold,
+            };
+            sides.extend(points[..points.len() - 1].iter().map(side));
         }
     }
     offset(&sides)
@@ -244,45 +262,25 @@ fn notch(on_line: Point, out_of_piece: Vec2, width: f64) -> Notch {
 fn notches(design: &Design, piece: &str) -> Vec<Notch> {
     let mut out = Vec::new();
     for seam in design.seams.values() {
-        for fraction in notch_fractions(design, seam) {
-            for layer in &seam.layers {
-                let Some((run, at)) = place(design, layer, fraction) else {
+        let paths = paths(design, seam);
+        for (path, mut fractions) in paths.iter().zip(notch_fractions(design, seam, &paths)) {
+            // Where the seam starts or stops in the middle of an edge, that is marked too.
+            fractions.extend([0.0, 1.0].into_iter().filter(|end| {
+                let leg = path.leg_at(*end);
+                leg.is_some_and(|leg| leg.shape.is_inside(leg.on_edge(*end), SAME_PLACE_MM))
+            }));
+            for fraction in fractions {
+                let Some(leg) = path.leg_at(fraction).filter(|leg| leg.run.piece == piece) else {
                     continue;
                 };
-                if run.piece != piece {
-                    continue;
-                }
-                if let Some(shape) = run_shape(design, run) {
-                    let (p, direction) = shape.at(at);
-                    let out_of_piece = outward(direction);
-                    out.push(notch(p, out_of_piece, layer.allowance_mm));
-                }
-            }
-        }
-    }
-    // Where a seam covers part of an edge, its ends are marked too.
-    if let Some(panel) = design.panel_of(piece) {
-        for seam in design.seams.values() {
-            for ((_, edge), places) in inner_ends(design, seam)
-                .into_iter()
-                .filter(|((p, _), _)| p == piece)
-            {
-                let Some(shape) = panel
-                    .edges
-                    .get(&edge)
-                    .and_then(|e| EdgeShape::new(panel, e))
-                else {
-                    continue;
-                };
-                for at in places {
-                    let width = edge_widths(design, piece, &edge)
-                        .iter()
-                        .filter(|w| w.0 <= at && at <= w.1)
-                        .filter_map(|w| w.2)
-                        .fold(0.0, f64::max);
-                    let (p, direction) = shape.at(at);
-                    out.push(notch(p, outward(direction), width));
-                }
+                let at = leg.on_edge(fraction);
+                let (on_line, direction) = leg.shape.at(at);
+                let covers = edge_covers(design, piece, &leg.run.edge);
+                let touching = covers
+                    .iter()
+                    .filter(|c| c.0 - 1e-9 <= at && at <= c.1 + 1e-9);
+                let width = touching.map(|c| c.2.width_mm()).fold(0.0, f64::max);
+                out.push(notch(on_line, outward(direction), width));
             }
         }
     }
@@ -329,17 +327,19 @@ fn labels(
             );
         }
     }
-    if let Some(piece) = design.pieces.get(piece) {
-        for (edge, finish) in &piece.finishes {
+    for edge in &panel.outline {
+        for (start, end, cover) in edge_covers(design, piece, edge) {
+            let Cover::Finish(finish) = cover else {
+                continue;
+            };
             let text = match finish {
                 Finish::Hem { depth_mm, folds } => format!("hem {folds} x {depth_mm} mm"),
                 Finish::Serged { .. } => "serge".into(),
                 Finish::Bound => "bind".into(),
-                _ => String::new(),
+                // A raw edge needs no work, and no label.
+                _ => continue,
             };
-            if !text.is_empty() {
-                add(edge, 0.4, text);
-            }
+            add(edge, start + 0.4 * (end - start), text);
         }
     }
     out.sort_by(|a, b| {

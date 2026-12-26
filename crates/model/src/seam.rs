@@ -6,7 +6,9 @@
 //! The direction in which a run follows its edge comes from how its layer lies. Seen from
 //! above, a layer with its right side up is followed counterclockwise around the piece as
 //! cut, and one with its right side down clockwise. A mirrored piece swaps the two, because
-//! its edges run the other way around. [`EdgeRun::is_reversed`] applies the rule.
+//! its edges run the other way around. So does a layer on the other side of the stitching,
+//! which is where a lapped seam has all layers but the first. [`Seam::is_reversed`] applies the
+//! rule.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,14 +19,6 @@ pub struct EdgeRun {
     pub edge: String,
     pub start: f64,
     pub end: f64,
-}
-
-impl EdgeRun {
-    /// True when the seam follows this run from the edge's `to` point toward its `from` point.
-    #[must_use]
-    pub fn is_reversed(face: Face, mirrored: bool) -> bool {
-        (face == Face::Down) != mirrored
-    }
 }
 
 /// Which way a layer's right side points when the seam is sewn.
@@ -62,4 +56,15 @@ pub struct Seam {
     pub layers: Vec<Layer>,
     /// Fractions of the seam left unsewn, for turning the work right side out.
     pub opening: Option<(f64, f64)>,
+}
+
+impl Seam {
+    /// True when the seam follows a layer's runs from the edge's `to` point toward its `from`
+    /// point. The first layer is 0.
+    #[must_use]
+    pub fn is_reversed(&self, layer: usize, mirrored: bool) -> bool {
+        let is_down = self.layers[layer].face == Face::Down;
+        let is_across = self.kind == SeamKind::Lapped && layer > 0;
+        (is_down != is_across) != mirrored
+    }
 }

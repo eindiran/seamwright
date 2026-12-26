@@ -48,11 +48,22 @@ fn points(mm: f64) -> f32 {
     (mm * POINTS_PER_MM) as f32
 }
 
-/// Text for the built-in Helvetica font, which has no letters outside Latin-1.
+/// Text in the encoding that the font is given: Latin-1, with the usual quotes and dashes.
 fn latin(text: &str) -> Vec<u8> {
-    text.chars()
-        .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
-        .collect()
+    let byte = |c: char| match c {
+        '\u{20ac}' => 0x80,
+        '\u{2026}' => 0x85,
+        '\u{2018}' => 0x91,
+        '\u{2019}' => 0x92,
+        '\u{201c}' => 0x93,
+        '\u{201d}' => 0x94,
+        '\u{2022}' => 0x95,
+        '\u{2013}' => 0x96,
+        '\u{2014}' => 0x97,
+        ' '..='~' | '\u{a0}'..='\u{ff}' => u8::try_from(u32::from(c)).unwrap_or(b'?'),
+        _ => b'?',
+    };
+    text.chars().map(byte).collect()
 }
 
 fn draw(content: &mut Content, marks: &[Mark], by: Vec2) {
@@ -341,6 +352,10 @@ pub fn pdf(design: &Design, patterns: &[CutPattern], paper: Paper) -> Vec<u8> {
         writer.finish();
         out.stream(content_id, &page.content.finish());
     }
-    out.type1_font(font).base_font(Name(b"Helvetica"));
+    let mut helvetica = out.type1_font(font);
+    helvetica
+        .base_font(Name(b"Helvetica"))
+        .encoding_predefined(Name(b"WinAnsiEncoding"));
+    helvetica.finish();
     out.finish()
 }

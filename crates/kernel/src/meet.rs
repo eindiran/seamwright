@@ -3,11 +3,12 @@
 //! Lengths can match while the wrong parts of two edges are joined. These checks compare what
 //! meets at the places where one stretch of stitching ends and another begins.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use seamwright_model::{Code, Design, Diagnostic, EdgeRun, Kind, Layer, Seam};
+use kurbo::Point;
+use seamwright_model::{Code, Design, Diagnostic, Kind, Panel, Seam};
 
-use crate::cut::{SAME_PLACE_MM, joints, layer_length, run_shape};
+use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
 
 /// A place on an edge of a piece, as a fraction of the edge from its first point.
 #[derive(Debug, Clone)]
@@ -16,9 +17,23 @@ struct Place<'a> {
     edge: &'a str,
     at: f64,
     edge_mm: f64,
+    position: Point,
+    is_inside_edge: bool,
 }
 
-impl Place<'_> {
+impl<'a> Place<'a> {
+    fn new(leg: &Leg<'a>, fraction: f64) -> Self {
+        let at = leg.on_edge(fraction);
+        Self {
+            piece: &leg.run.piece,
+            edge: &leg.run.edge,
+            at,
+            edge_mm: leg.shape.length_mm,
+            position: leg.shape.at(at).0,
+            is_inside_edge: leg.shape.is_inside(at, SAME_PLACE_MM),
+        }
+    }
+
     fn is_same_edge(&self, other: &Self) -> bool {
         self.piece == other.piece && self.edge == other.edge
     }
@@ -27,21 +42,23 @@ impl Place<'_> {
         self.is_same_edge(other) && (self.at - other.at).abs() * self.edge_mm < SAME_PLACE_MM
     }
 
-    fn is_inside_edge(&self) -> bool {
-        self.at * self.edge_mm > SAME_PLACE_MM && (1.0 - self.at) * self.edge_mm > SAME_PLACE_MM
+    /// The name of the corner here, when this is an end of the edge.
+    fn corner(&self, design: &'a Design) -> Option<&'a str> {
+        let edge = design.panel_of(self.piece)?.edges.get(self.edge)?;
+        let end = if self.at < 0.5 { &edge.from } else { &edge.to };
+        (!self.is_inside_edge).then_some(end)
     }
 
-    /// The name of the point here. Edges that share a corner give it the same name.
-    fn point(&self, design: &Design) -> String {
-        let edge = design
-            .panel_of(self.piece)
-            .and_then(|p| p.edges.get(self.edge));
-        match edge {
-            Some(edge) if !self.is_inside_edge() => {
-                let corner = if self.at < 0.5 { &edge.from } else { &edge.to };
-                format!("{} {corner}", self.piece)
-            }
-            _ => format!("{} {} {:.3}", self.piece, self.edge, self.at),
+    /// A name for the place. Edges that share a corner give it the same name.
+    fn name(&self, design: &Design) -> String {
+        match self.corner(design) {
+            Some(corner) => format!("{}.{corner}", self.piece),
+            None => format!(
+                "{}.{} at {:.1} percent",
+                self.piece,
+                self.edge,
+                self.at * 100.0
+            ),
         }
     }
 }
@@ -53,63 +70,26 @@ struct Stretch<'a> {
     ends: [Vec<Place<'a>>; 2],
 }
 
-/// Where a layer is between two fractions of a seam that have no joint between them.
-fn layer_places<'a>(
-    design: &Design,
-    layer: &'a Layer,
-    from: f64,
-    to: f64,
-) -> Option<[Place<'a>; 2]> {
-    let total = layer_length(design, layer);
-    let middle = f64::midpoint(from, to);
-    let mut begin = 0.0;
-    for (i, run) in layer.runs.iter().enumerate() {
-        let edge_mm = run_shape(design, run)?.length_mm;
-        let end = begin + edge_mm * (run.end - run.start) / total;
-        if middle <= end || i + 1 == layer.runs.len() {
-            let mirrored = design.pieces.get(&run.piece)?.mirrored;
-            let reversed = EdgeRun::is_reversed(layer.face, mirrored);
-            let place = |fraction: f64| {
-                let share = ((fraction - begin) / (end - begin)).clamp(0.0, 1.0);
-                let share = if reversed { 1.0 - share } else { share };
-                Place {
-                    piece: &run.piece,
-                    edge: &run.edge,
-                    at: run.start + share * (run.end - run.start),
-                    edge_mm,
-                }
-            };
-            return Some([place(from), place(to)]);
-        }
-        begin = end;
-    }
-    None
-}
-
-fn stretches<'a>(design: &'a Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<'a>> {
-    let length = layer_length(design, &seam.layers[0]);
-    let mut stops: Vec<f64> = seam
-        .layers
+fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<'a>> {
+    let paths = paths(design, seam);
+    let length = paths.first().map_or(0.0, |p| p.length_mm);
+    let mut stops: Vec<f64> = paths
         .iter()
-        .flat_map(|l| joints(design, l))
+        .flat_map(Path::joints)
         .chain([0.0, 1.0])
         .collect();
     stops.sort_by(f64::total_cmp);
     stops.dedup_by(|a, b| (*a - *b).abs() * length < SAME_PLACE_MM);
     let stretch = |stop: &[f64]| {
-        let places: Option<Vec<[Place; 2]>> = seam
-            .layers
-            .iter()
-            .map(|l| layer_places(design, l, stop[0], stop[1]))
-            .collect();
-        let places = places?;
-        let end = |i: usize| places.iter().map(|p| p[i].clone()).collect();
-        Some(Stretch {
+        let middle = f64::midpoint(stop[0], stop[1]);
+        let legs: Vec<&Leg> = paths.iter().filter_map(|p| p.leg_at(middle)).collect();
+        let end = |fraction: f64| legs.iter().map(|leg| Place::new(leg, fraction)).collect();
+        Stretch {
             seam: name,
-            ends: [end(0), end(1)],
-        })
+            ends: [end(stop[0]), end(stop[1])],
+        }
     };
-    stops.windows(2).filter_map(stretch).collect()
+    stops.windows(2).map(stretch).collect()
 }
 
 pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
@@ -120,6 +100,7 @@ pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
         .collect();
     let mut found = jumps(design, &all);
     found.extend(loose_joints(design, &all));
+    found.extend(uneven_pairs(design, &all));
     found
 }
 
@@ -143,7 +124,7 @@ fn jumps(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 let mut next = next_here.iter().zip(*next_far);
                 next.any(|(n, ahead)| {
                     let sides = (back.at - place.at) * (ahead.at - place.at);
-                    place.is_inside_edge() && place.is_same_place(n) && sides < 0.0
+                    place.is_inside_edge && place.is_same_place(n) && sides < 0.0
                 })
                 .then_some(place)
             });
@@ -212,7 +193,7 @@ fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
         // What the other seams bring together, as groups of point names.
         let mut groups: Vec<BTreeSet<String>> = Vec::new();
         for end in all.iter().filter(|s| s.seam != name).flat_map(|s| &s.ends) {
-            let mut joined: BTreeSet<String> = end.iter().map(|p| p.point(design)).collect();
+            let mut joined: BTreeSet<String> = end.iter().map(|p| p.name(design)).collect();
             groups.retain(|group| {
                 let apart = group.is_disjoint(&joined);
                 if !apart {
@@ -222,24 +203,10 @@ fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
             });
             groups.push(joined);
         }
-        for layer in &seam.layers {
-            for pair in layer.runs.windows(2) {
-                let ends = |run: &'_ EdgeRun, last: bool| -> Option<String> {
-                    let edge_mm = run_shape(design, run)?.length_mm;
-                    let mirrored = design.pieces.get(&run.piece)?.mirrored;
-                    let reversed = EdgeRun::is_reversed(layer.face, mirrored);
-                    let at = if last == reversed { run.start } else { run.end };
-                    let place = Place {
-                        piece: &run.piece,
-                        edge: &run.edge,
-                        at,
-                        edge_mm,
-                    };
-                    Some(place.point(design))
-                };
-                let (Some(end), Some(start)) = (ends(&pair[0], true), ends(&pair[1], false)) else {
-                    continue;
-                };
+        for path in paths(design, seam) {
+            for pair in path.legs.windows(2) {
+                let end = Place::new(&pair[0], pair[0].end).name(design);
+                let start = Place::new(&pair[1], pair[1].begin).name(design);
                 if end == start
                     || groups
                         .iter()
@@ -249,7 +216,7 @@ fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 }
                 let message = format!(
                     "seam \"{name}\" goes from {}.{} on to {}.{}, but nothing joins the two where they meet",
-                    pair[0].piece, pair[0].edge, pair[1].piece, pair[1].edge
+                    pair[0].run.piece, pair[0].run.edge, pair[1].run.piece, pair[1].run.edge
                 );
                 found.push(
                     Diagnostic::warning(Code::LooseJoint, message)
@@ -262,19 +229,104 @@ fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
     found
 }
 
-/// Places in the middle of an edge where a seam starts or stops.
-pub(crate) fn inner_ends(design: &Design, seam: &Seam) -> BTreeMap<(String, String), Vec<f64>> {
-    let mut out: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
-    let all = stretches(design, "", seam);
-    let ends = all
-        .first()
-        .map(|s| &s.ends[0])
-        .into_iter()
-        .chain(all.last().map(|s| &s.ends[1]));
-    for place in ends.flatten().filter(|p| p.is_inside_edge()) {
-        out.entry((place.piece.to_owned(), place.edge.to_owned()))
-            .or_default()
-            .push(place.at);
+/// A left and a right piece cut from one pattern are sewn in as mirror images of each other.
+///
+/// Lengths and joints can be right with a sleeve set in upside down, when the sleeve was closed
+/// before. Then the other sleeve shows the difference.
+fn uneven_pairs(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
+    for (name, other) in mirrored_pairs(design) {
+        let meets = |piece: &str| -> Vec<(&str, &Place)> {
+            let ends = all.iter().flat_map(|s| &s.ends);
+            ends.flat_map(|end| {
+                let corners = end
+                    .iter()
+                    .filter(|p| p.piece == piece)
+                    .filter_map(|p| p.corner(design));
+                corners.flat_map(move |c| {
+                    end.iter()
+                        .filter(move |p| p.piece != piece)
+                        .map(move |p| (c, p))
+                })
+            })
+            .collect()
+        };
+        let (here, there) = (meets(name), meets(other));
+        let odd = here.iter().find_map(|(corner, place)| {
+            let (piece, position) = counterpart(design, place)?;
+            let mut same_corner = there.iter().filter(|(c, _)| c == corner).peekable();
+            same_corner.peek()?;
+            let close =
+                |p: &Place| p.piece == piece && p.position.distance(position) < 5.0 * SAME_PLACE_MM;
+            let mut others = same_corner.clone().filter(|(_, p)| p.piece == piece);
+            let instead = others.clone().next()?;
+            (!others.any(|(_, p)| close(p))).then_some((corner, place, instead.1))
+        });
+        if let Some((corner, place, instead)) = odd {
+            let message = format!(
+                "\"{name}\" and \"{other}\" are a mirrored pair, but are not sewn in as mirror images: {corner} of the first meets {}, and {corner} of the second meets {}",
+                place.name(design),
+                instead.name(design)
+            );
+            found.push(
+                Diagnostic::warning(Code::UnevenPair, message)
+                    .with_help("check the order of the edges in the seams of both pieces. A mirrored piece runs the other way around")
+                    .at(design.source(Kind::Piece, other)),
+            );
+        }
     }
-    out
+    found
+}
+
+/// Panels that are cut exactly once as drawn and once turned over.
+fn mirrored_pairs(design: &Design) -> Vec<(&str, &str)> {
+    let pair = |panel: &String| {
+        let mut pieces = design.pieces.iter().filter(|(_, p)| p.panel == *panel);
+        let (first, second) = (pieces.next()?, pieces.next()?);
+        let is_pair = pieces.next().is_none() && first.1.mirrored != second.1.mirrored;
+        is_pair.then_some((first.0.as_str(), second.0.as_str()))
+    };
+    design.panels.keys().filter_map(pair).collect()
+}
+
+/// What lies opposite a place on the other half of the body: the same place on the other piece of
+/// a mirrored pair, or the mirror image on a piece that is the same left and right.
+fn counterpart<'a>(design: &'a Design, place: &Place<'a>) -> Option<(&'a str, Point)> {
+    for (first, second) in mirrored_pairs(design) {
+        if place.piece == first {
+            return Some((second, place.position));
+        }
+        if place.piece == second {
+            return Some((first, place.position));
+        }
+    }
+    let center = axis_of_symmetry(design.panel_of(place.piece)?)?;
+    Some((
+        place.piece,
+        Point::new(2.0 * center - place.position.x, place.position.y),
+    ))
+}
+
+/// The x of a vertical line about which a panel's corners are symmetric.
+fn axis_of_symmetry(panel: &Panel) -> Option<f64> {
+    let corners: Vec<Point> = panel
+        .points
+        .values()
+        .map(|p| Point::new(p.x_mm, p.y_mm))
+        .collect();
+    let low = corners.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    let high = corners
+        .iter()
+        .map(|p| p.x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mirrored = |p: &Point| Point::new(low + high - p.x, p.y);
+    let has_image = |p: &Point| {
+        corners
+            .iter()
+            .any(|q| q.distance(mirrored(p)) < SAME_PLACE_MM)
+    };
+    corners
+        .iter()
+        .all(has_image)
+        .then(|| f64::midpoint(low, high))
 }

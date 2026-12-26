@@ -37,8 +37,14 @@ pub enum Code {
     SeamJump,
     /// Two edges follow each other in a seam, but are not joined where they meet.
     LooseJoint,
+    /// The left and right piece of a pair are sewn in differently.
+    UnevenPair,
     /// Part of an edge is in no seam and has no finish.
     UnfinishedEdge,
+    /// An edge has a finish, but all of it is in seams.
+    UnusedFinish,
+    /// A seam is sewn right at the cut edge.
+    NoAllowance,
     /// The same part of an edge is used twice.
     EdgeUsedTwice,
     /// Seam allowances make the cut line cross itself.
@@ -55,6 +61,10 @@ pub enum Code {
     NoWayToTurn,
     /// An opening is narrower than a hand. The limit is a rule of thumb.
     SmallOpening,
+    /// The solver found no values that meet every condition.
+    Unsolved,
+    /// Nothing decides the value of an unknown.
+    Undetermined,
     /// The finished product does not meet a requirement.
     UnmetRequirement,
 }

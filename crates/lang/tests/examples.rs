@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use seamwright_kernel::{EdgeShape, Notch, check, cut_patterns};
-use seamwright_lang::{check_syntax, evaluate};
+use seamwright_lang::evaluate;
 use seamwright_model::{Code, Diagnostic, Origin};
 
 fn example(name: &str) -> String {
@@ -22,7 +22,12 @@ fn problems(source: &str) -> Vec<Diagnostic> {
 
 #[test]
 fn the_examples_have_no_problems() {
-    for name in ["pouch.star", "cushion.star", "glasses_case.star"] {
+    for name in [
+        "pouch.star",
+        "cushion.star",
+        "glasses_case.star",
+        "top.star",
+    ] {
         assert_eq!(problems(&example(name)), [], "{name}");
     }
 }
@@ -115,12 +120,6 @@ fn partial_seams_are_marked_where_they_start() {
             );
         }
     }
-}
-
-/// Its unknown cannot be solved for yet.
-#[test]
-fn the_sleeve_is_valid_starlark() {
-    check_syntax("sleeve.star", &example("sleeve.star")).unwrap();
 }
 
 #[test]
@@ -267,5 +266,83 @@ fn every_problem_has_a_position() {
             .nth(line - 1)
             .unwrap()
             .contains("finished depth")
+    );
+}
+
+/// The curves were measured again by a separate script, which gave these values.
+#[test]
+fn the_top_is_solved() {
+    let design = evaluate("top.star", &example("top.star")).unwrap();
+    let solution = design.solution.as_ref().unwrap();
+    assert!(solution.met && solution.undetermined.is_empty());
+    let values: Vec<f64> = design.unknowns.iter().map(|u| u.value.value).collect();
+    for (value, wanted) in values.iter().zip([156.12, 140.0, 145.00, -5.24]) {
+        assert!((value - wanted).abs() < 0.01, "{values:?}");
+    }
+}
+
+#[test]
+fn a_solve_that_fails_says_what_is_in_the_way() {
+    let good = example("top.star");
+    let limit = good
+        .replace(
+            "between = (8 * cm, 20 * cm)",
+            "between = (8 * cm, 14.5 * cm)",
+        )
+        .replace("between = (4 * cm, 24 * cm)", "between = (4 * cm, 12 * cm)");
+    let found = problems(&limit);
+    assert_eq!(found[0].code, Code::Unsolved);
+    let message = &found[0].message;
+    assert!(
+        message.contains("\"sleeve cap height\" stops at its limit of 145 mm"),
+        "{message}"
+    );
+
+    let conflict = good.clone()
+        + "require(\"low cap\", cap, at_most = 12 * cm)\nrequire(\"slim sleeve\", sleeve_ease, at_most = 12 * cm)\n";
+    let found = problems(&conflict);
+    assert_eq!(found[0].code, Code::Unsolved);
+    assert!(
+        found[0].message.contains("\"low cap\""),
+        "{}",
+        found[0].message
+    );
+    assert!(
+        !found[0].message.contains("the head"),
+        "the neckline has no part in it: {}",
+        found[0].message
+    );
+
+    let loose = good + "spare = free(\"spare\", start = 1 * cm)\n";
+    let codes: Vec<_> = problems(&loose).iter().map(|d| d.code).collect();
+    assert_eq!(codes, [Code::Undetermined]);
+}
+
+/// The shoulder seam shows where the peak of the sleeve goes. Only the sleeve needs a mark.
+#[test]
+fn the_peak_of_a_sleeve_is_marked_and_the_shoulder_is_not() {
+    let design = evaluate("top.star", &example("top.star")).unwrap();
+    let patterns = cut_patterns(&design);
+    let near = |panel: &str, point: &str| {
+        let at = design.panels[panel].points[point];
+        let pattern = patterns.iter().find(|p| p.panel == panel).unwrap();
+        let distance = |n: &&Notch| (n.outer.x - at.x_mm).hypot(n.outer.y - at.y_mm);
+        pattern
+            .notches
+            .iter()
+            .filter(|n| distance(n) < 14.0)
+            .count()
+    };
+    assert_eq!(near("sleeve", "peak"), 1);
+    assert_eq!((near("front", "tip_l"), near("back", "tip_r")), (0, 0));
+}
+
+#[test]
+fn an_unknown_starts_between_its_limits() {
+    let found = problems("a = free(\"a\", start = 3 * cm, between = (4 * cm, 5 * cm))\n");
+    assert!(
+        found[0].message.contains("between its limits"),
+        "{}",
+        found[0].message
     );
 }

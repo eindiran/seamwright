@@ -43,3 +43,7 @@ unwrap_used = "deny"
 dbg_macro = "deny"
 todo = "warn"
 undocumented_unsafe_blocks = "deny"
+
+# The solver runs a design hundreds of times, which takes ten times as long without this.
+[profile.dev]
+opt-level = 1

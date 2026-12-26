@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use seamwright_model::{Code, Design, Diagnostic, Face, Kind, Operation, Target};
 
 use crate::check::open_length;
-use crate::cut::layer_length;
+use crate::path::paths;
 
 /// About the width of a hand. The narrowest gap that work can be pulled through also depends
 /// on its bulk, so this is a rule of thumb.
@@ -213,7 +213,7 @@ impl<'a> Work<'a> {
                     );
                 }
                 let layer = &definition.layers[0];
-                let gap = (end - start) * layer_length(self.design, layer);
+                let gap = (end - start) * paths(self.design, definition)[0].length_mm;
                 (
                     layer.runs[0].piece.as_str(),
                     gap,

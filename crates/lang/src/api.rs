@@ -6,13 +6,14 @@
 )]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
-use seamwright_kernel::EdgeShape;
+use seamwright_kernel::{EdgeShape, corner_angles};
 use seamwright_model::{
     Construction, Curve, Design, Edge, EdgeRun, Face, Finish, Kind, Layer, Material, Operation,
-    Origin, Panel, Piece, Point, Relation, Requirement, Seam, SeamKind, SourceSpan, Sourced,
-    Target, WarpWeft,
+    Origin, Panel, Piece, Point, Quantity, Relation, Requirement, Seam, SeamKind, SourceSpan,
+    Sourced, Target, Unknown, WarpWeft,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -24,7 +25,7 @@ use starlark::values::tuple::UnpackTuple;
 use starlark::values::{Heap, UnpackValue, Value};
 
 use crate::draft::Draft;
-use crate::item::{EdgeRef, Item, ItemValue, PathShape, RESERVED_EDGE_NAMES};
+use crate::item::{EdgeRef, Item, ItemValue, PathShape, RESERVED_EDGE_NAMES, Shape};
 use crate::number::{Dimension, Number};
 use crate::source_span;
 
@@ -40,7 +41,7 @@ fn edit<T>(
         .extra
         .and_then(|extra| extra.downcast_ref::<Draft>())
         .expect("evaluate() sets the draft before it runs a file");
-    change(&mut draft.0.borrow_mut(), at)
+    change(&mut draft.design.borrow_mut(), at)
 }
 
 fn insert<T>(
@@ -223,6 +224,53 @@ fn warp_weft(
     Ok(Some(Sourced { value, origin }))
 }
 
+/// What `require` and `prefer` are given. `wanted` has the values for equals, at least, and at
+/// most, of which one is there.
+fn condition<'v>(
+    name: &str,
+    value: Value<'v>,
+    wanted: [Option<Value<'v>>; 3],
+    within: Option<Value<'v>>,
+) -> anyhow::Result<Requirement> {
+    let (relation, wanted) = match wanted {
+        [Some(v), None, None] => (Relation::Equals, v),
+        [None, Some(v), None] => (Relation::AtLeast, v),
+        [None, None, Some(v)] => (Relation::AtMost, v),
+        _ => bail!("give one of equals, at_least, or at_most"),
+    };
+    let number = Number::read(value)?;
+    Number::expect(wanted, number.dimension, "the wanted value")?;
+    let within = match within {
+        Some(v) => Number::expect(v, number.dimension, "within")?,
+        None if number.dimension == Dimension::LENGTH => 0.5,
+        None if number.dimension == Dimension::ANGLE => 0.5,
+        None => 1e-3,
+    };
+    if within <= 0.0 {
+        bail!("within has to be more than 0");
+    }
+    Ok(Requirement {
+        name: name.to_owned(),
+        actual: number.to_quantity()?,
+        relation,
+        target: Number::read(wanted)?.to_quantity()?,
+        within,
+    })
+}
+
+/// The value that the solver is trying for an unknown. `None` when nothing is being solved.
+fn trial_value(eval: &Evaluator<'_, '_, '_>, name: &str) -> anyhow::Result<Option<f64>> {
+    let draft = eval.extra.and_then(|extra| extra.downcast_ref::<Draft>());
+    let Some(trial) = draft.and_then(|d| d.trial.as_ref()) else {
+        return Ok(None);
+    };
+    let value = trial.iter().find(|(known, _)| known == name);
+    let (_, value) = value.with_context(|| {
+        format!("free(\"{name}\") is reached only for some values of another unknown")
+    })?;
+    Ok(Some(*value))
+}
+
 fn input<'v>(
     eval: &Evaluator<'v, '_, '_>,
     name: &str,
@@ -264,7 +312,7 @@ fn add_finishes(
 
 fn layer_of(
     value: Value<'_>,
-    index: usize,
+    default_face: Face,
     default_allowance: Option<f64>,
 ) -> anyhow::Result<Layer> {
     let (runs, face, ease, own_allowance) = match ItemValue::of(value).as_deref() {
@@ -281,8 +329,7 @@ fn layer_of(
         .context("give the seam an allowance, such as allowance = 10 * mm")?;
     Ok(Layer {
         runs,
-        // Right sides together, unless the author says otherwise.
-        face: face.unwrap_or(if index == 0 { Face::Up } else { Face::Down }),
+        face: face.unwrap_or(default_face),
         ease_ratio: 1.0 + ease,
         allowance_mm,
     })
@@ -555,12 +602,21 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             };
             panel.marks.insert(key, mark);
         }
+        let shape = Arc::new(Shape {
+            edges: lengths,
+            corners: corner_angles(&panel),
+            points: panel
+                .points
+                .iter()
+                .map(|(n, p)| (n.clone(), (p.x_mm, p.y_mm)))
+                .collect(),
+        });
         edit(eval, |design, at| {
             insert(&mut design.panels, "panel", name, panel)?;
             design.set_source(Kind::Panel, name, at);
             Ok(ItemValue::new(Item::Panel {
                 name: name.to_owned(),
-                edges: lengths,
+                shape,
             }))
         })
     }
@@ -572,7 +628,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let item = ItemValue::of(panel);
-        let Some(Item::Panel { name: panel, edges }) = item.as_deref() else {
+        let Some(Item::Panel { name: panel, shape }) = item.as_deref() else {
             return Err(wrong(panel, "a panel()"));
         };
         edit(eval, |design, at| {
@@ -586,7 +642,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             Ok(ItemValue::new(Item::Piece {
                 name: name.to_owned(),
                 panel: panel.clone(),
-                edges: edges.clone(),
+                shape: Arc::clone(shape),
             }))
         })
     }
@@ -620,24 +676,31 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let default_allowance = allowance.map(self::allowance).transpose()?;
+        let kind = match kind {
+            "plain" => SeamKind::Plain,
+            "french" => SeamKind::French,
+            "flat_felled" => SeamKind::FlatFelled,
+            "lapped" => SeamKind::Lapped,
+            "bound" => SeamKind::Bound,
+            other => bail!(
+                "kind is \"{other}\", but has to be plain, french, flat_felled, lapped, or bound"
+            ),
+        };
+        // Right sides together, unless the author says otherwise. A lapped seam is sewn from the
+        // right side, with every layer facing up.
+        let default_face = |index: usize| match (index, kind) {
+            (0, _) | (_, SeamKind::Lapped) => Face::Up,
+            _ => Face::Down,
+        };
         let layers: anyhow::Result<Vec<_>> = layers
             .items
             .into_iter()
             .enumerate()
-            .map(|(i, value)| layer_of(value, i, default_allowance))
+            .map(|(i, value)| layer_of(value, default_face(i), default_allowance))
             .collect();
         let fraction = |v| Number::expect(v, Dimension::NONE, "an end of the opening");
         let seam = Seam {
-            kind: match kind {
-                "plain" => SeamKind::Plain,
-                "french" => SeamKind::French,
-                "flat_felled" => SeamKind::FlatFelled,
-                "lapped" => SeamKind::Lapped,
-                "bound" => SeamKind::Bound,
-                other => bail!(
-                    "kind is \"{other}\", but has to be plain, french, flat_felled, lapped, or bound"
-                ),
-            },
+            kind,
             layers: layers.with_context(|| format!("in seam \"{name}\""))?,
             opening: match opening.into_option() {
                 Some((start, end)) => Some((fraction(start)?, fraction(end)?)),
@@ -658,6 +721,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
         let depth_mm = length(depth, "the depth of a hem")?;
+        if depth_mm <= 0.0 || folds == 0 {
+            bail!("a hem needs a depth of more than 0, and at least one fold");
+        }
         add_finishes(eval, edges, Finish::Hem { depth_mm, folds })
     }
 
@@ -798,35 +864,88 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] within: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
-        let (relation, wanted) = match (equals, at_least, at_most) {
-            (Some(v), None, None) => (Relation::Equals, v),
-            (None, Some(v), None) => (Relation::AtLeast, v),
-            (None, None, Some(v)) => (Relation::AtMost, v),
-            _ => bail!("give require() one of equals, at_least, or at_most"),
-        };
-        let number = Number::read(value)?;
-        let actual = number.to_quantity()?;
-        Number::expect(wanted, number.dimension, "the wanted value")?;
-        let within = match within {
-            Some(v) => Number::expect(v, number.dimension, "within")?,
-            None if number.dimension == Dimension::LENGTH => 0.5,
-            None => 1e-6,
-        };
-        let requirement = Requirement {
-            name: name.to_owned(),
-            actual,
-            relation,
-            target: Number::read(wanted)?.to_quantity()?,
-            within,
-        };
+        let found = condition(name, value, [equals, at_least, at_most], within)?;
         edit(eval, |design, at| {
             if design.requirements.iter().any(|r| r.name == name) {
                 bail!("there already is a requirement named \"{name}\"");
             }
             design.set_source(Kind::Requirement, name, at);
-            design.requirements.push(requirement);
+            design.requirements.push(found);
             Ok(NoneType)
         })
+    }
+
+    /// Like `require`, but met only as closely as the requirements allow.
+    fn prefer<'v>(
+        name: &str,
+        value: Value<'v>,
+        #[starlark(require = named)] equals: Option<Value<'v>>,
+        #[starlark(require = named)] at_least: Option<Value<'v>>,
+        #[starlark(require = named)] at_most: Option<Value<'v>>,
+        #[starlark(require = named)] within: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let found = condition(name, value, [equals, at_least, at_most], within)?;
+        edit(eval, |design, at| {
+            if design.preferences.iter().any(|r| r.name == name) {
+                bail!("there already is a preference named \"{name}\"");
+            }
+            design.set_source(Kind::Preference, name, at);
+            design.preferences.push(found);
+            Ok(NoneType)
+        })
+    }
+
+    /// A number for the solver to find.
+    fn free<'v>(
+        name: &str,
+        #[starlark(require = named)] start: Value<'v>,
+        #[starlark(require = named, default = NoneOr::None)] between: NoneOr<Pair<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let number = Number::read(start)?;
+        let quantity = number.to_quantity()?;
+        // The solver works in the unit of the report, so a fabric weight is scaled here.
+        let limit = |value, what| -> anyhow::Result<f64> {
+            Number::expect(value, number.dimension, what)?;
+            Ok(Number::read(value)?.to_quantity()?.value)
+        };
+        let limits = match between.into_option() {
+            Some((low, high)) => Some((
+                limit(low, "the lower limit")?,
+                limit(high, "the upper limit")?,
+            )),
+            None => None,
+        };
+        if let Some((low, high)) = limits
+            && !(low <= quantity.value && quantity.value <= high && low < high)
+        {
+            bail!("the start of \"{name}\" has to lie between its limits");
+        }
+        let value = edit(eval, |design, at| {
+            if design.unknowns.iter().any(|u| u.name == name) {
+                bail!("there already is an unknown named \"{name}\"");
+            }
+            let value = trial_value(eval, name)?.unwrap_or(quantity.value);
+            design.set_source(Kind::Unknown, name, at);
+            design.unknowns.push(Unknown {
+                name: name.to_owned(),
+                value: Quantity {
+                    value,
+                    unit: quantity.unit,
+                },
+                start: quantity.value,
+                low: limits.map(|l| l.0),
+                high: limits.map(|l| l.1),
+            });
+            Ok(value)
+        })?;
+        let scale = if number.dimension == Dimension::AREAL_MASS {
+            1e-6
+        } else {
+            1.0
+        };
+        Ok(Number::new(value * scale, number.dimension).alloc(eval.heap()))
     }
 
     /// The combined length of edges.
@@ -839,15 +958,6 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             }
         }
         Ok(Number::new(total, Dimension::LENGTH))
-    }
-
-    fn free<'v>(
-        #[starlark(args)] _args: UnpackTuple<Value<'v>>,
-        #[starlark(kwargs)] _kwargs: UnpackDictEntries<String, Value<'v>>,
-    ) -> anyhow::Result<NoneType> {
-        bail!(
-            "free() is not supported yet: work the number out, or try values until require() is met"
-        )
     }
 
     fn sum<'v>(numbers: UnpackListOrTuple<Value<'v>>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {

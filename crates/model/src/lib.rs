@@ -11,6 +11,7 @@ mod operation;
 mod panel;
 mod quantity;
 mod seam;
+mod unknown;
 
 pub use design::{Design, Kind, Relation, Requirement, SCHEMA};
 pub use diagnostic::{Code, Diagnostic, Severity, SourceSpan};
@@ -19,3 +20,4 @@ pub use operation::{Operation, Step, Target};
 pub use panel::{Curve, Edge, Finish, Panel, Piece, Point};
 pub use quantity::{Origin, Quantity, Sourced, Unit};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
+pub use unknown::{LimitHit, Solution, Unknown};

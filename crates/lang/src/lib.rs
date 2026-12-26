@@ -9,9 +9,11 @@ mod draft;
 mod item;
 mod number;
 
+use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+use seamwright_kernel::solve;
 use seamwright_model::{Code, Design, Diagnostic, SourceSpan};
 use starlark::environment::{Globals, GlobalsBuilder, LibraryExtension, Module};
 use starlark::eval::Evaluator;
@@ -50,19 +52,55 @@ pub fn check_syntax(file: &str, source: &str) -> Result<(), Diagnostic> {
     parse(file, source).map(|_| ())
 }
 
-/// Runs a design file. The design it returns may still have errors that a check finds.
+/// Runs a design file, and solves for its unknowns. The design it returns may still have errors
+/// that a check finds.
 pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
-    let ast = parse(file, source)?;
     let globals = globals();
-    let draft = Draft::default();
+    let printed = RefCell::new(Vec::new());
+    let run = |trial| {
+        let (design, lines) = run(file, source, &globals, trial)?;
+        printed.replace(lines);
+        Ok(design)
+    };
+    let first = run(None)?;
+    let names: Vec<String> = first.unknowns.iter().map(|u| u.name.clone()).collect();
+    let try_values = |values: &[f64]| {
+        run(Some(
+            names.iter().cloned().zip(values.iter().copied()).collect(),
+        ))
+    };
+    let mut design = solve(&try_values, first)?;
+    for line in printed.take() {
+        eprintln!("{line}");
+    }
+    if design.name.is_empty() {
+        let stem = Path::new(file).file_stem();
+        design.name = stem.map_or_else(|| "design".into(), |s| s.to_string_lossy().into_owned());
+    }
+    Ok(design)
+}
+
+/// Runs a design file once. Returns the design, and the lines it printed.
+fn run(
+    file: &str,
+    source: &str,
+    globals: &Globals,
+    trial: Option<Vec<(String, f64)>>,
+) -> Result<(Design, Vec<String>), Diagnostic> {
+    let ast = parse(file, source)?;
+    let draft = Draft {
+        trial,
+        ..Draft::default()
+    };
     let run = || {
         Module::with_temp_heap(|module| -> starlark::Result<()> {
             let mut evaluator = Evaluator::new(&module);
             evaluator.set_max_tick_count(MAX_TICKS)?;
             evaluator.set_max_heap_size(MAX_HEAP_BYTES)?;
             evaluator.set_max_callstack_size(MAX_CALL_DEPTH)?;
+            evaluator.set_print_handler(&draft);
             evaluator.extra = Some(&draft);
-            evaluator.eval_module(ast, &globals).map(|_| ())
+            evaluator.eval_module(ast, globals).map(|_| ())
         })
     };
     // starlark panics when a string outgrows its length field. The half-built design is dropped
@@ -72,12 +110,7 @@ pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
         return Err(Diagnostic::error(Code::Evaluation, message));
     };
     result.map_err(|e| diagnostic(Code::Evaluation, &e))?;
-    let mut design = draft.0.into_inner();
-    if design.name.is_empty() {
-        let stem = Path::new(file).file_stem();
-        design.name = stem.map_or_else(|| "design".into(), |s| s.to_string_lossy().into_owned());
-    }
-    Ok(design)
+    Ok((draft.design.into_inner(), draft.printed.into_inner()))
 }
 
 fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {

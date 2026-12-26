@@ -5,7 +5,7 @@
 - An agent can turn a conversation into a pattern, find its own mistakes, and fix them
 - Seams, materials, and the order of work are part of the model, along with the outlines
 - The same design file gives the same patterns on every run
-- A lengths-must-match rule is stated once and solved, for every size (planned)
+- A lengths-must-match rule is stated once, and the solver finds the numbers that meet it
 
 Out of scope: a graphical editor, and predicting how a fabric drapes.
 
@@ -17,7 +17,8 @@ Out of scope: a graphical editor, and predicting how a fabric drapes.
 | Piece | One cut copy of a panel, possibly mirrored | Part instance |
 | Seam | Two or more layers of edges sewn along one line | Mate and weld symbol |
 | Finish | What happens to an edge that is in no seam: hem, raw, serged, bound | Edge break callout |
-| Requirement | A condition on the finished product | Inspection dimension |
+| Unknown | A number that the solver finds | Undriven sketch dimension |
+| Requirement | A condition on the finished product | Driving dimension, inspection dimension |
 | Step | One operation in the order of work | Routing sheet line |
 | Input | A number from the user, a measurement, or an assumption | Configuration parameter |
 | Pattern | A printed shape, shared by pieces whose cut lines and notches agree | Flat pattern drawing |
@@ -27,6 +28,8 @@ Out of scope: a graphical editor, and predicting how a fabric drapes.
 ```mermaid
 flowchart LR
     Source["design.star"] -->|"lang"| Design["Design: plain numbers"]
+    Design -->|"solve: misses"| Trial["Trial values"]
+    Trial -->|"run again"| Source
     Design -->|"check"| Report["Diagnostics, assumptions, instructions"]
     Design -->|"cut_patterns"| Cut["Cut lines, notches, seam letters"]
     Cut -->|"draw"| Drawing["Drawing in millimeters"]
@@ -37,6 +40,7 @@ flowchart LR
   from the same `Drawing`, so they cannot disagree
 - `Design` holds the source position of each item. Later checks report it
 - Every stage runs from the start on each change. Nothing is cached
+- A `Design` always holds plain numbers. The solver changes them by running the file again
 - Errors stop an export. Warnings do not
 
 ## Language
@@ -49,7 +53,7 @@ flowchart LR
 - Points and edges are named by the author. Nothing is addressed by index, so an edit does not
   silently move a reference to another edge
 - `require()` takes its comparison as an argument, because Starlark requires `==` to return a
-  bool, and an unknown will have no value to compare
+  bool, and the solver needs to know by how much a condition is missed
 - `given`, `measured`, and `assumed` record where each number came from. The report lists the
   assumed ones, so that the agent can put them to the user
 - The `starlark` crate has a large dependency tree. Only `lang` depends on it
@@ -58,11 +62,33 @@ flowchart LR
 
 - All layers of a seam list their edges from the same end, so matching ends are visible in the
   source. The direction along each edge follows from which side of the layer faces up and
-  whether the piece is mirrored (`EdgeRun::is_reversed`)
+  whether the piece is mirrored (`Seam::is_reversed`)
 - Each layer has its own ease and allowance. Ease is a ratio to the first layer
+- Notches, joints, lengths, and the solver follow a layer through one description of it, `Path`
+  in `crates/kernel`
 - Notches are placed at matching fractions of all layers, and where a seam starts or stops
-  inside an edge. There is none where side seams cross on every layer. Pieces that share a pattern can have
-  different seams at the same edge, so the pattern prints a letter for each piece
+  inside an edge. A joint in one layer is marked on the layers where it does not show
+- Pieces that share a pattern can have different seams at the same edge, so the pattern prints a
+  letter for each piece
+
+## Solver
+
+`free()` in a design makes an unknown. The solver runs the design file with trial values and
+compares the misses of its conditions: the requirements, and the layer lengths of every seam. A
+run takes a fraction of a millisecond, so slopes come from differences between runs. This way
+every function of the language works with an unknown, and no second, symbolic form of the
+geometry is needed.
+
+- Conditions are met by damped least squares (Levenberg-Marquardt) inside the unknowns' limits.
+  Misses are scaled by what is allowed. When the author's start does not lead to an answer, eight
+  others spread over the limits are tried
+- Preferences come second. Each step moves along directions that change no condition, and is
+  then pulled back onto the conditions, so a preference never costs a requirement
+- Directions with no effect on any condition or preference give the unknowns that nothing decides
+- A failed solve keeps the best attempt. It is solved again without the limits, to name one that is
+  in the way. If that does not help, conditions are left out in turn until a smallest set remains
+  that contradicts itself
+- A run that fails, or that changes the list of conditions, counts as a step in a wrong direction
 
 ## Checks
 
@@ -72,9 +98,10 @@ suggested change where one is known.
 | Group | Checks |
 | --- | --- |
 | Structure | Undefined names, open, clockwise, or self-crossing outlines, bad edge runs |
-| Seams | Layer lengths against ease, an edge that runs on where its partner jumps, edges that follow each other but are not joined, edges in no seam and without a finish, edges used twice |
+| Seams | Layer lengths against ease, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
 | Cutting | Allowances that overlap, marks outside their panel, pieces wider than the fabric |
 | Order | Seams never sewn or sewn twice, work before its seam, turning with no way out or through a narrow gap, work closed without being turned |
+| Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
 
 The order checks play the steps through on a record of what is sewn, closed, and joined. They
@@ -84,21 +111,19 @@ do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | Unknowns and a solver, ease that sits in one part of a seam, sizes, hems on slanted edges, `load()` from a built-in library and the project folder |
+| 1 | Sizes: a table of measurements, solved row by row, each from its neighbor's answer. Pieces cut on a fold, darts, and `load()` from a built-in library and the project folder |
 | 2 | Pictures in the instructions, fabric layout and yardage, shrinkage |
 | 3 | Sewing the design in Blender |
 | 4 | DXF for pattern software |
 
-### Solver
+### Folds, darts, and library blocks
 
-- `free(name, start, between)` makes an unknown, and arithmetic on it builds an expression. A
-  design cannot branch on an unknown
-- Bounded least squares, with residuals scaled by `within`. A second pass meets `prefer()` as
-  closely as the requirements allow. Each size starts from its neighbor's solution
-- The result reports unknowns that nothing determines, from the rank of the Jacobian at the
-  solution, and bounds that are active. Conflicts are named by solving again without one
-  requirement at a time
-- A failed solve returns its best attempt, with the misses and a picture
+- A piece on a fold is unfolded in `lang` into a whole outline with left and right edge names, and
+  halved again only for printing. Seams, checks, and the solver then need no change
+- A dart is a pair of legs inside the outline. Its width comes off the edge's sewn length, and the
+  allowance outside it is shaped by folding the dart shut
+- A block names its unknowns, seams, and pieces under a prefix, so that a design can use it twice.
+  Its module is parsed once, because the solver runs a design many times
 
 ### Simulation
 
@@ -114,9 +139,11 @@ do not know whether a seam can still be reached under a presser foot.
 | Layer | Method |
 | --- | --- |
 | Geometry | Known answers, and offsets of random convex shapes that keep their distance |
+| Solver | Problems built backward from a known answer, contradictions, limits, and designs that fail at some values. The lengths of a solved garment are measured again by a separate script |
 | Checks | An example is broken in one way per case, and only the matching code may come back |
 | Exports | The PDF and SVG are read back by other crates and measured, including the calibration square and the step between pages. The SVG is compared with a stored one |
 | Agents | Fresh agents get the tool and a customer's message, without the source |
+| Garments | Small designs with patterns worked out by hand |
 | Physical | The calibration square is measured on paper, then a sample is sewn |
 
 ## Open questions
@@ -127,4 +154,5 @@ do not know whether a seam can still be reached under a presser foot.
 - How a strap or facing that is folded into itself is modeled, so that its finished width can
   be required
 - Whether stretch fabrics need negative ease in the solver or only in the inputs
+- How ease is spread along a seam. Today it is even, and a set-in sleeve wants it near the peak
 - The license. A Blender script uses Blender's GPL API and has to stay a separate file

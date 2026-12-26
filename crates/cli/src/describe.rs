@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use seamwright_kernel::{CutPattern, seam_letters};
+use seamwright_kernel::{CutPattern, LayerLength, layer_lengths, seam_letters, seam_start};
 use seamwright_model::{
     Design, EdgeRun, Face, Finish, Operation, Quantity, Seam, SeamKind, Target,
 };
@@ -47,14 +47,30 @@ fn run(run: &EdgeRun) -> String {
     format!("{}.{}{part}", run.piece, run.edge)
 }
 
-fn sew(name: &str, letter: &str, seam: &Seam) -> String {
+fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
     let layers: Vec<String> = seam
         .layers
         .iter()
         .map(|l| l.runs.iter().map(run).collect::<Vec<_>>().join(" + "))
         .collect();
     let faces: Vec<Face> = seam.layers.iter().map(|l| l.face).collect();
+    let mut widths: Vec<String> = seam.layers.iter().map(|l| length(l.allowance_mm)).collect();
+    widths.dedup();
+    let width = widths.join(" and ");
     let what = match faces[..] {
+        _ if seam.kind == SeamKind::Lapped => {
+            let overlap = seam.layers.iter().take(2).map(|l| l.allowance_mm).sum();
+            let side = if faces.iter().all(|f| *f == Face::Up) {
+                ", right sides up"
+            } else {
+                ""
+            };
+            format!(
+                "lay {}{side}, overlapping by {}",
+                layers.join(" under "),
+                length(overlap)
+            )
+        }
         // A French seam changes sides on the way, and says so itself.
         [Face::Up, Face::Down] if seam.kind == SeamKind::French => layers.join(" to "),
         [Face::Up, Face::Down] => format!("{}, right sides together", layers.join(" to ")),
@@ -74,9 +90,6 @@ fn sew(name: &str, letter: &str, seam: &Seam) -> String {
             )
         }
     };
-    let mut widths: Vec<String> = seam.layers.iter().map(|l| length(l.allowance_mm)).collect();
-    widths.dedup();
-    let width = widths.join(" and ");
     let how = match seam.kind {
         SeamKind::French => format!(
             "as a French seam. Sew with wrong sides together, trim, turn, and sew again with right sides together. The two rows take up {width} in all"
@@ -86,16 +99,52 @@ fn sew(name: &str, letter: &str, seam: &Seam) -> String {
                 "{width} allowance. Trim one allowance, fold the other around it, and stitch it down"
             )
         }
-        SeamKind::Lapped => format!("{width} allowance, lapped over each other"),
+        SeamKind::Lapped => "and stitch where the sewing lines meet".to_owned(),
         SeamKind::Bound => format!("{width} allowance. Bind the edges of the allowance together"),
         _ => format!("{width} allowance"),
     };
-    let gap = if seam.opening.is_some() {
-        ". Leave the opening between the notches unsewn"
-    } else {
-        ""
-    };
-    format!("Sew seam {letter} ({name}): {what}, {how}{gap}")
+    let mut sentences = vec![format!("Sew seam {letter} ({name}): {what}, {how}")];
+    for LayerLength {
+        layer,
+        actual_mm,
+        first_mm,
+        ..
+    } in layer_lengths(design, seam)
+    {
+        let ease = seam.layers[layer].ease_ratio - 1.0;
+        let verb = match ease {
+            // About as much as can be eased in without folds that show.
+            e if e > 0.1 => "Gather",
+            e if e > 0.0 => "Ease",
+            e if e < 0.0 => "Stretch",
+            _ => continue,
+        };
+        sentences.push(format!(
+            "{verb} {} of {} to {}",
+            rounded(actual_mm),
+            layers[layer],
+            rounded(first_mm)
+        ));
+    }
+    if let Some((start, end)) = seam.opening {
+        let total = layer_lengths(design, seam)
+            .first()
+            .map_or(0.0, |l| l.first_mm);
+        let (from, to) = (rounded(start * total), rounded(end * total));
+        let origin = match seam_start(design, seam) {
+            Some((edge, point)) => format!(" from the {point} end of {edge}"),
+            None => " from the start of the seam".to_owned(),
+        };
+        sentences.push(format!(
+            "Leave it open between the notches at {from} and {to}{origin}"
+        ));
+    }
+    sentences.join(". ")
+}
+
+/// A length to measure with a tape, in whole millimeters.
+fn rounded(value: f64) -> String {
+    format!("{value:.0} mm")
 }
 
 fn target(letters: &BTreeMap<String, String>, on: &Target) -> String {
@@ -111,7 +160,7 @@ fn target(letters: &BTreeMap<String, String>, on: &Target) -> String {
 pub fn instructions(design: &Design) -> Vec<String> {
     let letters = seam_letters(design);
     let describe = |operation: &Operation| match operation {
-        Operation::Sew { seam } => sew(seam, &letters[seam], &design.seams[seam]),
+        Operation::Sew { seam } => sew(design, seam, &letters[seam], &design.seams[seam]),
         Operation::Close { seam } => {
             format!("Sew the opening of seam {} ({seam}) shut", letters[seam])
         }

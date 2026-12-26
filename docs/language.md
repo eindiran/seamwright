@@ -99,9 +99,11 @@ A piece is one cut copy. Make one for every copy that is cut, and `mirrored = Tr
 other half of a left and right pair. Seams and steps use pieces: `outer.right` is an edge,
 `outer.right.length` its length, and `outer.right.part(0, 0.5)` its first half. `part()`
 counts from the edge's own first point, whichever way a seam runs along it. Use
-`outer.edge(name)` when the name is in a variable.
+`outer.edge(name)` when the name is in a variable. `outer.distance("top_l", "bottom_r")` is the
+straight distance between two points.
 
-Edges cannot be named `name`, `length`, `part`, or `edge`.
+Edges cannot be named `name`, `length`, `part`, `edge`, `corner`,
+or `distance`.
 
 ## Seams
 
@@ -115,6 +117,10 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
 - A seam has two or more layers. A strap or zip tape caught in a seam is a third layer
 - A layer is an edge, or a list of edges that follow each other along the seam. List every
   layer **from the same end** of the seam: the first edges of all layers meet
+- A seam that crosses other seams passes through several pieces. For an armhole, start at the
+  underarm and list both layers from there: `[back.armhole, front.armhole]` over the shoulder,
+  and `[sleeve.cap_back, sleeve.cap_front]` over the peak. The other armhole then starts with
+  the front, because its sleeve is mirrored
 - The first layer lies right side up, and the others right side down: right sides together.
   Say `layer(edge, face = "up")` for a layer that lies the other way
 - With right sides together, the right edge of one piece meets the left edge of another copy
@@ -125,8 +131,12 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
 - An edge that meets different pieces along its length needs a seam for each part:
   `front.left.part(0, 0.4)`, then `front.left.part(0.4, 1)`
 - `opening` is the part left unsewn for turning, as fractions of the whole seam
-- `kind` is `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`. It changes the
-  instructions only. Binding is not added to the cutting list
+- `kind` is `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`, and changes the
+  instructions. Layers of a lapped seam all lie right side up unless you say otherwise. Binding
+  is not added to the cutting list
+- Notches are added by themselves: along long seams, at the ends of an opening, where a seam
+  starts or stops inside an edge, and where a crossing seam meets a smooth edge, such as the peak
+  of a sleeve
 
 Every edge of every piece needs a seam or a finish:
 
@@ -136,7 +146,7 @@ finish(strap.end, "raw", allowance = 5 * mm)      # or "serged", "bound"
 ```
 
 A hem adds `depth * folds` of fabric outside the drawn edge, which is where the last fold ends
-up. Each hem, serged, or bound edge needs a `work()` step. A raw edge does not, so use `"raw"`
+up. Next to a slanted edge the added fabric follows the slant, so that it fits when folded. Each hem, serged, or bound edge needs a `work()` step. A raw edge does not, so use `"raw"`
 with `allowance = 0 * mm` for interfacing, and for a strap that is folded into itself: draw
 the strap at its full unfolded width, mark the fold lines, and describe the folding in a
 `manual()` step.
@@ -170,10 +180,53 @@ require("finished height", front.right.length, equals = height)
 require("room for a hand", total_length([front.top, back.top]), at_least = 20 * cm)
 ```
 
-`within` is the allowed miss, 0.5 mm unless you say otherwise.
+`within` is the allowed miss: 0.5 mm, 0.5 degrees, or 0.001 for a plain number, unless you say
+otherwise.
+
+## Numbers to solve for
+
+`free()` makes a number that the solver finds. Use it where a length depends on a curve, such as
+a sleeve cap that has to fit an armhole, and for what the user left open.
+
+```python
+cap = free("cap height", start = 12 * cm, between = (6 * cm, 20 * cm))
+peak = free("cap peak, toward the front", start = 0 * cm, between = (-4 * cm, 4 * cm))
+
+seam("armhole", [back.armhole, front.armhole], layer([sleeve.cap_back, sleeve.cap_front], ease = 3 * pct), allowance = 10 * mm)
+require("peak at the shoulder", sleeve.cap_back.length, equals = back.armhole.length * 1.03)
+prefer("an easy sleeve", cap, equals = 14 * cm)
+```
+
+- Every `require()` and the layer lengths of every seam are conditions. Do not repeat a seam's
+  lengths in a `require()`
+- `prefer()` takes the same arguments as `require()`. It decides what the conditions leave open
+  and never overrides one. The report lists a preference that was not met
+- Give each unknown a condition or a preference that decides it. An `at_least` or `at_most` that
+  is already met decides nothing. The report warns about an unknown that is left open
+- Among several answers, the solver takes one near the `start`. Give a start and limits that
+  make sense for the product
+- The file is run many times with trial values, so an unknown works like any other number. Do
+  not add or drop a seam or a requirement depending on one
+
+When a solve fails, the report says which limit is in the way, or which conditions contradict
+each other, and shows the best attempt. `render` draws it.
+
+### Smooth lines across a seam
+
+`front.corner("tip")` is the angle inside a panel at one of its points. Two panels make a smooth
+line across the seam between them when their corners add up to 180 degrees:
+
+```python
+require("smooth at the shoulder", front.corner("tip") + back.corner("tip"), equals = 180 * deg)
+```
+
+To get there, let a curve leave the seam at a right angle: put its first control point square to
+the seam.
 
 ## What the checks do not know
 
+- Darts, and pieces cut on a fold. Draw the whole piece. A dart drawn as a cut-out wedge has no
+  room for its seam allowance
 - Whether a seam can be reached under the presser foot at that point
 - How thick layers add up, and how fabric drapes or stretches
 - Shrinkage, which is recorded but not added. Wash the fabric before cutting

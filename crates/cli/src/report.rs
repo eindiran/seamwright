@@ -3,7 +3,9 @@
 use std::fmt;
 
 use seamwright_kernel::{CutPattern, check, cut_patterns};
-use seamwright_model::{Design, Diagnostic, Origin, Requirement, SCHEMA, Severity, Sourced};
+use seamwright_model::{
+    Design, Diagnostic, Origin, Requirement, SCHEMA, Severity, Sourced, Unknown,
+};
 use serde::Serialize;
 
 use crate::describe::{cutting_list, instructions};
@@ -16,6 +18,10 @@ pub struct Report {
     pub ok: bool,
     pub diagnostics: Vec<Diagnostic>,
     pub requirements: Vec<RequirementResult>,
+    pub preferences: Vec<RequirementResult>,
+    /// The values that the solver chose. They are its best attempt when the design has an
+    /// `unsolved` error.
+    pub unknowns: Vec<Unknown>,
     /// Numbers that nobody confirmed. An agent puts these to the user.
     pub assumptions: Vec<String>,
     pub cutting_list: Vec<String>,
@@ -77,15 +83,20 @@ impl Report {
         } else {
             Vec::new()
         };
-        let results = design.requirements.iter().map(|r| RequirementResult {
-            met: r.is_met(),
-            requirement: r.clone(),
-        });
+        let results = |list: &[Requirement]| {
+            let result = |r: &Requirement| RequirementResult {
+                met: r.is_met(),
+                requirement: r.clone(),
+            };
+            list.iter().map(result).collect()
+        };
         let report = Self {
             schema: SCHEMA,
             design: design.name.clone(),
             ok: !diagnostics.iter().any(|d| d.severity == Severity::Error),
-            requirements: results.collect(),
+            requirements: results(&design.requirements),
+            preferences: results(&design.preferences),
+            unknowns: design.unknowns.clone(),
             assumptions: assumptions(design),
             cutting_list: cutting_list(&patterns),
             instructions: if drawable {
@@ -107,6 +118,8 @@ impl Report {
             ok: false,
             diagnostics: vec![diagnostic],
             requirements: Vec::new(),
+            preferences: Vec::new(),
+            unknowns: Vec::new(),
             assumptions: Vec::new(),
             cutting_list: Vec::new(),
             instructions: Vec::new(),
@@ -132,7 +145,21 @@ impl fmt::Display for Report {
                 writeln!(f, "  help: {help}")?;
             }
         }
+        let solved = self
+            .unknowns
+            .iter()
+            .map(|u| format!("{} is {}", u.name, u.value))
+            .collect();
+        let missed = self.preferences.iter().filter(|p| !p.met).map(|p| {
+            let r = &p.requirement;
+            format!("{} is {}, and {} was preferred", r.name, r.actual, r.target)
+        });
         for (title, lines) in [
+            ("Solved, or the best attempt:", &solved),
+            (
+                "Not as preferred, because of a requirement, a limit, or another preference:",
+                &missed.collect(),
+            ),
             ("Assumed, so ask the user:", &self.assumptions),
             ("Cut:", &self.cutting_list),
             ("Sew:", &self.instructions),

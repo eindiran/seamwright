@@ -20,7 +20,8 @@ use crate::number::{Dimension, Number};
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
-pub(crate) const RESERVED_EDGE_NAMES: [&str; 4] = ["name", "length", "part", "edge"];
+pub(crate) const RESERVED_EDGE_NAMES: [&str; 6] =
+    ["name", "length", "part", "edge", "corner", "distance"];
 
 /// An edge of a panel, or of one piece cut from it.
 #[derive(Debug, Clone)]
@@ -44,18 +45,28 @@ pub(crate) enum PathShape {
     },
 }
 
+/// What a design file can ask a panel about.
+#[derive(Debug, Default)]
+pub(crate) struct Shape {
+    /// Edge names with their lengths in millimeters.
+    pub edges: Vec<(String, f64)>,
+    /// Point names with the angle inside the panel, in degrees.
+    pub corners: Vec<(String, f64)>,
+    /// Point names with x and y in millimeters.
+    pub points: Vec<(String, (f64, f64))>,
+}
+
 #[derive(Debug)]
 pub(crate) enum Item {
     Material(String),
     Panel {
         name: String,
-        /// Edge names with their lengths.
-        edges: Vec<(String, f64)>,
+        shape: Arc<Shape>,
     },
     Piece {
         name: String,
         panel: String,
-        edges: Vec<(String, f64)>,
+        shape: Arc<Shape>,
     },
     Edge(EdgeRef),
     Seam(String),
@@ -98,12 +109,12 @@ impl ItemValue {
     }
 
     fn edge(&self, edge: &str) -> Option<Self> {
-        let (panel, piece, edges) = match &*self.0 {
-            Item::Panel { name, edges } => (name, None, edges),
-            Item::Piece { name, panel, edges } => (panel, Some(name.clone()), edges),
+        let (panel, piece, shape) = match &*self.0 {
+            Item::Panel { name, shape } => (name, None, shape),
+            Item::Piece { name, panel, shape } => (panel, Some(name.clone()), shape),
             _ => return None,
         };
-        let (_, length_mm) = edges.iter().find(|(name, _)| name == edge)?;
+        let (_, length_mm) = shape.edges.iter().find(|(name, _)| name == edge)?;
         Some(Self::new(Item::Edge(EdgeRef {
             panel: panel.clone(),
             piece,
@@ -143,6 +154,35 @@ fn methods(builder: &mut MethodsBuilder) {
     fn edge(this: &ItemValue, name: &str) -> anyhow::Result<ItemValue> {
         this.edge(name)
             .ok_or_else(|| anyhow!("{this} has no edge \"{name}\""))
+    }
+
+    /// The angle inside the panel at one of its points. It is 180 where two edges run on smoothly.
+    fn corner(this: &ItemValue, point: &str) -> anyhow::Result<Number> {
+        let (Item::Panel { shape, .. } | Item::Piece { shape, .. }) = &*this.0 else {
+            return Err(anyhow!(
+                "corner() works on a panel or a piece, but this is {this}"
+            ));
+        };
+        let found = shape.corners.iter().find(|(name, _)| name == point);
+        let (_, angle) = found.ok_or_else(|| anyhow!("{this} has no corner \"{point}\""))?;
+        Ok(Number::new(*angle, Dimension::ANGLE))
+    }
+
+    /// The straight distance between two points of a panel.
+    fn distance(this: &ItemValue, a: &str, b: &str) -> anyhow::Result<Number> {
+        let (Item::Panel { shape, .. } | Item::Piece { shape, .. }) = &*this.0 else {
+            return Err(anyhow!(
+                "distance() works on a panel or a piece, but this is {this}"
+            ));
+        };
+        let point = |name: &str| {
+            let found = shape.points.iter().find(|(known, _)| known == name);
+            found
+                .map(|(_, at)| *at)
+                .ok_or_else(|| anyhow!("{this} has no point \"{name}\""))
+        };
+        let ((ax, ay), (bx, by)) = (point(a)?, point(b)?);
+        Ok(Number::new((bx - ax).hypot(by - ay), Dimension::LENGTH))
     }
 
     /// The part of an edge between two fractions of its length, from its first point.
@@ -187,8 +227,8 @@ impl<'v> StarlarkValue<'v> for ItemValue {
 
     fn dir_attr(&self) -> Vec<String> {
         match &*self.0 {
-            Item::Panel { edges, .. } | Item::Piece { edges, .. } => {
-                let names = edges.iter().map(|(name, _)| name.clone());
+            Item::Panel { shape, .. } | Item::Piece { shape, .. } => {
+                let names = shape.edges.iter().map(|(name, _)| name.clone());
                 names.chain(["name".to_owned()]).collect()
             }
             Item::Edge(_) => vec!["length".to_owned()],

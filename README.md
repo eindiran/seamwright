@@ -17,14 +17,14 @@ reads a design takes `--json`.
 | [pouch.star](examples/pouch.star) | A lining, a flat base, and turning through a gap |
 | [glasses_case.star](examples/glasses_case.star) | Rounded corners, marks, and a seam of many edges |
 | [cushion.star](examples/cushion.star) | Hems, a seam with three layers, and seams along part of an edge |
-| [sleeve.star](examples/sleeve.star) | The solver, which is not written yet |
+| [top.star](examples/top.star) | A garment with set-in sleeves, and lengths that the solver finds |
 
 ## Layout
 
 | Path | Holds |
 | --- | --- |
 | `crates/model` | The design as data: panels, pieces, seams, materials, steps, diagnostics |
-| `crates/kernel` | Curves, cut lines, notches, and checks |
+| `crates/kernel` | Curves, cut lines, notches, checks, and the solver |
 | `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end |
 | `crates/cli` | The command, and the SVG, PNG, and PDF writers |
 | `docs/language.md` | The guide for authors of designs |

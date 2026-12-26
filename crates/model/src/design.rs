@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Code, Diagnostic, EdgeRun, Material, Operation, Panel, Piece, Quantity, Seam, SourceSpan,
-    Sourced, Step, Target,
+    Code, Diagnostic, EdgeRun, Material, Operation, Panel, Piece, Quantity, Seam, Solution,
+    SourceSpan, Sourced, Step, Target, Unknown,
 };
 
 /// The version of the JSON form of [`Design`]. It changes when a reader has to change.
@@ -32,14 +32,21 @@ pub struct Requirement {
 }
 
 impl Requirement {
+    /// How far `actual` is from meeting the condition, with its sign. Zero when it is met with
+    /// room to spare.
     #[must_use]
-    pub fn is_met(&self) -> bool {
+    pub fn miss(&self) -> f64 {
         let excess = self.actual.value - self.target.value;
         match self.relation {
-            Relation::Equals => excess.abs() <= self.within,
-            Relation::AtLeast => excess >= -self.within,
-            Relation::AtMost => excess <= self.within,
+            Relation::Equals => excess,
+            Relation::AtLeast => excess.min(0.0),
+            Relation::AtMost => excess.max(0.0),
         }
+    }
+
+    #[must_use]
+    pub fn is_met(&self) -> bool {
+        self.miss().abs() <= self.within
     }
 }
 
@@ -51,6 +58,8 @@ pub enum Kind {
     Piece,
     Seam,
     Requirement,
+    Preference,
+    Unknown,
     /// Named by its index in [`Design::steps`].
     Step,
 }
@@ -63,6 +72,8 @@ impl Kind {
             Self::Piece => "piece",
             Self::Seam => "seam",
             Self::Requirement => "requirement",
+            Self::Preference => "preference",
+            Self::Unknown => "unknown",
             Self::Step => "step",
         };
         format!("{kind}/{name}")
@@ -80,6 +91,11 @@ pub struct Design {
     pub seams: BTreeMap<String, Seam>,
     pub steps: Vec<Step>,
     pub requirements: Vec<Requirement>,
+    /// Met as closely as the requirements allow.
+    pub preferences: Vec<Requirement>,
+    pub unknowns: Vec<Unknown>,
+    /// `None` for a design without unknowns.
+    pub solution: Option<Solution>,
     /// Where each item was made. Use [`Design::source`] to read it.
     pub sources: BTreeMap<String, SourceSpan>,
 }
@@ -96,6 +112,9 @@ impl Default for Design {
             seams: BTreeMap::new(),
             steps: Vec::new(),
             requirements: Vec::new(),
+            preferences: Vec::new(),
+            unknowns: Vec::new(),
+            solution: None,
             sources: BTreeMap::new(),
         }
     }
@@ -474,14 +493,28 @@ mod tests {
         assert_eq!(codes(&design), [Code::UnknownName, Code::UnknownName]);
     }
 
-    /// Left and right halves cut from one pattern are joined top to top.
+    /// Whether a seam follows its second layer the same way as its first.
+    fn runs_alike(kind: SeamKind, second: Face, second_mirrored: bool) -> bool {
+        let layers = vec![layer("a", "x", Face::Up), layer("b", "x", second)];
+        let seam = Seam {
+            kind,
+            layers,
+            opening: None,
+        };
+        seam.is_reversed(0, false) == seam.is_reversed(1, second_mirrored)
+    }
+
     #[test]
-    fn a_mirrored_layer_runs_the_same_way_as_its_partner() {
-        let left = EdgeRun::is_reversed(Face::Up, false);
-        let right = EdgeRun::is_reversed(Face::Down, true);
-        assert_eq!(left, right);
-        // Two copies that are not mirrored run against each other.
-        assert_ne!(left, EdgeRun::is_reversed(Face::Down, false));
+    fn layers_run_the_way_they_lie() {
+        // Right sides together: two copies run against each other, and a left and right pair
+        // cut from one pattern is joined top to top.
+        assert!(!runs_alike(SeamKind::Plain, Face::Down, false));
+        assert!(runs_alike(SeamKind::Plain, Face::Down, true));
+        // A pocket edge laid on an edge of the same shape.
+        assert!(runs_alike(SeamKind::Plain, Face::Up, false));
+        // Lapped, both right sides up, the right edge of one copy meets the left edge of another.
+        assert!(!runs_alike(SeamKind::Lapped, Face::Up, false));
+        assert!(runs_alike(SeamKind::Lapped, Face::Up, true));
     }
 
     #[test]

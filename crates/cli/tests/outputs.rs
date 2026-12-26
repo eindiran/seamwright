@@ -134,17 +134,120 @@ fn the_svg_is_the_stored_one_and_at_true_size() {
     }
 }
 
-/// Every mark on a pattern of a bag that is the same left and right has a mirror image.
+/// The bag is the same left and right, so every notch has a mirror image on its pattern.
 #[test]
 fn the_pouchs_notches_are_symmetric() {
     let dir = export("a4");
     let svg = std::fs::read_to_string(dir.path().join("pouch.svg")).unwrap();
-    let notches = svg
-        .lines()
-        .filter(|l| l.contains("<polyline class=\"cut\""))
-        .count();
-    // Per pattern: one on each side, one on top, one on the base. The lining's opening adds two.
-    assert_eq!(notches, 4 + 6);
+    let points = |line: &str| -> Vec<(f64, f64)> {
+        let list = line
+            .split("points=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        list.split(' ')
+            .map(|p| {
+                p.split_once(',')
+                    .map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()))
+                    .unwrap()
+            })
+            .collect()
+    };
+    let mut patterns: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
+    for line in svg.lines() {
+        if line.starts_with("<polygon class=\"cut\"") {
+            let cut = points(line);
+            let low = cut.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+            patterns.push((low + size(&cut).0 / 2.0, Vec::new()));
+        } else if line.starts_with("<polyline class=\"cut\"") {
+            patterns.last_mut().unwrap().1.push(points(line)[0]);
+        }
+    }
+    // The lining has two marks at its opening instead of one in the middle of the base.
+    assert_eq!(
+        patterns.iter().map(|p| p.1.len()).collect::<Vec<_>>(),
+        [5, 4]
+    );
+    for (center, notches) in &patterns {
+        for (x, y) in notches {
+            let image = 2.0 * center - x;
+            assert!(
+                notches
+                    .iter()
+                    .any(|n| (n.0 - image).abs() < 0.01 && (n.1 - y).abs() < 0.01)
+            );
+        }
+    }
+}
+
+/// Runs a design made of rectangles and returns the text of the report.
+fn check_rectangles(source: &str) -> String {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("test.star");
+    let head = r#"
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+def rectangle(name, w, h):
+    return piece(name, panel(name, fabric = canvas,
+        points = {"a": (0 * mm, 0 * mm), "b": (w, 0 * mm), "c": (w, h), "d": (0 * mm, h)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}))
+"#;
+    std::fs::write(&file, head.to_owned() + source).expect("a writable directory");
+    let out = seamwright(&["check", file.to_str().expect("a plain path")]);
+    String::from_utf8(out.stdout).expect("text")
+}
+
+#[test]
+fn instructions_have_the_numbers_that_a_sewer_needs() {
+    let text = check_rectangles(
+        r#"
+skirt = rectangle("skirt", 60 * cm, 30 * cm)
+ruffle = rectangle("ruffle", 90 * cm, 10 * cm)
+band = rectangle("band", 60 * cm, 5 * cm)
+seam("ruffle", skirt.bottom, layer(ruffle.top, ease = 50 * pct), allowance = 10 * mm)
+seam("band", skirt.top, band.bottom, allowance = 10 * mm, kind = "lapped", opening = (20 * pct, 40 * pct))
+steps([sew("ruffle"), sew("band")])
+"#,
+    );
+    assert!(
+        text.contains("Gather 900 mm of ruffle.top to 600 mm."),
+        "{text}"
+    );
+    assert!(
+        text.contains("lay skirt.top under band.bottom, right sides up, overlapping by 20 mm"),
+        "{text}"
+    );
+    let gap = "Leave it open between the notches at 120 mm and 240 mm from the c end of skirt.top.";
+    assert!(text.contains(gap), "{text}");
+}
+
+#[test]
+fn accents_survive_in_the_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("bag.star");
+    let good = std::fs::read_to_string(root().join("examples/pouch.star")).unwrap();
+    let title = "Täschchen für Zoë \u{2013} ½";
+    std::fs::write(
+        &file,
+        good.replace("design(\"pouch\")", &format!("design(\"{title}\")")),
+    )
+    .unwrap();
+    let to = dir.path().to_str().unwrap();
+    assert!(
+        seamwright(&["export", file.to_str().unwrap(), "-o", to])
+            .status
+            .success()
+    );
+    let pdf = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path());
+    let pdf = pdf
+        .into_iter()
+        .find(|p| p.extension().is_some_and(|e| e == "pdf"))
+        .unwrap();
+    let text = Document::load(pdf).unwrap().extract_text(&[1]).unwrap();
+    assert!(text.contains(title), "{text}");
 }
 
 #[test]
@@ -195,6 +298,19 @@ fn instructions_say_how_the_layers_lie() {
     );
     assert!(!line("(top)").contains("back_upper.top, right sides together"));
     assert!(line("(right_middle)").contains("back_lower.left (0 to 42 percent) (right side down)"));
+}
+
+/// The solver runs a file many times. Only the last run prints, with the values it settled on.
+#[test]
+fn a_solved_design_prints_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("line.star");
+    let source = "a = free('a', start = 1 * cm)\nrequire('a', 2 * a, equals = 7 * cm)\nprint('a is', fmt(a, 'mm'))\n";
+    std::fs::write(&file, source).unwrap();
+    let out = seamwright(&["check", file.to_str().unwrap(), "--json"]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "a is 35.0 mm\n");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["unknowns"][0]["name"], "a");
 }
 
 #[test]
