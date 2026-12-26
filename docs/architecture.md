@@ -34,6 +34,7 @@ flowchart LR
     Design -->|"check"| Report["Diagnostics, assumptions, instructions"]
     Design -->|"cut_patterns"| Cut["Cut lines, notches, seam letters"]
     Cut -->|"draw"| Drawing["Drawing in millimeters"]
+    Style["style.toml"] -->|"Look"| Drawing
     Drawing --> Files["SVG, PNG, PDF"]
 ```
 
@@ -84,6 +85,17 @@ sees it, so checks and the solver have no rules of their own for either.
   side, or toward the center
 - A half on a fold is unfolded. It is halved again for printing, when both halves are cut and
   marked alike
+
+## Style
+
+- `crates/cli/styles/studio.toml` is the default look and the list of every setting, with its
+  explanation. The code has no defaults of its own. Another style is laid over it
+- A look changes no line that is cut or sewn. The kernel does not know about it
+- Fonts are the system's, or a file. The SVG holds letters as outlines, and the PDF embeds the
+  letters it uses, so both look the same on a machine without the font
+- Paper is white: the PDF darkens colors that are too light for it, and leaves colored areas out
+  unless the style asks for them. A picture for a screen has larger letters than paper
+- The title of a piece and its grain line are put where they cover nothing (`room.rs`)
 
 ## Solver
 
@@ -151,7 +163,7 @@ do not know whether a seam can still be reached under a presser foot.
 | Geometry | Known answers, and offsets of random convex shapes that keep their distance |
 | Solver | Problems built backward from a known answer, contradictions, limits, and designs that fail at some values. The lengths of a solved garment are measured again by a separate script |
 | Checks | An example is broken in one way per case, and only the matching code may come back |
-| Exports | The PDF and SVG are read back by other crates and measured, including the calibration square and the step between pages. The SVG is compared with a stored one |
+| Exports | The PDF and SVG are read back by other crates and measured, including the calibration square and the step between pages. The SVG's lines are compared with stored ones |
 | Agents | Fresh agents get the tool and a customer's message, without the source |
 | Garments | Small designs with patterns worked out by hand |
 | Physical | The calibration square is measured on paper, then a sample is sewn |

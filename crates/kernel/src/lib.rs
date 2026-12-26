@@ -11,7 +11,7 @@ mod solve;
 mod svd;
 
 pub use check::check;
-pub use cut::{CutPattern, EdgeLabel, Notch, cut_patterns, seam_letters};
+pub use cut::{CutPattern, EdgeLabel, LabelKind, Notch, cut_patterns, seam_letters};
 pub use draft::{DartPlan, DartTip, insert_darts, unfold};
 pub use outline::{EdgeShape, corner_angles, signed_area};
 pub use path::{LayerLength, edge_names, layer_lengths, run_names, seam_start};

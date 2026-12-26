@@ -12,7 +12,8 @@ Work in this loop:
 3. `seamwright render design.star -o design.png`, and look at the picture
 4. Put the listed assumptions to the user
 5. `seamwright export design.star -o out` for the SVG and the PDF. Add `--paper letter` for a
-   customer in North America
+   customer in North America, and `--style own.toml` for other colors, fonts, or boxes. Start that
+   file from what `seamwright style` prints
 
 Errors stop an export. Warnings do not, but often point at a real mistake. A passing check does
 not prove that a design can be sewn: walk through the printed instructions.

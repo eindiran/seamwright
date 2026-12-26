@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use seamwright::{Paper, Report, pdf, png, sheet, svg};
+use seamwright::{Look, Paper, Report, built_in, built_in_names, pdf, picture, png, sheet, svg};
 use seamwright_kernel::CutPattern;
 use seamwright_model::Design;
 
@@ -27,16 +27,40 @@ struct Input {
     json: bool,
 }
 
+#[derive(Args)]
+struct StyleChoice {
+    /// A built-in style, or a style file. The command `style` shows what one can set
+    #[arg(long, default_value = "studio")]
+    style: String,
+}
+
+impl StyleChoice {
+    fn load(&self, patterns: &[CutPattern]) -> anyhow::Result<Look> {
+        let look = Look::load(&self.style)?;
+        for name in look.unused_materials(patterns) {
+            eprintln!("warning: the style has a color for \"{name}\", but no piece is cut from it");
+        }
+        Ok(look)
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Print how to write a design file
     Guide,
+    /// Print a style with every color, font, and box that it sets, to start a style file from
+    Style {
+        #[arg(default_value = "studio")]
+        name: String,
+    },
     /// Run a design file and report what is wrong with it
     Check(Input),
     /// Draw the patterns as a PNG, also when the design has errors
     Render {
         #[command(flatten)]
         input: Input,
+        #[command(flatten)]
+        style: StyleChoice,
         /// Where to write the picture
         #[arg(short, long)]
         output: PathBuf,
@@ -48,6 +72,8 @@ enum Command {
     Export {
         #[command(flatten)]
         input: Input,
+        #[command(flatten)]
+        style: StyleChoice,
         /// The directory to write to
         #[arg(short, long, default_value = "out")]
         output: PathBuf,
@@ -107,6 +133,14 @@ fn run(command: Command) -> anyhow::Result<bool> {
             println!("{}```", include_str!("../../../examples/pouch.star"));
             Ok(true)
         }
+        Command::Style { name } => {
+            let text = built_in(&name).with_context(|| {
+                let known = built_in_names().join(", ");
+                format!("there is no style \"{name}\". The built-in ones are {known}")
+            })?;
+            print!("{text}");
+            Ok(true)
+        }
         Command::Check(input) => {
             let (report, _) = load(&input.file)?;
             print(&report, input.json)?;
@@ -114,21 +148,25 @@ fn run(command: Command) -> anyhow::Result<bool> {
         }
         Command::Render {
             input,
+            style,
             output,
             size,
         } => {
             let (report, loaded) = load(&input.file)?;
             print(&report, input.json)?;
-            let patterns = loaded.map_or_default(|(_, patterns)| patterns);
-            if patterns.is_empty() {
-                eprintln!("nothing to draw until the errors above are fixed");
-            } else {
-                write(&output, &png(&sheet(&patterns), size)?)?;
+            match loaded.filter(|(_, patterns)| !patterns.is_empty()) {
+                None => eprintln!("nothing to draw until the errors above are fixed"),
+                Some((design, patterns)) => {
+                    let look = style.load(&patterns)?;
+                    let drawing = picture(&design.name, &patterns, &look, size);
+                    write(&output, &png(&drawing, &look, size)?)?;
+                }
             }
             Ok(report.ok)
         }
         Command::Export {
             input,
+            style,
             output,
             paper,
         } => {
@@ -138,6 +176,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 eprintln!("nothing was exported, because the design has errors");
                 return Ok(false);
             };
+            let look = style.load(&patterns)?;
             std::fs::create_dir_all(&output)
                 .with_context(|| format!("making {}", output.display()))?;
             let stem = file_stem(&design.name);
@@ -147,11 +186,11 @@ fn run(command: Command) -> anyhow::Result<bool> {
             };
             write(
                 &output.join(format!("{stem}.svg")),
-                svg(&sheet(&patterns)).as_bytes(),
+                svg(&sheet(&design.name, &patterns, &look), &look).as_bytes(),
             )?;
             write(
                 &output.join(format!("{stem}-{size}.pdf")),
-                &pdf(&design, &patterns, paper),
+                &pdf(&design, &patterns, &look, paper)?,
             )?;
             Ok(true)
         }

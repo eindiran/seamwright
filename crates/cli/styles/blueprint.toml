@@ -1,0 +1,27 @@
+# White lines on blue, for a screen.
+
+[page]
+color = "#17405e"
+
+[pieces]
+palette = ["#1f5277", "#2a5f73", "#345a86", "#1f6370"]
+
+[lines]
+cut = { color = "#ffffff" }
+sew = { color = "#ffd27a" }
+dart = { color = "#ffd27a" }
+fold = { color = "#9ad9ff" }
+notch = { color = "#ffffff" }
+grain = { color = "#b9d3e4" }
+mark = { color = "#9ad9ff" }
+
+[text]
+header = { color = "#ffffff" }
+title = { color = "#ffffff" }
+body = { color = "#cfe0ec" }
+letter = { color = "#17405e" }
+note = { color = "#cfe0ec" }
+
+[boxes]
+title = { fill = "#17405e", border = "#b9d3e4" }
+letter = { fill = "#ffd27a" }

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="338mm" height="458mm" viewBox="0 0 338 458">
+<polygon class="allowance" fill="#f7efe7" points="49,219 289,219 289,189 319,189 319,19 19,19 19,189 49,189"/>
+<polygon class="piece" fill="#f3e2d3" points="59,209 279,209 279,179 309,179 309,29 29,29 29,179 59,179"/>
+<polygon class="sew" fill="none" stroke="#c2412d" stroke-width="0.3" stroke-dasharray="3 1.6" points="59,209 279,209 279,179 309,179 309,29 29,29 29,179 59,179"/>
+<polygon class="cut" fill="none" stroke="#1d2a33" stroke-width="0.55" points="49,219 289,219 289,189 319,189 319,19 19,19 19,189 49,189"/>
+<polygon class="notch" fill="#1d2a33" points="19,106.025 23.5,104 19,101.975"/>
+<polygon class="notch" fill="#1d2a33" points="127.025,219 125,214.5 122.975,219"/>
+<polygon class="notch" fill="#1d2a33" points="166.975,19 169,23.5 171.025,19"/>
+<polygon class="notch" fill="#1d2a33" points="215.025,219 213,214.5 210.975,219"/>
+<polygon class="notch" fill="#1d2a33" points="319,101.975 314.5,104 319,106.025"/>
+<polygon class="allowance" fill="#eef2f2" points="49,439 289,439 289,409 319,409 319,239 19,239 19,409 49,409"/>
+<polygon class="piece" fill="#dfe8ec" points="59,429 279,429 279,399 309,399 309,249 29,249 29,399 59,399"/>
+<polygon class="sew" fill="none" stroke="#c2412d" stroke-width="0.3" stroke-dasharray="3 1.6" points="59,429 279,429 279,399 309,399 309,249 29,249 29,399 59,399"/>
+<polygon class="cut" fill="none" stroke="#1d2a33" stroke-width="0.55" points="49,439 289,439 289,409 319,409 319,239 19,239 19,409 49,409"/>
+<polygon class="notch" fill="#1d2a33" points="19,326.025 23.5,324 19,321.975"/>
+<polygon class="notch" fill="#1d2a33" points="171.025,439 169,434.5 166.975,439"/>
+<polygon class="notch" fill="#1d2a33" points="166.975,239 169,243.5 171.025,239"/>
+<polygon class="notch" fill="#1d2a33" points="319,321.975 314.5,324 319,326.025"/>

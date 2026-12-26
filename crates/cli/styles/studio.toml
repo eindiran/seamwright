@@ -1,0 +1,146 @@
+# The default look, with every setting that a style can have.
+#
+# A style file starts from this one, or from the style that it names in `base`, and lists only
+# what it changes. Lengths are in millimeters. Colors are "#rrggbb", or "none" to leave a thing
+# out.
+
+[page]
+# Behind everything in the SVG and the PNG. Paper has its own color, so the PDF leaves it out.
+color = "#fbfaf7"
+# Between the pieces on the sheet, and around them.
+gap = 18.0
+
+[header]
+# The design's name and a key to the lines, above the pieces.
+show = true
+legend = true
+
+[pieces]
+# The fabric inside the sewing line. Each material takes the next color, and [materials] below
+# can give one its own.
+palette = ["#dfe8ec", "#f3e2d3", "#e2e8d5", "#ecdfe9", "#f4ebc9", "#dcdff0"]
+# The seam allowance, between the sewing line and the cut line. "tint" is a lighter shade of the
+# piece's own color.
+allowance = "tint"
+# Colored areas cost ink, so the PDF's full-size pages leave them out unless this is true.
+print = false
+
+# Every line has a color, a width, and a dash: lengths of ink and gap in turn, or none at all.
+[lines.cut]
+color = "#1d2a33"
+width = 0.55
+dash = []
+
+[lines.sew]
+color = "#c2412d"
+width = 0.3
+dash = [3.0, 1.6]
+
+[lines.dart]
+color = "#c2412d"
+width = 0.3
+dash = [3.0, 1.6]
+
+[lines.fold]
+color = "#2b6f8f"
+width = 0.45
+dash = [9.0, 2.0, 1.5, 2.0]
+
+[lines.notch]
+color = "#1d2a33"
+width = 0.7
+dash = []
+
+[lines.grain]
+color = "#5d6b74"
+width = 0.3
+dash = []
+
+[lines.mark]
+color = "#2b6f8f"
+width = 0.3
+dash = [0.8, 1.2]
+
+[notches]
+# "line" is a short cut into the allowance. "triangle" points at the sewing line.
+shape = "triangle"
+size = 4.5
+
+# Every text has a font, a weight, a size, a color, and an optional case = "upper". A font is the
+# name of an installed one, the path of a .ttf or .otf file, seen from the style file, or a list
+# to try in order.
+[text.header]
+font = ["JetBrains Mono", "SF Mono", "Cascadia Code", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"]
+weight = 700
+size = 10.0
+color = "#1d2a33"
+
+[text.title]
+font = ["JetBrains Mono", "SF Mono", "Cascadia Code", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"]
+weight = 700
+size = 5.6
+color = "#1d2a33"
+
+[text.body]
+font = ["JetBrains Mono", "SF Mono", "Cascadia Code", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"]
+weight = 400
+size = 3.1
+color = "#46545d"
+
+[text.letter]
+font = ["JetBrains Mono", "SF Mono", "Cascadia Code", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"]
+weight = 700
+size = 3.3
+color = "#ffffff"
+
+[text.note]
+font = ["JetBrains Mono", "SF Mono", "Cascadia Code", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"]
+weight = 400
+size = 2.7
+color = "#46545d"
+
+# Boxes have a fill, a border, the width of the border, a corner radius, and padding around the
+# text.
+[boxes.title]
+# Around the name of a piece and how to cut it.
+fill = "#ffffff"
+border = "#1d2a33"
+border_width = 0.25
+radius = 2.5
+padding = 4.0
+
+[boxes.letter]
+# Around the letter of a seam. A radius of half the box or more makes it round.
+fill = "#c2412d"
+border = "none"
+border_width = 0.0
+radius = 10.0
+padding = 1.3
+
+[boxes.note]
+# Around the words at hems, marks, and the grain line.
+fill = "none"
+border = "none"
+border_width = 0.0
+radius = 1.0
+padding = 0.8
+
+[title]
+# What the box in a piece says, in this order: "name", "cut", "pieces", "size", "design".
+lines = ["name", "cut", "pieces", "size"]
+
+[show]
+sewing_line = true
+letters = true
+grain = true
+marks = true
+notes = true
+
+[svg]
+# "outlines" draws letters as shapes, which look the same everywhere. "text" keeps them as text
+# that can be edited, and needs the font wherever the file is opened.
+text = "outlines"
+
+# A material's own color, by the name that the design gives it:
+# [materials.canvas]
+# color = "#e8dcc4"

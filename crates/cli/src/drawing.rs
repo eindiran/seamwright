@@ -1,54 +1,120 @@
-//! Lines and text in millimeters, which the SVG and PDF writers both draw from.
+//! Shapes and text in millimeters, which the SVG and PDF writers both draw from.
 
-use kurbo::{Point, Vec2};
-use seamwright_kernel::CutPattern;
+use kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Vec2};
+use seamwright_kernel::{CutPattern, LabelKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Pen {
-    Cut,
-    Sew,
-    Mark,
-    Thin,
+use crate::font::Fonts;
+use crate::room::Room;
+use crate::style::{
+    Allowance, BoxStyle, Case, Line, NotchShape, Paint, Rgb, Role, Style, TitleLine, mixed,
+};
+
+/// A style with its fonts.
+pub struct Look {
+    pub(crate) style: Style,
+    pub(crate) fonts: Fonts,
 }
 
-impl Pen {
-    pub fn width_mm(self) -> f64 {
-        match self {
-            Self::Cut => 0.6,
-            Self::Sew | Self::Mark => 0.3,
-            Self::Thin => 0.25,
+impl Look {
+    /// A look by the name of a built-in style, or from a style file.
+    pub fn load(name_or_file: &str) -> anyhow::Result<Self> {
+        let style = Style::load(name_or_file)?;
+        let fonts = Fonts::load(&style)?;
+        Ok(Self { style, fonts })
+    }
+
+    /// The materials that the style colors and the patterns do not use.
+    #[must_use]
+    pub fn unused_materials(&self, patterns: &[CutPattern]) -> Vec<&str> {
+        let is_unused = |name: &&String| patterns.iter().all(|p| p.material != **name);
+        let named = self.style.materials.keys();
+        named.filter(is_unused).map(String::as_str).collect()
+    }
+
+    pub(crate) fn width(&self, role: Role, text: &str) -> f64 {
+        let font = self.fonts.of(role);
+        font.width(&self.cased(role, text), self.style.text.of(role).size)
+    }
+
+    pub(crate) fn capital(&self, role: Role) -> f64 {
+        self.fonts.of(role).capital(self.style.text.of(role).size)
+    }
+
+    fn cased(&self, role: Role, text: &str) -> String {
+        match self.style.text.of(role).case {
+            Case::AsWritten => text.to_owned(),
+            Case::Upper => text.to_uppercase(),
         }
     }
 
-    /// Lengths of dash and gap.
-    pub fn dash_mm(self) -> Option<(f64, f64)> {
-        match self {
-            Self::Sew => Some((4.0, 2.0)),
-            Self::Mark => Some((1.0, 1.5)),
-            Self::Cut | Self::Thin => None,
+    /// Breaks a text into lines that are at most this wide, at spaces.
+    pub(crate) fn wrap(&self, role: Role, text: &str, width_mm: f64) -> Vec<String> {
+        let mut lines = vec![String::new()];
+        for word in text.split_whitespace() {
+            let last = lines.last_mut().expect("there is always a line");
+            let longer = if last.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{last} {word}")
+            };
+            if last.is_empty() || self.width(role, &longer) <= width_mm {
+                *last = longer;
+            } else {
+                lines.push(word.to_owned());
+            }
         }
+        lines
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Anchor {
-    Start,
-    Middle,
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Stroke {
+    pub color: Rgb,
+    pub width_mm: f64,
+    /// Lengths of ink and gap in turn. Empty for a line without gaps.
+    pub dash_mm: Vec<f64>,
+}
+
+impl Stroke {
+    fn new(line: &Line) -> Option<Self> {
+        let color = line.color.0.filter(|_| line.width > 0.0)?;
+        Some(Self {
+            color,
+            width_mm: line.width,
+            dash_mm: line.dash.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Mark {
+    /// The inside of a polygon.
+    Area {
+        points: Vec<Point>,
+        class: &'static str,
+        color: Rgb,
+    },
     Line {
         points: Vec<Point>,
         closed: bool,
-        pen: Pen,
+        class: &'static str,
+        stroke: Stroke,
+    },
+    Shape {
+        path: BezPath,
+        class: &'static str,
+        fill: Option<Rgb>,
+        stroke: Option<Stroke>,
     },
     Text {
-        /// On the baseline.
+        /// The start of the baseline.
         at: Point,
+        /// In radians, counterclockwise.
+        angle: f64,
+        role: Role,
         size_mm: f64,
+        color: Rgb,
         text: String,
-        anchor: Anchor,
     },
 }
 
@@ -57,258 +123,690 @@ pub(crate) enum Mark {
 pub struct Drawing {
     pub width_mm: f64,
     pub height_mm: f64,
+    /// Behind everything, on a screen.
+    pub(crate) background: Option<Rgb>,
     pub(crate) marks: Vec<Mark>,
 }
 
+/// Where a text starts, in relation to a point on its baseline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
 impl Drawing {
-    pub(crate) fn line(&mut self, points: Vec<Point>, closed: bool, pen: Pen) {
-        self.marks.push(Mark::Line {
-            points,
-            closed,
-            pen,
-        });
+    pub(crate) fn area(&mut self, points: Vec<Point>, class: &'static str, color: Paint) {
+        if let Some(color) = color.0 {
+            self.marks.push(Mark::Area {
+                points,
+                class,
+                color,
+            });
+        }
+    }
+
+    pub(crate) fn line(
+        &mut self,
+        points: Vec<Point>,
+        closed: bool,
+        class: &'static str,
+        line: &Line,
+    ) {
+        if let Some(stroke) = Stroke::new(line) {
+            self.marks.push(Mark::Line {
+                points,
+                closed,
+                class,
+                stroke,
+            });
+        }
     }
 
     pub(crate) fn text(
         &mut self,
+        look: &Look,
+        role: Role,
         at: Point,
-        size_mm: f64,
         anchor: Anchor,
-        text: impl Into<String>,
+        angle: f64,
+        text: &str,
     ) {
+        let style = look.style.text.of(role);
+        let Some(color) = style.color.0.filter(|_| !text.is_empty()) else {
+            return;
+        };
+        let back = match anchor {
+            Anchor::Start => 0.0,
+            Anchor::Middle => 0.5,
+            Anchor::End => 1.0,
+        } * look.width(role, text);
         self.marks.push(Mark::Text {
-            at,
-            size_mm,
-            text: text.into(),
-            anchor,
+            at: at - Vec2::from_angle(angle) * back,
+            angle,
+            role,
+            size_mm: style.size,
+            color,
+            text: look.cased(role, text),
         });
     }
 
-    /// A text beside a line, on the side that `toward` points to.
-    fn label(&mut self, on_line: Point, toward: Vec2, text: String) {
-        const SIZE_MM: f64 = 4.0;
-        let half_width = text_width(&text, SIZE_MM) / 2.0;
-        let reach = toward.x.abs() * (half_width + 2.5) + toward.y.abs() * SIZE_MM;
-        // From the middle of the letters down to their baseline.
-        let at = on_line + toward * reach - Vec2::new(0.0, SIZE_MM * 0.35);
-        self.text(at, SIZE_MM, Anchor::Middle, text);
+    /// A box around a center, turned by an angle.
+    pub(crate) fn boxed(
+        &mut self,
+        center: Point,
+        size: Vec2,
+        angle: f64,
+        style: &BoxStyle,
+        class: &'static str,
+    ) {
+        let border = Line {
+            color: style.border,
+            width: style.border_width,
+            dash: Vec::new(),
+        };
+        let stroke = Stroke::new(&border);
+        if style.fill.0.is_none() && stroke.is_none() {
+            return;
+        }
+        let rect = Rect::from_center_size(Point::ORIGIN, size.to_size());
+        let radius = style.radius.min(size.x.min(size.y) / 2.0);
+        let path = RoundedRect::from_rect(rect, radius).to_path(1e-3);
+        self.marks.push(Mark::Shape {
+            path: Affine::translate(center.to_vec2()) * Affine::rotate(angle) * path,
+            class,
+            fill: style.fill.0,
+            stroke,
+        });
     }
 
-    fn place(&mut self, other: Self, by: Vec2) {
+    fn circle(&mut self, center: Point, radius: f64, class: &'static str, line: &Line) {
+        let solid = Line {
+            dash: Vec::new(),
+            ..line.clone()
+        };
+        if let Some(stroke) = Stroke::new(&solid) {
+            self.marks.push(Mark::Shape {
+                path: Circle::new(center, radius).to_path(1e-3),
+                class,
+                fill: None,
+                stroke: Some(stroke),
+            });
+        }
+    }
+
+    /// Adds another drawing, made larger or smaller and then moved.
+    pub(crate) fn place(&mut self, other: Self, scale: f64, by: Vec2) {
+        let moved = |p: Point| (p.to_vec2() * scale + by).to_point();
+        let all = |points: Vec<Point>| points.into_iter().map(moved).collect();
+        let resized = |stroke: Stroke| Stroke {
+            color: stroke.color,
+            width_mm: stroke.width_mm * scale,
+            dash_mm: stroke.dash_mm.iter().map(|d| d * scale).collect(),
+        };
         self.marks
             .extend(other.marks.into_iter().map(|mark| match mark {
+                Mark::Area {
+                    points,
+                    class,
+                    color,
+                } => Mark::Area {
+                    points: all(points),
+                    class,
+                    color,
+                },
                 Mark::Line {
                     points,
                     closed,
-                    pen,
-                } => {
-                    let points = points.into_iter().map(|p| p + by).collect();
-                    Mark::Line {
-                        points,
-                        closed,
-                        pen,
-                    }
-                }
+                    class,
+                    stroke,
+                } => Mark::Line {
+                    points: all(points),
+                    closed,
+                    class,
+                    stroke: resized(stroke),
+                },
+                Mark::Shape {
+                    path,
+                    class,
+                    fill,
+                    stroke,
+                } => Mark::Shape {
+                    path: Affine::translate(by) * Affine::scale(scale) * path,
+                    class,
+                    fill,
+                    stroke: stroke.map(resized),
+                },
                 Mark::Text {
                     at,
+                    angle,
+                    role,
                     size_mm,
+                    color,
                     text,
-                    anchor,
                 } => Mark::Text {
-                    at: at + by,
-                    size_mm,
+                    at: moved(at),
+                    angle,
+                    role,
+                    size_mm: size_mm * scale,
+                    color,
                     text,
-                    anchor,
                 },
             }));
     }
 }
 
-/// One pattern with everything that is printed on it.
-pub(crate) fn pattern(pattern: &CutPattern) -> Drawing {
-    /// Keeps the outer half of the cut line's pen on the page.
-    const PAD_MM: f64 = 1.0;
-    let xs = || pattern.cut_line.iter().map(|p| p.x);
-    let ys = || pattern.cut_line.iter().map(|p| p.y);
-    let low = Point::new(
-        xs().fold(f64::INFINITY, f64::min),
-        ys().fold(f64::INFINITY, f64::min),
-    );
-    let shift = Vec2::new(PAD_MM, PAD_MM) - low.to_vec2();
-    let moved = |points: &[Point]| points.iter().map(|p| *p + shift).collect::<Vec<_>>();
-    let (width, height) = pattern.size_mm();
-    let mut out = Drawing {
-        width_mm: width + 2.0 * PAD_MM,
-        height_mm: height + 2.0 * PAD_MM,
-        marks: Vec::new(),
-    };
-    let is_whole = pattern.fold.is_none();
-    out.line(moved(&pattern.cut_line), is_whole, Pen::Cut);
-    out.line(moved(&pattern.sewing_line), is_whole, Pen::Sew);
-    if let Some(ends) = pattern.fold {
-        fold_edge(&mut out, ends.map(|p| p + shift));
+/// The angle of a line, turned so that a text along it is not upside down.
+fn readable(direction: Vec2) -> f64 {
+    let angle = direction.atan2();
+    let half = std::f64::consts::FRAC_PI_2;
+    if angle > half + 1e-9 {
+        angle - 2.0 * half
+    } else if angle <= -half + 1e-9 {
+        angle + 2.0 * half
+    } else {
+        angle
     }
-    for notch in &pattern.notches {
-        out.line(moved(&[notch.outer, notch.inner]), false, Pen::Cut);
-    }
-    for label in &pattern.labels {
-        let same = label.texts.iter().all(|t| *t == label.texts[0]);
-        let text = if same {
-            label.texts[0].clone()
-        } else {
-            label.texts.join(" / ")
+}
+
+fn unit(v: Vec2) -> Vec2 {
+    v / v.hypot().max(1e-9)
+}
+
+/// A pattern while it is drawn.
+struct Sketch<'a> {
+    look: &'a Look,
+    out: Drawing,
+    room: Room,
+}
+
+impl Sketch<'_> {
+    /// The size and the angle of a text's box beside a line, and how far its center is from it.
+    fn box_beside(&self, inward: Vec2, role: Role, text: &str) -> (Vec2, f64, f64) {
+        let style = match role {
+            Role::Letter => &self.look.style.boxes.letter,
+            _ => &self.look.style.boxes.note,
         };
-        out.label(label.at + shift, label.inward, text);
+        let capital = self.look.capital(role);
+        let height = capital + 2.0 * style.padding;
+        let width = (self.look.width(role, text) + 2.0 * style.padding).max(height);
+        // Letters stay upright, so that they are found quickly. Longer texts follow the line.
+        let (angle, reach) = if role == Role::Letter {
+            (
+                0.0,
+                inward.x.abs() * width / 2.0 + inward.y.abs() * height / 2.0,
+            )
+        } else {
+            (readable(Vec2::new(-inward.y, inward.x)), height / 2.0)
+        };
+        (Vec2::new(width, height), angle, reach + 0.4 * capital)
     }
-    for (name, mark) in &pattern.marks {
-        let points = moved(mark);
-        if let [place] = points[..] {
-            for arm in [Vec2::new(3.0, 0.0), Vec2::new(0.0, 3.0)] {
-                out.line(vec![place - arm, place + arm], false, Pen::Thin);
+
+    /// A text in a box beside a line, on the side that `inward` points to.
+    fn beside(&mut self, on_line: Point, inward: Vec2, role: Role, text: &str) {
+        let (style, class) = match role {
+            Role::Letter => (&self.look.style.boxes.letter, "letter"),
+            _ => (&self.look.style.boxes.note, "note"),
+        };
+        let (size, angle, reach) = self.box_beside(inward, role, text);
+        let (width, height) = (size.x, size.y);
+        let capital = self.look.capital(role);
+        // Beside the line, or as little as possible along it or away from it to a free place.
+        let first = on_line + inward * reach;
+        let along = inward.turn_90();
+        let step = 0.5 * (width * along.x.abs() + height * along.y.abs()).max(height);
+        let mut places = vec![(0.0, first)];
+        for away in [0.0, 1.0, 2.0, 3.0] {
+            for shift in [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0] {
+                let place = first + along * (shift * step) + inward * (away * height);
+                places.push((f64::abs(shift) + 1.5 * away, place));
             }
-            if !name.is_empty() {
-                let beside = place + Vec2::new(4.0, -1.2);
-                out.text(beside, 3.5, Anchor::Start, name.clone());
+        }
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let is_free = |(_, center): &&(f64, Point)| self.room.has_room(*center, size, angle);
+        let center = places
+            .iter()
+            .find(is_free)
+            .map_or(first, |(_, place)| *place);
+        self.out.boxed(center, size, angle, style, class);
+        let baseline = center - Vec2::from_angle(angle).turn_90() * (capital / 2.0);
+        self.out
+            .text(self.look, role, baseline, Anchor::Middle, angle, text);
+        self.room.fill(center, size, angle);
+    }
+
+    fn sewing_line(&mut self, pattern: &CutPattern) {
+        let lines = &self.look.style.lines;
+        let is_leg = |a: Point, b: Point| {
+            pattern.darts.iter().any(|[from, tip, to]| {
+                let same = |p: Point, q: &Point| p.distance(*q) < 1e-6;
+                (same(a, from) && same(b, tip)) || (same(a, tip) && same(b, to))
+            })
+        };
+        let line = &pattern.sewing_line;
+        let count = if pattern.fold.is_some() {
+            line.len() - 1
+        } else {
+            line.len()
+        };
+        // The stretches between darts, so that each has its own look.
+        let mut stretch: Vec<Point> = Vec::new();
+        let mut stretches: Vec<Vec<Point>> = Vec::new();
+        for i in 0..count {
+            let (a, b) = (line[i], line[(i + 1) % line.len()]);
+            if is_leg(a, b) {
+                stretches.push(std::mem::take(&mut stretch));
+                continue;
             }
-        } else if let [first, second, ..] = points[..] {
-            out.label(
-                first.lerp(second, 0.25),
-                right_of(second - first),
-                name.clone(),
-            );
-            out.line(points, false, Pen::Mark);
+            if stretch.is_empty() {
+                stretch.push(a);
+            }
+            stretch.push(b);
+        }
+        stretches.push(stretch);
+        if pattern.darts.is_empty() {
+            self.out
+                .line(line.clone(), pattern.fold.is_none(), "sew", &lines.sew);
+        } else {
+            for stretch in stretches.into_iter().filter(|s| s.len() > 1) {
+                self.out.line(stretch, false, "sew", &lines.sew);
+            }
+        }
+        for dart in &pattern.darts {
+            self.out.line(dart.to_vec(), false, "dart", &lines.dart);
+            let radius = 0.4 * self.look.style.text.note.size;
+            self.out.circle(dart[1], radius, "dart", &lines.dart);
         }
     }
-    let (left, right) = pattern
-        .sewing_line
-        .iter()
-        .map(|p| p.x + shift.x)
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), x| {
-            (low.min(x), high.max(x))
-        });
-    let lines = title(pattern);
-    let longest = lines.iter().map(|l| text_width(l, 1.0)).fold(1.0, f64::max);
-    let size = ((right - left) * 0.5 / longest).min(5.0);
-    // A pattern too small for its own title carries it on the right, outside the cut line.
-    let (x, size, anchor) = if size < MIN_TITLE_MM {
-        let x = out.width_mm + 3.0;
-        out.width_mm = x + longest * MIN_TITLE_MM;
-        (x, MIN_TITLE_MM, Anchor::Start)
-    } else {
-        grain_arrow(&mut out, left + (right - left) * 0.2);
-        (left + (right - left) * 0.57, size, Anchor::Middle)
-    };
-    let middle = Point::new(x, out.height_mm * 0.55);
-    for (line, i) in lines.into_iter().zip(0_u8..) {
-        out.text(
-            middle - Vec2::new(0.0, 1.5 * size * f64::from(i)),
-            size,
-            anchor,
-            line,
+
+    fn notches(&mut self, pattern: &CutPattern) {
+        let style = &self.look.style;
+        for notch in &pattern.notches {
+            let deepest = notch.outer.distance(notch.inner);
+            let inward = unit(notch.inner - notch.outer);
+            if deepest < 1e-6 {
+                continue;
+            }
+            // The kernel's mark leaves room before the stitching.
+            let depth = style.notches.size.min(1.5 * deepest);
+            let tip = notch.outer + inward * depth;
+            if style.notches.shape == NotchShape::Line {
+                self.out
+                    .line(vec![notch.outer, tip], false, "notch", &style.lines.notch);
+                continue;
+            }
+            let half = inward.turn_90() * (0.45 * depth);
+            let corners = vec![notch.outer - half, tip, notch.outer + half];
+            self.out.area(corners, "notch", style.lines.notch.color);
+        }
+    }
+
+    /// Marks and the tips of darts stay where they are, so they take their space first.
+    fn marks(&mut self, pattern: &CutPattern) {
+        let line = &self.look.style.lines.mark;
+        let arm = self.look.style.text.note.size;
+        for (_, mark) in &pattern.marks {
+            if let [place] = mark[..] {
+                let solid = Line {
+                    dash: Vec::new(),
+                    ..line.clone()
+                };
+                for arm in [Vec2::new(arm, 0.0), Vec2::new(0.0, arm)] {
+                    let cross = vec![place - arm, place + arm];
+                    self.out.line(cross, false, "mark", &solid);
+                }
+                self.out.circle(place, 0.55 * arm, "mark", line);
+                self.room.fill(place, Vec2::new(2.0 * arm, 2.0 * arm), 0.0);
+            } else {
+                self.out.line(mark.clone(), false, "mark", line);
+                self.room.block(mark);
+            }
+        }
+    }
+
+    fn mark_names(&mut self, pattern: &CutPattern) {
+        let arm = self.look.style.text.note.size;
+        for (name, mark) in &pattern.marks {
+            if let [place] = mark[..] {
+                let below = Vec2::new(0.0, -1.0);
+                self.beside(place + below * arm, below, Role::Note, name);
+            } else if let [first, second, ..] = mark[..] {
+                let side = -unit(second - first).turn_90();
+                self.beside(first.lerp(second, 0.25), side, Role::Note, name);
+            }
+        }
+    }
+
+    fn labels(&mut self, pattern: &CutPattern) {
+        let style = &self.look.style;
+        for label in &pattern.labels {
+            let (role, show) = match label.kind {
+                LabelKind::Seam => (Role::Letter, style.show.letters),
+                LabelKind::Finish => (Role::Note, style.show.notes),
+            };
+            if !show {
+                continue;
+            }
+            let text = all_texts(&label.texts);
+            let dart = pattern
+                .darts
+                .iter()
+                .find(|d| d[1].distance(label.at) < 1e-6);
+            let (at, inward) = dart.map_or((label.at, label.inward), |dart| {
+                self.beside_dart(*dart, label.inward, &text)
+            });
+            self.beside(at, inward, role, &text);
+        }
+    }
+
+    /// Past the tip of a dart, or beside one of its legs where the tip is crowded.
+    fn beside_dart(&self, [from, tip, to]: [Point; 3], ahead: Vec2, text: &str) -> (Point, Vec2) {
+        // Clear of the circle at the tip.
+        let past = tip + ahead * (0.4 * self.look.style.text.note.size);
+        let legs = [
+            (from.lerp(tip, 0.5), unit(tip - from).turn_90()),
+            (to.lerp(tip, 0.5), -unit(tip - to).turn_90()),
+        ];
+        let is_free = |(at, inward): &(Point, Vec2)| {
+            let (size, angle, reach) = self.box_beside(*inward, Role::Letter, text);
+            self.room.has_room(*at + *inward * reach, size, angle)
+        };
+        let mut places = std::iter::once((past, ahead)).chain(legs);
+        places.find(is_free).unwrap_or((past, ahead))
+    }
+
+    /// The edge that lies on a fold of the fabric, with a bracket that points to it.
+    fn fold(&mut self, [from, to]: [Point; 2]) {
+        let line = &self.look.style.lines.fold;
+        self.out.line(vec![from, to], false, "fold", line);
+        let size = self.look.style.text.note.size;
+        let along = unit(to - from);
+        let inward = along.turn_90();
+        let (first, second) = (from.lerp(to, 0.36), from.lerp(to, 0.64));
+        let solid = Line {
+            dash: Vec::new(),
+            ..line.clone()
+        };
+        let inset = inward * (2.6 * size);
+        let bracket = vec![first, first + inset, second + inset, second];
+        self.room.block(&bracket);
+        self.out.line(bracket, false, "fold", &solid);
+        for tip in [first, second] {
+            let half = along * (0.35 * size);
+            let back = tip + inward * size;
+            self.out
+                .area(vec![back - half, tip, back + half], "fold", line.color);
+        }
+        if self.look.style.show.notes {
+            let middle = first.midpoint(second) + inset;
+            self.beside(middle, inward, Role::Note, "place on the fold");
+        }
+    }
+
+    /// An arrow along the grain, where it crosses nothing.
+    fn grain(&mut self) {
+        let line = &self.look.style.lines.grain;
+        let size = self.look.style.text.note.size;
+        let Some((bottom, top)) = self.room.upright(3.0 * size) else {
+            return;
+        };
+        self.out.line(vec![bottom, top], false, "grain", line);
+        for (tip, up) in [(top, 1.0), (bottom, -1.0)] {
+            let back = tip - Vec2::new(0.0, 1.3 * size * up);
+            let half = Vec2::new(0.4 * size, 0.0);
+            self.out
+                .area(vec![back - half, tip, back + half], "grain", line.color);
+        }
+        self.beside(
+            bottom.midpoint(top),
+            Vec2::new(-1.0, 0.0),
+            Role::Note,
+            "grain",
         );
     }
-    out
-}
 
-/// The edge that lies on a fold of the fabric, with arrows that point to it. The piece is to its
-/// left, seen from the first end.
-fn fold_edge(out: &mut Drawing, [from, to]: [Point; 2]) {
-    out.line(vec![from, to], false, Pen::Thin);
-    let inward = -right_of(to - from);
-    let along = (to - from) / (to - from).hypot().max(1e-9);
-    for share in [0.15, 0.85] {
-        let tip = from.lerp(to, share);
-        let back = tip + inward * 12.0;
-        out.line(vec![back, tip], false, Pen::Thin);
-        let barbs = [1.0, -1.0].map(|side| tip + inward * 4.0 + along * (2.0 * side));
-        out.line(vec![barbs[0], tip, barbs[1]], false, Pen::Thin);
+    /// The box that says what the piece is, in a free place near the middle of the shape, or to
+    /// the right of a shape that is too small for it.
+    fn title(&mut self, pattern: &CutPattern, design: &str) {
+        let texts = title(pattern, design, &self.look.style.title.lines);
+        if texts.is_empty() {
+            return;
+        }
+        let area = self.room.bounds();
+        let wish = area.origin() + Vec2::new(0.5 * area.width(), 0.55 * area.height());
+        for scale in [1.0, 0.8, 0.65, 0.5] {
+            for width in [32.0, 22.0, 14.0] {
+                let card = Card::new(self.look, &texts, width, scale);
+                if let Some(center) = self.room.find(card.size, wish) {
+                    self.room.fill(center, card.size, 0.0);
+                    card.draw(self.look, center, &mut self.out);
+                    return;
+                }
+            }
+        }
+        let card = Card::new(self.look, &texts, 22.0, 0.8);
+        let gap = 0.5 * self.look.style.text.title.size;
+        let center = Point::new(
+            self.out.width_mm + gap + card.size.x / 2.0,
+            self.out.height_mm / 2.0,
+        );
+        self.out.width_mm += gap + card.size.x;
+        self.out.height_mm = self.out.height_mm.max(center.y + card.size.y / 2.0);
+        card.draw(self.look, center, &mut self.out);
     }
-    let beside = from.lerp(to, 0.85) + inward * 4.0 - along * 6.0;
-    out.label(beside, inward, "on the fold".into());
 }
 
-/// Titles smaller than this are hard to read on paper.
-const MIN_TITLE_MM: f64 = 2.5;
-
-fn right_of(direction: Vec2) -> Vec2 {
-    let length = direction.hypot().max(1e-9);
-    Vec2::new(direction.y, -direction.x) / length
+/// Lines of text with room around them.
+struct Card {
+    lines: Vec<(Role, String)>,
+    scale: f64,
+    size: Vec2,
 }
 
-/// Helvetica averages about half its size per letter.
-fn text_width(text: &str, size_mm: f64) -> f64 {
-    let letters = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
-    f64::from(letters) * size_mm * 0.52
-}
+/// From one baseline to the next, as a multiple of the text's size.
+pub(crate) const LINE: f64 = 1.4;
 
-fn grain_arrow(out: &mut Drawing, x: f64) {
-    let (bottom, top) = (out.height_mm * 0.3, out.height_mm * 0.7);
-    out.line(
-        vec![Point::new(x, bottom), Point::new(x, top)],
-        false,
-        Pen::Thin,
-    );
-    for (tip, back) in [(top, -4.0), (bottom, 4.0)] {
-        let barbs = [
-            Point::new(x - 2.0, tip + back),
-            Point::new(x, tip),
-            Point::new(x + 2.0, tip + back),
-        ];
-        out.line(barbs.to_vec(), false, Pen::Thin);
+impl Card {
+    /// `letters` is the width to wrap at, in letters of the body text.
+    fn new(look: &Look, texts: &[(Role, String)], letters: f64, scale: f64) -> Self {
+        let limit = letters * look.style.text.body.size * 0.55;
+        let mut lines = Vec::new();
+        for (role, text) in texts {
+            let limit = limit.max(look.width(Role::Title, &texts[0].1));
+            lines.extend(
+                look.wrap(*role, text, limit)
+                    .into_iter()
+                    .map(|line| (*role, line)),
+            );
+        }
+        let widths = lines.iter().map(|(role, text)| look.width(*role, text));
+        let width = widths.fold(0.0, f64::max);
+        let mut height = 0.0;
+        let mut before = None;
+        for (role, _) in &lines {
+            height += Self::drop(look, before, *role);
+            before = Some(*role);
+        }
+        let padding = 2.0 * look.style.boxes.title.padding;
+        Self {
+            lines,
+            scale,
+            size: Vec2::new(width + padding, height + padding) * scale,
+        }
     }
-    let middle = Point::new(x + 2.5, f64::midpoint(bottom, top));
-    out.text(middle, 3.0, Anchor::Start, "grain");
+
+    /// From the line before, or the top of the text, down to a line's baseline.
+    fn drop(look: &Look, before: Option<Role>, role: Role) -> f64 {
+        let size = |role| look.style.text.of(role).size;
+        match before {
+            None => look.capital(role),
+            Some(Role::Title) if role != Role::Title => {
+                size(role) * LINE + 0.35 * size(Role::Title)
+            }
+            Some(_) => size(role) * LINE,
+        }
+    }
+
+    fn draw(self, look: &Look, center: Point, out: &mut Drawing) {
+        let mut card = Drawing::default();
+        let size = self.size / self.scale;
+        card.boxed(Point::ORIGIN, size, 0.0, &look.style.boxes.title, "title");
+        let mut y = size.y / 2.0 - look.style.boxes.title.padding;
+        let mut before = None;
+        for (role, text) in &self.lines {
+            y -= Self::drop(look, before, *role);
+            before = Some(*role);
+            card.text(look, *role, Point::new(0.0, y), Anchor::Middle, 0.0, text);
+        }
+        out.place(card, self.scale, center.to_vec2());
+    }
 }
 
-fn title(pattern: &CutPattern) -> Vec<String> {
+fn title(pattern: &CutPattern, design: &str, wanted: &[TitleLine]) -> Vec<(Role, String)> {
     let count = pattern.pieces.len();
     let cut = match pattern.mirrored {
         // Unfolded, a piece is the same turned over.
-        _ if pattern.fold.is_some() => format!("cut {count} on the fold from {}", pattern.material),
-        0 => format!("cut {count} from {}", pattern.material),
-        m if m == count => format!("cut {count} from {}, pattern turned over", pattern.material),
+        _ if pattern.fold.is_some() => format!("Cut {count} on the fold from {}", pattern.material),
+        0 => format!("Cut {count} from {}", pattern.material),
+        m if m == count => format!("Cut {count} from {}, pattern turned over", pattern.material),
         m => format!(
-            "cut {} as drawn and {m} turned over from {}",
+            "Cut {} as drawn and {m} turned over, from {}",
             count - m,
             pattern.material
         ),
     };
-    let mut lines = vec![pattern.panel.clone(), cut];
-    if pattern.pieces != [pattern.panel.as_str()] {
-        lines.push(pattern.pieces.join(" / "));
+    let has_letters = wanted.iter().any(|w| *w != TitleLine::Name);
+    let mut lines = Vec::new();
+    for line in wanted {
+        match line {
+            TitleLine::Name => lines.push((Role::Title, pattern.panel.clone())),
+            TitleLine::Cut => lines.push((Role::Body, cut.clone())),
+            TitleLine::Pieces if pattern.pieces != [pattern.panel.as_str()] => {
+                lines.push((Role::Body, pattern.pieces.join(" / ")));
+            }
+            TitleLine::Pieces => {}
+            TitleLine::Size => {
+                let (_, height) = pattern.size_mm();
+                let unfolded = if pattern.fold.is_some() {
+                    " unfolded"
+                } else {
+                    ""
+                };
+                let width = pattern.fabric_width_mm();
+                lines.push((
+                    Role::Body,
+                    format!("{width:.0} \u{d7} {height:.0} mm{unfolded}"),
+                ));
+            }
+            TitleLine::Design => lines.push((Role::Body, design.to_owned())),
+        }
     }
+    let differs = |texts: &Vec<String>| texts.iter().any(|t| *t != texts[0]);
+    if has_letters && pattern.labels.iter().any(|l| differs(&l.texts)) {
+        lines.push((Role::Note, "Letters in the order of the names".into()));
+    }
+    let is_double = |text: &String| has_letters && pattern.fold.is_some() && text.contains(", ");
     if pattern
         .labels
         .iter()
-        .any(|l| l.texts.iter().any(|t| *t != l.texts[0]))
+        .any(|l| l.kind == LabelKind::Seam && is_double(&l.texts[0]))
     {
-        lines.push("letters are in the same order as the names".into());
-    }
-    if pattern.fold.is_some() && pattern.labels.iter().any(|l| l.texts[0].contains(", ")) {
-        lines.push("where there are two letters, the second is for the other half".into());
+        lines.push((Role::Note, "Second letters are for the other half".into()));
     }
     lines
 }
 
-/// All patterns on one sheet, in rows.
-#[must_use]
-pub fn sheet(patterns: &[CutPattern]) -> Drawing {
-    const GAP_MM: f64 = 15.0;
-    const ROW_MM: f64 = 1000.0;
-    let mut out = Drawing::default();
-    let (mut x, mut y, mut row_height) = (GAP_MM, GAP_MM, 0.0_f64);
-    for drawn in patterns.iter().map(pattern) {
-        if x > GAP_MM && x + drawn.width_mm > ROW_MM {
-            x = GAP_MM;
-            y += row_height + GAP_MM;
-            row_height = 0.0;
+fn all_texts(texts: &[String]) -> String {
+    if texts.iter().all(|t| *t == texts[0]) {
+        texts[0].clone()
+    } else {
+        texts.join(" / ")
+    }
+}
+
+/// The colors of a piece inside its sewing line, and of its allowance.
+pub(crate) fn fills(style: &Style, color: Paint) -> (Paint, Paint) {
+    let allowance = match style.pieces.allowance {
+        Allowance::Paint(paint) => paint,
+        Allowance::Tint => {
+            let toward = style.page.color.0.unwrap_or([255; 3]);
+            Paint(color.0.map(|c| mixed(c, toward, 0.55)))
         }
-        row_height = row_height.max(drawn.height_mm);
-        let (width, at) = (drawn.width_mm, Vec2::new(x, y));
-        out.place(drawn, at);
-        x += width + GAP_MM;
-        out.width_mm = out.width_mm.max(x);
-        out.height_mm = y + row_height + GAP_MM;
+    };
+    (color, allowance)
+}
+
+/// One pattern with everything that is printed on it.
+pub(crate) fn pattern(pattern: &CutPattern, look: &Look, color: Paint, design: &str) -> Drawing {
+    let style = &look.style;
+    // Keeps the outer half of the cut line's pen on the page.
+    let pad = style.lines.cut.width.max(1.0);
+    let (width, height) = pattern.size_mm();
+    let low = pattern.cut_line.iter().fold(pattern.cut_line[0], |low, p| {
+        Point::new(low.x.min(p.x), low.y.min(p.y))
+    });
+    let pattern = moved(pattern, Vec2::new(pad, pad) - low.to_vec2());
+    let mut sketch = Sketch {
+        look,
+        out: Drawing {
+            width_mm: width + 2.0 * pad,
+            height_mm: height + 2.0 * pad,
+            ..Drawing::default()
+        },
+        room: Room::new(pattern.sewing_line.clone()),
+    };
+    let (inside, allowance) = fills(style, color);
+    sketch
+        .out
+        .area(pattern.cut_line.clone(), "allowance", allowance);
+    sketch
+        .out
+        .area(pattern.sewing_line.clone(), "piece", inside);
+    if style.show.sewing_line {
+        sketch.sewing_line(&pattern);
+    }
+    let is_whole = pattern.fold.is_none();
+    sketch
+        .out
+        .line(pattern.cut_line.clone(), is_whole, "cut", &style.lines.cut);
+    if let Some(ends) = pattern.fold {
+        sketch.fold(ends);
+    }
+    sketch.notches(&pattern);
+    if style.show.marks {
+        sketch.marks(&pattern);
+    }
+    sketch.labels(&pattern);
+    if style.show.marks && style.show.notes {
+        sketch.mark_names(&pattern);
+    }
+    sketch.title(&pattern, design);
+    if style.show.grain {
+        sketch.grain();
+    }
+    sketch.out
+}
+
+fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
+    let mut out = pattern.clone();
+    let lines = out.cut_line.iter_mut().chain(&mut out.sewing_line);
+    let marks = out.marks.iter_mut().flat_map(|(_, mark)| mark);
+    let darts = out.darts.iter_mut().flatten();
+    let fold = out.fold.iter_mut().flatten();
+    let notches = out
+        .notches
+        .iter_mut()
+        .flat_map(|n| [&mut n.outer, &mut n.inner]);
+    let labels = out.labels.iter_mut().map(|l| &mut l.at);
+    for p in lines
+        .chain(marks)
+        .chain(darts)
+        .chain(fold)
+        .chain(notches)
+        .chain(labels)
+    {
+        *p += by;
     }
     out
 }

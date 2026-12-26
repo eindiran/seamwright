@@ -16,7 +16,6 @@ seamwright-model = { path = "crates/model" }
 kurbo = "0.13.2"
 # Reads the PDF back in tests, independently of the crate that writes it.
 lopdf = "0.48.0"
-pdf-writer = "0.16.0"
 proptest = "1"
 # Draws the SVG as a PNG.
 resvg = "0.51.0"
@@ -24,6 +23,12 @@ roxmltree = "0.21.3"
 # The version that starlark uses: its traits appear in ours.
 allocative = "0.3.6"
 anyhow = "1.0.105"
+fontdb = "0.24.0"
+# Embeds the letters it uses of a font, so that a PDF looks the same everywhere.
+krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
+# The version that resvg uses. krilla brings an older one.
+skrifa = "0.50.0"
+toml = "1.2.3"
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

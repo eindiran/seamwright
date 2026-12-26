@@ -10,7 +10,8 @@ cargo run -- check examples/pouch.star
 
 `seamwright guide` prints how to write a design. `render` draws it as a PNG, and `export`
 writes an SVG and a PDF that prints at true size on A4 or letter paper. Every command that
-reads a design takes `--json`.
+reads a design takes `--json`. `--style` takes a look, `studio`, `mono`, or `blueprint`, or a
+file with your own colors, fonts, and boxes. `seamwright style` prints every setting.
 
 | Example | Shows |
 | --- | --- |
@@ -27,7 +28,7 @@ reads a design takes `--json`.
 | `crates/model` | The design as data: panels, pieces, seams, materials, steps, diagnostics |
 | `crates/kernel` | Curves, cut lines, notches, checks, and the solver |
 | `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end |
-| `crates/cli` | The command, and the SVG, PNG, and PDF writers |
+| `crates/cli` | The command, the styles, and the SVG, PNG, and PDF writers |
 | `docs/language.md` | The guide for authors of designs |
 | `docs/architecture.md` | The stages, the rules between them, and what comes next |
 

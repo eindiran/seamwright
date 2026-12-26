@@ -38,8 +38,8 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
             p.panel,
             p.pieces.len(),
             p.material,
-            length(width),
-            length(height),
+            rounded(width),
+            rounded(height),
             p.pieces.join(", ")
         )
     };

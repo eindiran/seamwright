@@ -21,9 +21,18 @@ pub struct Notch {
     pub inner: Point,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelKind {
+    /// The letter of a seam.
+    Seam,
+    /// How an edge is finished.
+    Finish,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeLabel {
-    /// On the sewing line.
+    pub kind: LabelKind,
+    /// On the sewing line. For a dart, its tip.
     pub at: Point,
     /// Unit direction into the piece.
     pub inward: Vec2,
@@ -43,8 +52,11 @@ pub struct CutPattern {
     pub sewing_line: Vec<Point>,
     pub notches: Vec<Notch>,
     pub labels: Vec<EdgeLabel>,
-    /// Named places and lines inside the shape. The tip of a dart has no name.
+    /// Named places and lines inside the shape.
     pub marks: Vec<(String, Vec<Point>)>,
+    /// The lines of each dart: its first end, its tip, and its second end. They are part of the
+    /// sewing line too.
+    pub darts: Vec<[Point; 3]>,
     /// The ends of the edge to lay on a fold of the fabric. The shape is then one half of the
     /// piece, and its lines start and end there.
     pub fold: Option<[Point; 2]>,
@@ -434,17 +446,22 @@ fn labels(
         start + if is_image { 0.6 } else { 0.4 } * (end - start)
     };
     let mut out = Vec::new();
-    let mut add = |edge: &str, fraction: f64, text: String| {
+    let mut add = |kind: LabelKind, edge: &str, fraction: f64, text: String| {
         if let Some(shape) = panel.edges.get(edge).and_then(|e| EdgeShape::new(panel, e)) {
             let (at, direction) = shape.at(fraction);
             out.push(EdgeLabel {
+                kind,
                 at,
                 inward: -outward(direction),
                 texts: vec![text],
             });
         }
     };
-    for (name, seam) in &design.seams {
+    let plain = design
+        .seams
+        .iter()
+        .filter(|(_, s)| s.kind != SeamKind::Dart);
+    for (name, seam) in plain {
         for run in seam
             .layers
             .iter()
@@ -452,6 +469,7 @@ fn labels(
             .filter(|r| r.piece == piece)
         {
             add(
+                LabelKind::Seam,
                 &run.edge,
                 place(&run.edge, run.start, run.end),
                 letters.get(name).cloned().unwrap_or_default(),
@@ -470,7 +488,24 @@ fn labels(
                 // A raw edge needs no work, and no label.
                 _ => continue,
             };
-            add(edge, place(edge, start, end), text);
+            add(LabelKind::Finish, edge, place(edge, start, end), text);
+        }
+    }
+    for (name, seam) in design
+        .seams
+        .iter()
+        .filter(|(_, s)| s.kind == SeamKind::Dart)
+    {
+        let leg = &seam.layers[0].runs[0];
+        let mut darts = panel.darts.values().filter(|_| leg.piece == piece);
+        let dart = darts.find(|d| d.legs[0] == leg.edge);
+        if let Some(mouth) = dart.and_then(|d| Mouth::new(panel, d)) {
+            out.push(EdgeLabel {
+                kind: LabelKind::Seam,
+                at: mouth.tip,
+                inward: unit(mouth.tip - mouth.ends[0].midpoint(mouth.ends[1])),
+                texts: vec![letters.get(name).cloned().unwrap_or_default()],
+            });
         }
     }
     out.sort_by(|a, b| {
@@ -484,14 +519,14 @@ fn labels(
 fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
     let to_point = |p: &seamwright_model::Point| Point::new(p.x_mm, p.y_mm);
     let named = panel.marks.iter();
-    let named = named.map(|(name, mark)| (name.clone(), mark.iter().map(to_point).collect()));
-    let tips = panel
-        .darts
-        .values()
-        .filter_map(|d| panel.points.get(&d.tip));
     named
-        .chain(tips.map(|tip| (String::new(), vec![to_point(tip)])))
+        .map(|(name, mark)| (name.clone(), mark.iter().map(to_point).collect()))
         .collect()
+}
+
+fn darts(panel: &Panel) -> Vec<[Point; 3]> {
+    let lines = panel.darts.values().filter_map(|d| Mouth::new(panel, d));
+    lines.map(|m| [m.ends[0], m.tip, m.ends[1]]).collect()
 }
 
 /// The shapes to print, one for each group of pieces that can share a pattern.
@@ -514,6 +549,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             notches: notches(design, name),
             labels: labels(design, &letters, name, panel),
             marks: marks(panel),
+            darts: darts(panel),
             fold: None,
             is_uneven: panel.fold_x_mm.is_some(),
         };
@@ -602,6 +638,12 @@ fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
             .notches
             .iter()
             .filter(|n| is_here(n.outer))
+            .copied()
+            .collect(),
+        darts: whole
+            .darts
+            .iter()
+            .filter(|d| is_here(d[1]))
             .copied()
             .collect(),
         marks: whole

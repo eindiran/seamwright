@@ -3,9 +3,11 @@
 use std::fmt::Write;
 
 use anyhow::{Context, anyhow};
+use kurbo::{Affine, BezPath, PathEl, Point};
 use resvg::{tiny_skia, usvg};
 
-use crate::drawing::{Anchor, Drawing, Mark};
+use crate::drawing::{Drawing, Look, Mark, Stroke};
+use crate::style::{Rgb, SvgText};
 
 /// Four decimals are a ten-thousandth of a millimeter, and keep the output the same everywhere.
 fn number(value: f64) -> String {
@@ -22,78 +24,161 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
+fn hex([r, g, b]: Rgb) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn stroke_attributes(stroke: &Stroke) -> String {
+    let dash = if stroke.dash_mm.is_empty() {
+        String::new()
+    } else {
+        let parts: Vec<String> = stroke.dash_mm.iter().map(|d| number(*d)).collect();
+        format!(" stroke-dasharray=\"{}\"", parts.join(" "))
+    };
+    format!(
+        " stroke=\"{}\" stroke-width=\"{}\"{dash}",
+        hex(stroke.color),
+        number(stroke.width_mm)
+    )
+}
+
+/// A path in the coordinates of the picture, where y points down.
+fn path_data(path: &BezPath, height_mm: f64) -> String {
+    let down = Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, height_mm]);
+    let at = |p: Point| format!("{} {}", number(p.x), number(p.y));
+    let element = |el: PathEl| match el {
+        PathEl::MoveTo(p) => format!("M{}", at(p)),
+        PathEl::LineTo(p) => format!("L{}", at(p)),
+        PathEl::QuadTo(a, p) => format!("Q{} {}", at(a), at(p)),
+        PathEl::CurveTo(a, b, p) => format!("C{} {} {}", at(a), at(b), at(p)),
+        PathEl::ClosePath => "Z".to_owned(),
+    };
+    (down * path.clone())
+        .elements()
+        .iter()
+        .map(|el| element(*el))
+        .collect()
+}
+
+/// The drawing as the look says, with its texts as outlines or as text.
 #[must_use]
-pub fn svg(drawing: &Drawing) -> String {
+pub fn svg(drawing: &Drawing, look: &Look) -> String {
+    write(drawing, look, look.style.svg.text)
+}
+
+fn write(drawing: &Drawing, look: &Look, text_as: SvgText) -> String {
     let (width, height) = (number(drawing.width_mm), number(drawing.height_mm));
     let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"0 0 {width} {height}\">\n<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n<g fill=\"none\" stroke=\"black\">\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"0 0 {width} {height}\">\n"
     );
+    if let Some(color) = drawing.background {
+        let _ = writeln!(
+            out,
+            "<rect class=\"page\" width=\"100%\" height=\"100%\" fill=\"{}\"/>",
+            hex(color)
+        );
+    }
     let down = |y: f64| number(drawing.height_mm - y);
-    let mut texts = String::new();
+    let list = |points: &[Point]| -> String {
+        let pairs: Vec<_> = points
+            .iter()
+            .map(|p| format!("{},{}", number(p.x), down(p.y)))
+            .collect();
+        pairs.join(" ")
+    };
     for mark in &drawing.marks {
         // Writing to a String cannot fail.
         let _ = match mark {
+            Mark::Area {
+                points,
+                class,
+                color,
+            } => writeln!(
+                out,
+                "<polygon class=\"{class}\" fill=\"{}\" points=\"{}\"/>",
+                hex(*color),
+                list(points)
+            ),
             Mark::Line {
                 points,
                 closed,
-                pen,
+                class,
+                stroke,
             } => {
-                let points: Vec<_> = points
-                    .iter()
-                    .map(|p| format!("{},{}", number(p.x), down(p.y)))
-                    .collect();
                 let element = if *closed { "polygon" } else { "polyline" };
-                let dash = pen.dash_mm().map_or(String::new(), |(on, off)| {
-                    format!(" stroke-dasharray=\"{} {}\"", number(on), number(off))
-                });
-                let class = format!("{pen:?}").to_lowercase();
                 writeln!(
                     out,
-                    "<{element} class=\"{class}\" stroke-width=\"{}\"{dash} points=\"{}\"/>",
-                    number(pen.width_mm()),
-                    points.join(" ")
+                    "<{element} class=\"{class}\" fill=\"none\"{} points=\"{}\"/>",
+                    stroke_attributes(stroke),
+                    list(points)
                 )
             }
+            Mark::Shape {
+                path,
+                class,
+                fill,
+                stroke,
+            } => writeln!(
+                out,
+                "<path class=\"{class}\" fill=\"{}\"{} d=\"{}\"/>",
+                fill.map_or_else(|| "none".to_owned(), hex),
+                stroke.as_ref().map_or_else(String::new, stroke_attributes),
+                path_data(path, drawing.height_mm)
+            ),
             Mark::Text {
                 at,
+                angle,
+                role,
                 size_mm,
+                color,
                 text,
-                anchor,
             } => {
-                let anchor = match anchor {
-                    Anchor::Start => "start",
-                    Anchor::Middle => "middle",
-                };
-                writeln!(
-                    texts,
-                    "<text x=\"{}\" y=\"{}\" font-size=\"{}\" text-anchor=\"{anchor}\">{}</text>",
-                    number(at.x),
-                    down(at.y),
-                    number(*size_mm),
-                    escape(text)
-                )
+                let font = look.fonts.of(*role);
+                let (class, color) = (role.name(), hex(*color));
+                if text_as == SvgText::Outlines {
+                    let shape = font.outline(text, *size_mm, *at, *angle);
+                    writeln!(
+                        out,
+                        "<path class=\"text {class}\" aria-label=\"{}\" fill=\"{color}\" d=\"{}\"/>",
+                        escape(text),
+                        path_data(&shape, drawing.height_mm)
+                    )
+                } else {
+                    let (x, y) = (number(at.x), down(at.y));
+                    let turn = if angle.abs() < 1e-9 {
+                        String::new()
+                    } else {
+                        format!(
+                            " transform=\"rotate({} {x} {y})\"",
+                            number(-angle.to_degrees())
+                        )
+                    };
+                    writeln!(
+                        out,
+                        "<text class=\"text {class}\" x=\"{x}\" y=\"{y}\"{turn} font-family=\"'{}', sans-serif\" font-weight=\"{}\" font-size=\"{}\" fill=\"{color}\">{}</text>",
+                        escape(&font.family),
+                        font.weight,
+                        number(*size_mm),
+                        escape(text)
+                    )
+                }
             }
         };
     }
-    out.push_str("</g>\n<g font-family=\"Helvetica, Arial, sans-serif\">\n");
-    out.push_str(&texts);
-    out.push_str("</g>\n</svg>\n");
+    out.push_str("</svg>\n");
     out
 }
 
 /// The drawing as a PNG whose longer side has `size_px` pixels.
-pub fn png(drawing: &Drawing, size_px: u16) -> anyhow::Result<Vec<u8>> {
-    let fonts = usvg::FontdbResolver::system();
-    let resolvers = usvg::Resolvers {
-        font: &fonts,
-        ..usvg::Resolvers::default()
-    };
+pub fn png(drawing: &Drawing, look: &Look, size_px: u16) -> anyhow::Result<Vec<u8>> {
+    let picture = write(drawing, look, SvgText::Outlines);
     let tree = usvg::Tree::from_data(
-        svg(drawing).as_bytes(),
+        picture.as_bytes(),
         &usvg::Options::default(),
-        &resolvers,
+        &usvg::Resolvers::default(),
     )
     .context("reading the drawing back")?;
     let size = tree.size();

@@ -33,22 +33,36 @@ fn export(paper: &str) -> tempfile::TempDir {
     dir
 }
 
-/// The lines on each page of a PDF in millimeters, before clipping.
+/// A PDF's coordinate system: what x and y are multiplied by, and what is added.
+type Place = ((f64, f64), (f64, f64));
+
+/// The lines on each page of a PDF in millimeters from the lower left, before clipping.
 fn pdf_paths(file: &Path) -> Vec<Vec<Vec<(f64, f64)>>> {
     let document = Document::load(file).expect("a readable PDF");
     let page = |id| {
         let bytes = document.get_page_content(id);
         let mut paths: Vec<Vec<(f64, f64)>> = Vec::new();
+        let mut place: Place = ((1.0, 1.0), (0.0, 0.0));
+        let mut saved: Vec<Place> = Vec::new();
         for op in Content::decode(&bytes).expect("valid operators").operations {
-            let at = || {
-                let number = |i: usize| {
-                    f64::from(op.operands[i].as_float().expect("a number")) / POINTS_PER_MM
-                };
-                (number(0), number(1))
+            let number = |i: usize| f64::from(op.operands[i].as_float().expect("a number"));
+            let at = |(scale, by): Place| {
+                let (x, y) = (number(0) * scale.0 + by.0, number(1) * scale.1 + by.1);
+                (x / POINTS_PER_MM, y / POINTS_PER_MM)
             };
             match op.operator.as_str() {
-                "m" => paths.push(vec![at()]),
-                "l" => paths.last_mut().expect("a path has begun").push(at()),
+                "q" => saved.push(place),
+                "Q" => place = saved.pop().expect("as many ends as starts"),
+                // Turned text is of no interest here, so only scale and shift are followed.
+                "cm" => {
+                    let (scale, by) = place;
+                    place = (
+                        (scale.0 * number(0), scale.1 * number(3)),
+                        (by.0 + scale.0 * number(4), by.1 + scale.1 * number(5)),
+                    );
+                }
+                "m" => paths.push(vec![at(place)]),
+                "l" => paths.last_mut().expect("a path has begun").push(at(place)),
                 _ => {}
             }
         }
@@ -75,36 +89,130 @@ fn the_pdf_is_at_true_size_on_both_papers() {
     for (paper, step_mm) in [("a4", 180.0), ("letter", 185.9)] {
         let dir = export(paper);
         let pages = pdf_paths(&dir.path().join(format!("pouch-{paper}.pdf")));
-        assert_near(size(&pages[0][0]), (100.0, 100.0));
+        let of_size = |page: &[Vec<(f64, f64)>], wanted: (f64, f64)| {
+            let is_near = |a: f64, b: f64| (a - b).abs() < 0.01;
+            let found = page.iter().find(|path| {
+                let (width, height) = size(path);
+                is_near(width, wanted.0) && is_near(height, wanted.1)
+            });
+            found.cloned()
+        };
+        assert!(
+            of_size(&pages[0], (100.0, 100.0)).is_some(),
+            "the square to measure"
+        );
+        // The bag's cut line, whole on every page before it is clipped.
+        let cuts = pages.iter().map(|page| of_size(page, (300.0, 200.0)));
         let tiles: Vec<_> = pages
             .iter()
-            .filter(|p| p.first().is_some_and(|l| l.len() == 8))
+            .zip(cuts)
+            .filter_map(|(p, cut)| Some((p, cut?)))
             .collect();
         assert_eq!(tiles.len(), 4, "two patterns, each on two {paper} pages");
-        for tile in &tiles {
-            assert_near(size(&tile[0]), (300.0, 200.0));
-        }
         // The pattern moves left by one step from a page to its neighbor, and the crosses stay.
         for pair in tiles.chunks(2) {
-            let (left, right) = (pair[0][0][0], pair[1][0][0]);
+            let (left, right) = (pair[0].1[0], pair[1].1[0]);
             assert_near((left.0 - right.0, left.1 - right.1), (step_mm, 0.0));
-            let crosses = |page: &[Vec<(f64, f64)>]| page[page.len() - 8..].to_vec();
-            assert_eq!(crosses(pair[0]), crosses(pair[1]));
+            let crosses = |page: &[Vec<(f64, f64)>]| -> Vec<_> {
+                let arm = |path: &&Vec<(f64, f64)>| {
+                    path.len() == 2 && {
+                        let (width, height) = size(path);
+                        (width + height - 8.0).abs() < 0.01 && width.min(height) < 0.01
+                    }
+                };
+                page.iter().filter(arm).cloned().collect()
+            };
+            assert_eq!(crosses(pair[0].0).len(), 8);
+            assert_eq!(crosses(pair[0].0), crosses(pair[1].0));
         }
     }
 }
 
-/// The drawing changes only on purpose. To accept a change, run the test with
-/// `UPDATE_GOLDEN=1` and look at the difference.
+/// Exports the pouch in a style, and returns the SVG.
+fn svg_in_style(style: &str) -> String {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("own.toml");
+    std::fs::write(&file, style).expect("a writable directory");
+    let (file, to) = (
+        file.to_str().expect("a plain path"),
+        dir.path().to_str().expect("a plain path"),
+    );
+    let out = seamwright(&["export", "examples/pouch.star", "-o", to, "--style", file]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::read_to_string(dir.path().join("pouch.svg")).expect("the SVG was written")
+}
+
+#[test]
+fn a_style_file_changes_colors_fonts_and_boxes() {
+    let svg = svg_in_style(
+        r##"
+[lines.cut]
+color = "#123456"
+[text.title]
+font = "Arial"
+case = "upper"
+[boxes.title]
+fill = "#abcdef"
+[materials.cotton]
+color = "#fedcba"
+[title]
+lines = ["name"]
+[svg]
+text = "text"
+"##,
+    );
+    assert!(
+        svg.contains("class=\"cut\" fill=\"none\" stroke=\"#123456\""),
+        "{svg}"
+    );
+    assert!(svg.contains("class=\"title\" fill=\"#abcdef\""), "{svg}");
+    assert!(svg.contains("class=\"piece\" fill=\"#fedcba\""), "{svg}");
+    let title = svg
+        .lines()
+        .find(|l| l.contains(">LINING<"))
+        .expect("the name in capitals");
+    assert!(
+        title.contains("font-family=\"'Arial', sans-serif\""),
+        "{title}"
+    );
+    assert!(!svg.contains("Cut 2"), "{svg}");
+}
+
+/// What the command prints is a style file as it stands.
+#[test]
+fn a_printed_style_can_be_used_as_a_file() {
+    let printed = seamwright(&["style"]);
+    let own = svg_in_style(&String::from_utf8(printed.stdout).expect("text"));
+    let dir = export("a4");
+    assert_eq!(
+        own,
+        std::fs::read_to_string(dir.path().join("pouch.svg")).unwrap()
+    );
+}
+
+/// The lines change only on purpose. To accept a change, run the test with `UPDATE_GOLDEN=1` and
+/// look at the difference. Texts are left out, because they depend on the fonts that are there.
 #[test]
 fn the_svg_is_the_stored_one_and_at_true_size() {
-    let dir = export("a4");
-    let svg = std::fs::read_to_string(dir.path().join("pouch.svg")).unwrap();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/pouch.svg");
+    let svg = svg_in_style("[header]\nshow = false\n[show]\ngrain = false\nnotes = false\n");
+    let classes = ["cut", "sew", "notch", "piece", "allowance"];
+    let is_kept = |line: &&str| {
+        line.starts_with("<svg")
+            || classes
+                .iter()
+                .any(|class| line.contains(&format!("class=\"{class}\"")))
+    };
+    let lines: Vec<&str> = svg.lines().filter(is_kept).collect();
+    let lines = lines.join("\n") + "\n";
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/pouch.txt");
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
-        std::fs::write(&golden, &svg).unwrap();
+        std::fs::write(&golden, &lines).unwrap();
     }
-    assert_eq!(svg, std::fs::read_to_string(&golden).unwrap());
+    assert_eq!(lines, std::fs::read_to_string(&golden).unwrap());
 
     let document = roxmltree::Document::parse(&svg).unwrap();
     let page = document.root_element();
@@ -161,8 +269,9 @@ fn the_pouchs_notches_are_symmetric() {
             let cut = points(line);
             let low = cut.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
             patterns.push((low + size(&cut).0 / 2.0, Vec::new()));
-        } else if line.starts_with("<polyline class=\"cut\"") {
-            patterns.last_mut().unwrap().1.push(points(line)[0]);
+        } else if line.starts_with("<polygon class=\"notch\"") {
+            // The tip of the triangle.
+            patterns.last_mut().unwrap().1.push(points(line)[1]);
         }
     }
     // The lining has two marks at its opening instead of one in the middle of the base.
@@ -336,6 +445,7 @@ fn render_draws_a_png_of_the_asked_size() {
     assert!(out.status.success());
     let bytes = std::fs::read(&file).unwrap();
     assert_eq!(&bytes[1..4], b"PNG");
-    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-    assert!((790..=810).contains(&width), "{width}");
+    let pixels = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+    let longer = pixels(16).max(pixels(20));
+    assert!((790..=810).contains(&longer), "{longer}");
 }
