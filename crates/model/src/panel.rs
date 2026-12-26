@@ -40,6 +40,21 @@ pub struct Panel {
     pub outline: Vec<String>,
     /// What is printed inside the shape: a place for one point, a line for more.
     pub marks: BTreeMap<String, Vec<Point>>,
+    pub darts: BTreeMap<String, Dart>,
+    /// The x of a line about which the panel was drawn as a half, to be cut on a fold.
+    pub fold_x_mm: Option<f64>,
+    /// Names for edges that darts and folds have split, with the parts in outline order.
+    pub chains: BTreeMap<String, Vec<String>>,
+}
+
+/// A wedge of fabric that is sewn shut and stays on the piece.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dart {
+    /// The two edges that are sewn to each other, in outline order: from the outline to the tip,
+    /// and back.
+    pub legs: [String; 2],
+    /// The point where the legs meet.
+    pub tip: String,
 }
 
 /// How an edge that is in no seam is treated.

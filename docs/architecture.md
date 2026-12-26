@@ -14,6 +14,7 @@ Out of scope: a graphical editor, and predicting how a fabric drapes.
 | Term | Meaning | Mechanical CAD equivalent |
 | --- | --- | --- |
 | Panel | A flat shape on the sewing line, with named points and edges | Part, sheet-metal flat |
+| Dart | A wedge that is sewn shut and stays on the piece | Pie cut, closed by a weld |
 | Piece | One cut copy of a panel, possibly mirrored | Part instance |
 | Seam | Two or more layers of edges sewn along one line | Mate and weld symbol |
 | Finish | What happens to an edge that is in no seam: hem, raw, serged, bound | Edge break callout |
@@ -71,6 +72,19 @@ flowchart LR
 - Pieces that share a pattern can have different seams at the same edge, so the pattern prints a
   letter for each piece
 
+## Darts and folds
+
+`crates/kernel/src/draft.rs` turns what an author draws into a whole panel before anything else
+sees it, so checks and the solver have no rules of their own for either.
+
+- A dart is two more edges of the outline, its legs, with a seam between them. The edge it sits on
+  is split. `Panel::chains` keeps the author's name for the parts, and messages use it
+- The cut line across a dart is the image of the edge beside it, mirrored at the leg and at the
+  dart's fold line. That is where the fabric ends when the dart is sewn and pressed to its lower
+  side, or toward the center
+- A half on a fold is unfolded. It is halved again for printing, when both halves are cut and
+  marked alike
+
 ## Solver
 
 `free()` in a design makes an unknown. The solver runs the design file with trial values and
@@ -111,17 +125,13 @@ do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | Sizes: a table of measurements, solved row by row, each from its neighbor's answer. Pieces cut on a fold, darts, and `load()` from a built-in library and the project folder |
+| 1 | Sizes: a table of measurements, solved row by row, each from its neighbor's answer, and `load()` from a built-in library and the project folder |
 | 2 | Pictures in the instructions, fabric layout and yardage, shrinkage |
 | 3 | Sewing the design in Blender |
 | 4 | DXF for pattern software |
 
-### Folds, darts, and library blocks
+### Library blocks
 
-- A piece on a fold is unfolded in `lang` into a whole outline with left and right edge names, and
-  halved again only for printing. Seams, checks, and the solver then need no change
-- A dart is a pair of legs inside the outline. Its width comes off the edge's sewn length, and the
-  allowance outside it is shaped by folding the dart shut
 - A block names its unknowns, seams, and pieces under a prefix, so that a design can use it twice.
   Its module is parsed once, because the solver runs a design many times
 

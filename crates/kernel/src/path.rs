@@ -1,7 +1,7 @@
 //! A layer of a seam as one path along its edges. Notches, joints, lengths, and the solver all
 //! follow a layer through this, so they agree on where a place on a seam is.
 
-use seamwright_model::{Design, EdgeRun, Seam};
+use seamwright_model::{Design, EdgeName, EdgeRun, Seam};
 
 use crate::outline::EdgeShape;
 
@@ -125,4 +125,52 @@ pub fn seam_start(design: &Design, seam: &Seam) -> Option<(String, String)> {
     let point = if at < 0.5 { &edge.from } else { &edge.to };
     let name = format!("{}.{}", leg.run.piece, leg.run.edge);
     (!leg.shape.is_inside(at, SAME_PLACE_MM)).then(|| (name, point.clone()))
+}
+
+/// Names for the edges of a layer, as an author would write them: the parts of an edge that darts
+/// or a fold have split are one edge again.
+#[must_use]
+pub fn run_names(design: &Design, runs: &[EdgeRun]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = runs;
+    while let Some(first) = rest.first() {
+        let chains = design.panel_of(&first.piece).map(|p| &p.chains);
+        let fits = |parts: &[String]| {
+            let matches = |names: &mut dyn Iterator<Item = &String>| {
+                names
+                    .zip(rest)
+                    .all(|(n, r)| r.is_whole() && r.piece == first.piece && r.edge == *n)
+            };
+            parts.len() <= rest.len()
+                && (matches(&mut parts.iter()) || matches(&mut parts.iter().rev()))
+        };
+        let longest = chains
+            .into_iter()
+            .flatten()
+            .filter(|(_, parts)| fits(parts))
+            .max_by_key(|(_, parts)| parts.len());
+        let (name, used) = longest.map_or((&first.edge, 1), |(name, parts)| (name, parts.len()));
+        let part = if first.is_whole() {
+            String::new()
+        } else {
+            format!(
+                " ({:.0} to {:.0} percent)",
+                first.start * 100.0,
+                first.end * 100.0
+            )
+        };
+        out.push(format!("{}.{name}{part}", first.piece));
+        rest = &rest[used..];
+    }
+    out
+}
+
+/// See [`run_names`].
+#[must_use]
+pub fn edge_names(design: &Design, edges: &[EdgeName]) -> Vec<String> {
+    let runs: Vec<EdgeRun> = edges
+        .iter()
+        .map(|e| EdgeRun::whole(&e.piece, &e.edge))
+        .collect();
+    run_names(design, &runs)
 }

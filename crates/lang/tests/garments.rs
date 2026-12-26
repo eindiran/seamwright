@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use kurbo::Point;
 use seamwright_kernel::{CutPattern, check, cut_patterns};
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Design};
@@ -192,4 +193,236 @@ fn distances_between_points_can_be_required() {
         "p = piece('p', rectangle('p', 30 * cm, 40 * cm))\nplain([p.top, p.left, p.right, p.bottom])\nrequire('diagonal', p.distance('a', 'c'), equals = 50 * cm)\n",
     );
     assert_eq!(codes(&sheet), []);
+}
+
+/// Half a front with a slanted dart from the side seam and an upright one from the waist.
+const BODICE: &str = r#"
+w = 24 * cm
+half = dict(
+    fabric = canvas,
+    points = {"waist_c": (0 * cm, 0 * cm), "waist_s": (w - 1 * cm, 1 * cm), "under": (w, 22 * cm), "tip": (18 * cm, 38 * cm), "neck_s": (8 * cm, 41 * cm), "neck_c": (0 * cm, 32 * cm)},
+    edges = {
+        "waist": line("waist_c", "waist_s"),
+        "side": line("waist_s", "under"),
+        "armhole": curve("under", (17 * cm, 22 * cm), (16 * cm, 30 * cm), "tip"),
+        "shoulder": line("tip", "neck_s"),
+        "neck": curve("neck_s", (7 * cm, 34 * cm), (4 * cm, 32 * cm), "neck_c"),
+        "center": line("neck_c", "waist_c"),
+    },
+    darts = {
+        "bust": dart("side", at = 14 * cm, width = 3 * cm, tip = (12 * cm, 22 * cm)),
+        "waist_dart": dart("waist", at = 40 * pct, width = 3 * cm, depth = 12 * cm),
+    },
+)
+"#;
+
+fn mirrored(p: Point, on: Point, along: Point) -> Point {
+    let axis = (along - on) / (along - on).hypot();
+    on + axis * (2.0 * (p - on).dot(axis)) - (p - on)
+}
+
+/// How far a point is from a line through many points.
+fn distance(p: Point, line: &[Point]) -> f64 {
+    let to_side = |w: &[Point]| {
+        let along = w[1] - w[0];
+        let share = ((p - w[0]).dot(along) / along.hypot2()).clamp(0.0, 1.0);
+        p.distance(w[0] + along * share)
+    };
+    line.windows(2).map(to_side).fold(f64::INFINITY, f64::min)
+}
+
+/// Folds each dart shut as it is sewn and pressed. The fabric of the dart has to end where the
+/// piece under it ends.
+#[test]
+fn a_dart_that_is_folded_shut_ends_flush_with_the_piece() {
+    let design = design(&format!(
+        "{BODICE}
+f = piece('front', panel('front', **half))
+finish([f.waist, f.side, f.armhole, f.shoulder, f.neck, f.center], 'raw', allowance = 1 * cm)
+"
+    ));
+    assert_eq!(codes(&design), []);
+    let panel = &design.panels["front"];
+    let at = |name: &str| Point::new(panel.points[name].x_mm, panel.points[name].y_mm);
+    let patterns = cut_patterns(&design);
+    let cut = &patterns[0].cut_line;
+    for dart in ["bust", "waist_dart"] {
+        let [a, b, tip] = ["a", "b", "tip"].map(|p| at(&format!("{dart}_{p}")));
+        assert!(
+            (a.distance(tip) - b.distance(tip)).abs() < 1e-6,
+            "{dart}: the legs are equal"
+        );
+        let middle = tip + ((a - tip) + (b - tip)) / 2.0;
+        let (low, high) = if a.y <= b.y { (a, b) } else { (b, a) };
+        let inside = |p: &&Point| {
+            let (from, to, p) = (a - tip, b - tip, **p - tip);
+            from.cross(p) >= -1e-6 && p.cross(to) >= -1e-6 && p.dot(from) > 0.0
+        };
+        let on_dart: Vec<Point> = cut.iter().filter(inside).copied().collect();
+        assert!(!on_dart.is_empty(), "{dart}: the cut line crosses the dart");
+        for p in on_dart {
+            let is_far_half =
+                (p - tip).cross(middle - tip) * (low - tip).cross(middle - tip) < -1e-9;
+            let folded = if is_far_half {
+                mirrored(p, tip, middle)
+            } else {
+                p
+            };
+            let pressed = mirrored(folded, tip, low);
+            let off = distance(pressed, cut);
+            assert!(
+                off < 0.6,
+                "{dart}: {p:?} ends {off:.2} mm off the edge, with {high:?} above"
+            );
+        }
+    }
+}
+
+/// The parts of an edge beside a dart meet without a corner once the dart is sewn, and the dart's
+/// width is gone from the edge's length.
+#[test]
+fn an_edge_runs_on_smoothly_over_a_dart() {
+    let design = design(&format!(
+        "{BODICE}
+p = panel('front', **half)
+f = piece('front', p, mirrored = True)
+finish([f.waist, f.side, f.armhole, f.shoulder, f.neck, f.center], 'raw', allowance = 1 * cm)
+for name in ['bust', 'waist_dart']:
+    require(name, p.corner(name + '_a') + p.corner(name + '_b'), equals = 180 * deg, within = 0.01 * deg)
+require('side', p.side.length, equals = hypot(1 * cm, 21 * cm) - 3 * cm, within = 0.01 * mm)
+require('waist', p.waist.length, equals = hypot(1 * cm, 23 * cm) - 3 * cm, within = 0.01 * mm)
+"
+    ));
+    assert_eq!(codes(&design), []);
+}
+
+/// A band is sewn to a waist with darts from either side of the fabric, as drawn and turned over.
+/// The joints at the darts are notched on the band, so their places show the order.
+#[test]
+fn a_seam_passes_the_parts_of_an_edge_in_order() {
+    for (mirrored, from_end) in [("False", "115"), ("True", "315")] {
+        let design = design(&format!(
+            r#"
+p = panel("skirt", fabric = canvas,
+    points = {{"a": (0 * mm, 0 * mm), "b": (45 * cm, 0 * mm), "c": (45 * cm, 40 * cm), "d": (0 * mm, 40 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "waist": line("c", "d"), "left": line("d", "a")}},
+    darts = {{"dart": dart("waist", at = 325 * mm, width = 2 * cm, depth = 9 * cm)}})
+skirt = piece("skirt", p, mirrored = {mirrored})
+band = piece("band", rectangle("band", skirt.waist.length, 5 * cm))
+seam("waist", band.bottom, skirt.waist, allowance = 1 * cm)
+plain([skirt.left, skirt.right, skirt.bottom, band.left, band.right, band.top])
+"#
+        ));
+        assert_eq!(codes(&design), [], "{mirrored}");
+        let patterns = cut_patterns(&design);
+        let at_dart = notches_at(pattern(&patterns, "band"), -10.0);
+        // The dart is 32.5 cm from the skirt's right end, and takes a centimeter on each side.
+        assert!(
+            at_dart.contains(&from_end.to_owned()),
+            "{mirrored}: {at_dart:?}"
+        );
+    }
+}
+
+/// A half on a fold is the same garment as the whole piece drawn out by hand.
+#[test]
+fn a_half_on_a_fold_is_the_whole_piece() {
+    let ends = "finish([f.waist, f.side_r, f.side_l, f.armhole_r, f.armhole_l, f.shoulder_r, f.shoulder_l, f.neck], 'raw', allowance = 1 * cm)";
+    let folded = design(&format!(
+        "{BODICE}\nf = piece('front', panel('front', fold = 'center', **half))\n{ends}\n"
+    ));
+    assert_eq!(codes(&folded), []);
+    let on_fold = pattern(&cut_patterns(&folded), "front").clone();
+    let [low, high] = on_fold.fold.expect("the two halves are alike");
+    assert_eq!((low.x, high.x), (0.0, 0.0));
+    assert!(on_fold.cut_line.iter().all(|p| p.x >= 0.0));
+
+    // Another allowance on one side makes the halves differ, so the whole piece is printed.
+    let uneven = ends.replace("f.side_l, ", "") + "\nfinish(f.side_l, 'raw', allowance = 2 * cm)";
+    let uneven = design(&format!(
+        "{BODICE}\nf = piece('front', panel('front', fold = 'center', **half))\n{uneven}\n"
+    ));
+    assert_eq!(codes(&uneven), []);
+    let whole = pattern(&cut_patterns(&uneven), "front").clone();
+    assert!(whole.fold.is_none());
+    // The even half is the same line as before.
+    for p in on_fold.cut_line.iter().filter(|p| p.x > 1.0) {
+        assert!(distance(*p, &whole.cut_line) < 0.01, "{p:?}");
+    }
+    assert!(whole.size_mm().0 > on_fold.fabric_width_mm() + 5.0);
+}
+
+#[test]
+fn darts_and_folds_that_cannot_be_are_explained() {
+    let square = |extra: &str| {
+        format!(
+            r#"{RECTANGLES}
+p = panel("p", fabric = canvas,
+    points = {{"a": (0 * mm, 0 * mm), "b": (20 * cm, 0 * mm), "c": (20 * cm, 30 * cm), "d": (0 * mm, 30 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}},
+    {extra})
+"#
+        )
+    };
+    for (extra, wanted) in [
+        (
+            "darts = {'x': dart('top', at = 1 * cm, width = 4 * cm, depth = 9 * cm)}",
+            "over an end",
+        ),
+        (
+            "darts = {'x': dart('top', at = 50 * pct, width = 4 * cm, tip = (10 * cm, 40 * cm))}",
+            "inside the panel",
+        ),
+        (
+            "darts = {'x': dart('neck', at = 50 * pct, width = 4 * cm, depth = 9 * cm)}",
+            "no edge \"neck\"",
+        ),
+        (
+            "darts = {'x': dart('top', at = 50 * pct, width = 0 * cm, depth = 9 * cm)}",
+            "more than 0",
+        ),
+        (
+            "darts = {'x': dart('top', at = 50 * pct, width = 1 * cm)}",
+            "either a depth or a tip",
+        ),
+        ("fold = 'middle'", "no edge \"middle\""),
+        ("fold = 'top'", "along the grain"),
+        (
+            "fold = 'left', marks = {'x': (30 * cm, 1 * cm)}, darts = {'x': dart('left', at = 9 * cm, width = 1 * cm, depth = 3 * cm)}",
+            "no edge \"left\"",
+        ),
+    ] {
+        let error = evaluate("test.star", &square(extra)).unwrap_err();
+        assert!(error.message.contains(wanted), "{extra}: {}", error.message);
+    }
+}
+
+/// Both layers of a side seam are listed from the hem, on the left half and on the right one. A
+/// seam is the same from either end, with its opening mirrored.
+#[test]
+fn a_seam_can_be_listed_from_either_end() {
+    let skirt = |right: [&str; 2]| {
+        let [front, back] = right;
+        design(&format!(
+            r#"
+def half(name, fold = None):
+    return panel(name, fabric = canvas,
+        points = {{"a": (0 * mm, 0 * mm), "b": (25 * cm, 0 * mm), "hip": (24 * cm, 40 * cm), "c": (18 * cm, 60 * cm), "d": (0 * mm, 60 * cm)}},
+        edges = {{"hem": line("a", "b"), "low": line("b", "hip"), "high": line("hip", "c"), "waist": line("c", "d"), "center": line("d", "a")}},
+        fold = fold)
+front = piece("front", half("front", fold = "center"))
+back = piece("back", half("back", fold = "center"))
+seam("left", [front.low_r, front.high_r], [back.low_l, back.high_l], allowance = 1 * cm)
+seam("right", {front}, {back}, allowance = 1 * cm, opening = (10 * pct, 40 * pct))
+plain([front.hem, back.hem, front.waist, back.waist])
+"#
+        ))
+    };
+    let from_hem = skirt(["[front.low_l, front.high_l]", "[back.low_r, back.high_r]"]);
+    assert_eq!(codes(&from_hem), []);
+    let from_waist = skirt(["[front.high_l, front.low_l]", "[back.high_r, back.low_r]"]);
+    let runs = |design: &Design| design.seams["right"].layers.clone();
+    assert_eq!(runs(&from_hem), runs(&from_waist));
+    let (start, end) = from_hem.seams["right"].opening.unwrap();
+    assert!((start - 0.6).abs() < 1e-9 && (end - 0.9).abs() < 1e-9);
 }

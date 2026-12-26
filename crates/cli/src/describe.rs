@@ -2,9 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use seamwright_kernel::{CutPattern, LayerLength, layer_lengths, seam_letters, seam_start};
+use seamwright_kernel::{
+    CutPattern, EdgeShape, LayerLength, edge_names, layer_lengths, run_names, seam_letters,
+    seam_start,
+};
 use seamwright_model::{
-    Design, EdgeRun, Face, Finish, Operation, Quantity, Seam, SeamKind, Target,
+    Design, EdgeName, Face, Finish, Operation, Quantity, Seam, SeamKind, Target,
 };
 
 fn length(value: f64) -> String {
@@ -14,13 +17,24 @@ fn length(value: f64) -> String {
 #[must_use]
 pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
     let line = |p: &CutPattern| {
-        let (width, height) = p.size_mm();
+        let (width, height) = (p.fabric_width_mm(), p.size_mm().1);
+        let on_fold = if p.fold.is_some() { " on the fold" } else { "" };
+        let across = if p.fold.is_some() {
+            "across the grain when unfolded"
+        } else {
+            "across the grain"
+        };
         let turned = match p.mirrored {
             0 => String::new(),
             m => format!(", {m} with the pattern turned over"),
         };
+        let whole = if p.is_uneven {
+            ". It is printed whole, because its two sides differ in allowance or notches"
+        } else {
+            ""
+        };
         format!(
-            "{}: cut {} from {}{turned} ({} across the grain, {} along it): {}",
+            "{}: cut {}{on_fold} from {}{turned} ({} {across}, {} along it): {}{whole}",
             p.panel,
             p.pieces.len(),
             p.material,
@@ -32,26 +46,40 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
     patterns.iter().map(line).collect()
 }
 
-fn run(run: &EdgeRun) -> String {
-    #[expect(clippy::float_cmp, reason = "a whole edge has exactly these ends")]
-    let whole = run.start == 0.0 && run.end == 1.0;
-    let part = if whole {
-        String::new()
+/// Sewing a dart shut. Which way it is pressed decides the shape of the cut line across it.
+fn sew_dart(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
+    let run = &seam.layers[0].runs[0];
+    let length = layer_lengths(design, seam)
+        .first()
+        .map_or(0.0, |l| l.first_mm);
+    let panel = design.panel_of(&run.piece);
+    let mouth = panel.and_then(|p| {
+        let end = |layer: usize| {
+            let edge = p.edges.get(&seam.layers[layer].runs[0].edge)?;
+            p.points.get(if layer == 0 { &edge.from } else { &edge.to })
+        };
+        Some((end(0)?, end(1)?))
+    });
+    let is_upright = mouth.is_some_and(|(a, b)| (a.y_mm - b.y_mm).abs() > (a.x_mm - b.x_mm).abs());
+    let toward = if is_upright {
+        "down"
     } else {
-        format!(
-            " ({:.0} to {:.0} percent)",
-            run.start * 100.0,
-            run.end * 100.0
-        )
+        "toward the center"
     };
-    format!("{}.{}{part}", run.piece, run.edge)
+    format!(
+        "Sew dart {letter} ({name}): fold {} right sides together so that the two lines of the dart meet, and stitch {} from the edge to the tip. Press the dart {toward}",
+        run.piece,
+        rounded(length)
+    )
 }
 
 fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
-    let layers: Vec<String> = seam
-        .layers
-        .iter()
-        .map(|l| l.runs.iter().map(run).collect::<Vec<_>>().join(" + "))
+    if seam.kind == SeamKind::Dart {
+        return sew_dart(design, name, letter, seam);
+    }
+    let layers = seam.layers.iter();
+    let layers: Vec<String> = layers
+        .map(|l| run_names(design, &l.runs).join(" + "))
         .collect();
     let faces: Vec<Face> = seam.layers.iter().map(|l| l.face).collect();
     let mut widths: Vec<String> = seam.layers.iter().map(|l| length(l.allowance_mm)).collect();
@@ -147,10 +175,10 @@ fn rounded(value: f64) -> String {
     format!("{value:.0} mm")
 }
 
-fn target(letters: &BTreeMap<String, String>, on: &Target) -> String {
+fn target(design: &Design, letters: &BTreeMap<String, String>, on: &Target) -> String {
     match on {
         Target::Seam { seam } => format!("seam {} ({seam})", letters[seam]),
-        Target::Edge { piece, edge } => format!("{piece}.{edge}"),
+        Target::Edges { edges } => edge_names(design, edges).join(" + "),
         Target::Piece { piece } => piece.clone(),
     }
 }
@@ -167,23 +195,34 @@ pub fn instructions(design: &Design) -> Vec<String> {
         Operation::Turn { through } => {
             format!(
                 "Turn the work right side out through {}",
-                target(&letters, through)
+                target(design, &letters, through)
             )
         }
-        Operation::Press { target: on } => format!("Press {}", target(&letters, on)),
-        Operation::Topstitch { target: on } => format!("Topstitch {}", target(&letters, on)),
+        Operation::Press { target: on } => format!("Press {}", target(design, &letters, on)),
+        Operation::Topstitch { target: on } => {
+            format!("Topstitch {}", target(design, &letters, on))
+        }
         Operation::Fuse { piece, onto } => format!("Fuse {piece} to the wrong side of {onto}"),
-        Operation::Finish { piece, edge } => match design.pieces[piece].finishes.get(edge) {
-            Some(Finish::Hem { depth_mm, folds }) => {
-                format!(
-                    "Hem {piece}.{edge}: fold {} to the wrong side, {folds} times, and stitch",
+        Operation::Finish { edges } => {
+            let name = edge_names(design, edges).join(" + ");
+            let finish = |e: &EdgeName| design.pieces[&e.piece].finishes.get(&e.edge);
+            match edges.first().and_then(finish) {
+                Some(Finish::Hem { depth_mm, folds }) => format!(
+                    "Hem {name}: fold {} to the wrong side, {folds} times, and stitch",
                     length(*depth_mm)
-                )
+                ),
+                Some(Finish::Serged { .. }) => format!("Serge {name}"),
+                Some(Finish::Bound) => {
+                    let shape = |e: &EdgeName| {
+                        let panel = design.panel_of(&e.piece)?;
+                        EdgeShape::new(panel, panel.edges.get(&e.edge)?)
+                    };
+                    let total = edges.iter().filter_map(shape).map(|s| s.length_mm).sum();
+                    format!("Bind {name}, which is {} long", rounded(total))
+                }
+                _ => format!("Leave {name} as cut"),
             }
-            Some(Finish::Serged { .. }) => format!("Serge {piece}.{edge}"),
-            Some(Finish::Bound) => format!("Bind {piece}.{edge}"),
-            _ => format!("Leave {piece}.{edge} as cut"),
-        },
+        }
         _ => String::new(),
     };
     let line = |(operation, note): (&Operation, &Option<String>)| {

@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
-use seamwright_kernel::{EdgeShape, corner_angles};
+use seamwright_kernel::{DartPlan, DartTip, EdgeShape, corner_angles, insert_darts, unfold};
 use seamwright_model::{
-    Construction, Curve, Design, Edge, EdgeRun, Face, Finish, Kind, Layer, Material, Operation,
-    Origin, Panel, Piece, Point, Quantity, Relation, Requirement, Seam, SeamKind, SourceSpan,
-    Sourced, Target, Unknown, WarpWeft,
+    Construction, Curve, Dart, Design, Edge, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
+    Material, Operation, Origin, Panel, Piece, Point, Quantity, Relation, Requirement, Seam,
+    SeamKind, SourceSpan, Sourced, Target, Unknown, WarpWeft,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -25,7 +25,10 @@ use starlark::values::tuple::UnpackTuple;
 use starlark::values::{Heap, UnpackValue, Value};
 
 use crate::draft::Draft;
-use crate::item::{EdgeRef, Item, ItemValue, PathShape, RESERVED_EDGE_NAMES, Shape};
+use crate::item::{
+    EdgePart, EdgeRef, Item, ItemValue, PathShape, PieceRef, Place, RESERVED_EDGE_NAMES, Shape,
+    dart_seam,
+};
 use crate::number::{Dimension, Number};
 use crate::source_span;
 
@@ -92,7 +95,7 @@ fn one_or_many(value: Value<'_>) -> Vec<Value<'_>> {
 }
 
 /// Edges of pieces, from one edge or a list of them.
-fn piece_edges(value: Value<'_>) -> anyhow::Result<Vec<(String, EdgeRef)>> {
+fn piece_edges(value: Value<'_>) -> anyhow::Result<Vec<(PieceRef, EdgeRef)>> {
     let mut out = Vec::new();
     for value in one_or_many(value) {
         let item = ItemValue::of(value).ok_or_else(|| wrong(value, "an edge of a piece"))?;
@@ -103,7 +106,7 @@ fn piece_edges(value: Value<'_>) -> anyhow::Result<Vec<(String, EdgeRef)>> {
             bail!(
                 "{}.{} is an edge of a panel. Use the same edge of a piece() cut from it",
                 edge.panel,
-                edge.edge
+                edge.name
             );
         };
         out.push((piece.clone(), edge.clone()));
@@ -111,14 +114,20 @@ fn piece_edges(value: Value<'_>) -> anyhow::Result<Vec<(String, EdgeRef)>> {
     Ok(out)
 }
 
-fn runs(value: Value<'_>) -> anyhow::Result<Vec<EdgeRun>> {
-    let run = |(piece, e): (String, EdgeRef)| EdgeRun {
-        piece,
-        edge: e.edge,
-        start: e.start,
-        end: e.end,
+fn edge_refs(value: Value<'_>) -> anyhow::Result<Vec<EdgeRef>> {
+    Ok(piece_edges(value)?.into_iter().map(|(_, e)| e).collect())
+}
+
+/// Every part of some edges, by name.
+fn whole_edges(value: Value<'_>) -> anyhow::Result<Vec<EdgeName>> {
+    let names = |(piece, edge): (PieceRef, EdgeRef)| {
+        let name = move |part: EdgePart| EdgeName {
+            piece: piece.name.clone(),
+            edge: part.edge,
+        };
+        edge.parts.into_iter().map(name)
     };
-    Ok(piece_edges(value)?.into_iter().map(run).collect())
+    Ok(piece_edges(value)?.into_iter().flat_map(names).collect())
 }
 
 fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
@@ -134,16 +143,14 @@ fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
 fn target(value: Value<'_>) -> anyhow::Result<Target> {
     if let Some(item) = ItemValue::of(value) {
         match &*item {
-            Item::Piece { name, .. } => {
+            Item::Piece { piece, .. } => {
                 return Ok(Target::Piece {
-                    piece: name.clone(),
+                    piece: piece.name.clone(),
                 });
             }
             Item::Edge(_) => {
-                let (piece, edge) = piece_edges(value)?.remove(0);
-                return Ok(Target::Edge {
-                    piece,
-                    edge: edge.edge,
+                return Ok(Target::Edges {
+                    edges: whole_edges(value)?,
                 });
             }
             _ => {}
@@ -297,12 +304,14 @@ fn add_finishes(
     edges: Value<'_>,
     finish: Finish,
 ) -> anyhow::Result<NoneType> {
-    for (piece, edge) in piece_edges(edges)? {
+    for EdgeName { piece, edge } in whole_edges(edges)? {
         edit(eval, |design, _| {
             let finishes = design.pieces.get_mut(&piece).map(|p| &mut p.finishes);
             let finishes = finishes.with_context(|| format!("there is no piece \"{piece}\""))?;
-            if finishes.insert(edge.edge.clone(), finish).is_some() {
-                bail!("{piece}.{} already has a finish", edge.edge);
+            if finishes.insert(edge.clone(), finish).is_some() {
+                bail!(
+                    "{piece}.{edge} already has a finish. An edge has one, wherever no seam covers it: split the edge at a point for two"
+                );
             }
             Ok(())
         })?;
@@ -310,29 +319,101 @@ fn add_finishes(
     Ok(NoneType)
 }
 
-fn layer_of(
-    value: Value<'_>,
-    default_face: Face,
-    default_allowance: Option<f64>,
-) -> anyhow::Result<Layer> {
-    let (runs, face, ease, own_allowance) = match ItemValue::of(value).as_deref() {
-        Some(Item::Layer {
-            runs,
-            face,
+/// The parts of an edge in the order in which a layer of a seam passes them.
+fn runs(edge: EdgeRef, is_reversed: impl Fn(bool) -> bool) -> Vec<EdgeRun> {
+    let Some(piece) = edge.piece else {
+        return Vec::new();
+    };
+    let run = |part: EdgePart| EdgeRun {
+        piece: piece.name.clone(),
+        edge: part.edge,
+        start: part.start,
+        end: part.end,
+    };
+    let mut runs: Vec<EdgeRun> = edge.parts.into_iter().map(run).collect();
+    if is_reversed(piece.mirrored) {
+        runs.reverse();
+    }
+    runs
+}
+
+/// A layer as an author wrote it, with its edges in the order given.
+struct WrittenLayer {
+    edges: Vec<EdgeRef>,
+    face: Face,
+    ease: f64,
+    allowance_mm: f64,
+}
+
+impl WrittenLayer {
+    fn new(
+        value: Value<'_>,
+        index: usize,
+        kind: SeamKind,
+        default_allowance: Option<f64>,
+    ) -> anyhow::Result<Self> {
+        let (edges, face, ease, own_allowance) = match ItemValue::of(value).as_deref() {
+            Some(Item::Layer {
+                edges,
+                face,
+                ease,
+                allowance_mm,
+            }) => (edges.clone(), *face, *ease, *allowance_mm),
+            _ => (edge_refs(value)?, None, 0.0, None),
+        };
+        let allowance_mm = own_allowance
+            .or(default_allowance)
+            .context("give the seam an allowance, such as allowance = 10 * mm")?;
+        Ok(Self {
+            edges,
+            // Right sides together, unless the author says otherwise. A lapped seam is sewn from
+            // the right side, with every layer facing up.
+            face: face.unwrap_or(match (index, kind) {
+                (0, _) | (_, SeamKind::Lapped) => Face::Up,
+                _ => Face::Down,
+            }),
             ease,
             allowance_mm,
-        }) => (runs.clone(), *face, *ease, *allowance_mm),
-        _ => (runs(value)?, None, 0.0, None),
-    };
-    let allowance_mm = own_allowance
-        .or(default_allowance)
-        .context("give the seam an allowance, such as allowance = 10 * mm")?;
-    Ok(Layer {
-        runs,
-        face: face.unwrap_or(default_face),
-        ease_ratio: 1.0 + ease,
-        allowance_mm,
-    })
+        })
+    }
+
+    /// How many neighbors in the list share a corner where the seam goes from one to the next.
+    /// `backward` is for a seam that is listed from its other end.
+    fn joined(&self, design: &Design, index: usize, kind: SeamKind, backward: bool) -> usize {
+        let ends = |edge: &EdgeRef| -> Option<[String; 2]> {
+            let piece = edge.piece.as_ref()?;
+            let edges = &design.panels.get(&edge.panel)?.edges;
+            let (first, last) = (edge.parts.first()?, edge.parts.last()?);
+            let ends = [
+                edges.get(&first.edge)?.from.clone(),
+                edges.get(&last.edge)?.to.clone(),
+            ];
+            let is_reversed = kind.reverses(index, self.face, piece.mirrored) != backward;
+            let [from, to] = ends;
+            Some(if is_reversed { [to, from] } else { [from, to] })
+        };
+        let is_joined = |pair: &&[EdgeRef]| {
+            let piece = |edge: &EdgeRef| edge.piece.as_ref().map(|p| p.name.clone());
+            let corners = (ends(&pair[0]), ends(&pair[1]));
+            piece(&pair[0]) == piece(&pair[1])
+                && matches!(corners, (Some([_, end]), Some([start, _])) if end == start)
+        };
+        self.edges.windows(2).filter(is_joined).count()
+    }
+
+    fn into_layer(self, index: usize, kind: SeamKind) -> Layer {
+        let is_reversed = |mirrored| kind.reverses(index, self.face, mirrored);
+        Layer {
+            runs: self
+                .edges
+                .into_iter()
+                .flat_map(|e| runs(e, is_reversed))
+                .collect(),
+            face: self.face,
+            ease_ratio: 1.0 + self.ease,
+            allowance_mm: self.allowance_mm,
+        }
+    }
 }
 
 /// A circular arc as one cubic, which is within 0.03 percent of the radius up to a quarter turn.
@@ -361,6 +442,66 @@ fn arc_curve(from: Point, to: Point, radius_mm: f64) -> anyhow::Result<Curve> {
             y_mm: to.y_mm - end.1,
         },
     })
+}
+
+/// What a design file can ask about a panel that is ready.
+fn shape_of(panel: &Panel) -> Shape {
+    let length = |name: &String| {
+        // An edge to an unknown point is reported by the structure check, with a better message.
+        let shape = panel.edges.get(name).and_then(|e| EdgeShape::new(panel, e));
+        (name.clone(), shape.map_or(0.0, |s| s.length_mm))
+    };
+    let points = panel.points.iter();
+    Shape {
+        edges: panel.outline.iter().map(length).collect(),
+        chains: panel.chains.clone(),
+        darts: panel.darts.keys().cloned().collect(),
+        corners: corner_angles(panel),
+        points: points.map(|(n, p)| (n.clone(), (p.x_mm, p.y_mm))).collect(),
+    }
+}
+
+fn dart_plan(panel: &Panel, name: String, value: Value<'_>) -> anyhow::Result<DartPlan> {
+    let item = ItemValue::of(value);
+    let Some(Item::Dart {
+        edge,
+        at,
+        width_mm,
+        tip,
+    }) = item.as_deref()
+    else {
+        return Err(wrong(value, "a dart()")).with_context(|| format!("in dart \"{name}\""));
+    };
+    let at = match at {
+        Place::Fraction(share) => *share,
+        Place::Millimeters(mm) => {
+            let shape = panel.edges.get(edge).and_then(|e| EdgeShape::new(panel, e));
+            shape.map_or(0.5, |s| mm / s.length_mm)
+        }
+    };
+    Ok(DartPlan {
+        name,
+        edge: edge.clone(),
+        at,
+        width_mm: *width_mm,
+        tip: *tip,
+    })
+}
+
+/// The seam between the legs of a dart. The fabric outside the legs is folded and stays, so there
+/// is no allowance.
+fn sewn_shut(piece: &str, legs: &[String; 2]) -> Seam {
+    let layer = |leg: &String, face| Layer {
+        runs: vec![EdgeRun::whole(piece, leg)],
+        face,
+        ease_ratio: 1.0,
+        allowance_mm: 0.0,
+    };
+    Seam {
+        kind: SeamKind::Dart,
+        layers: vec![layer(&legs[0], Face::Up), layer(&legs[1], Face::Down)],
+        opening: None,
+    }
 }
 
 fn sin_cos_input(angle: Value<'_>) -> anyhow::Result<f64> {
@@ -510,6 +651,36 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         }))
     }
 
+    /// A wedge on an edge that is sewn shut, for a panel's `darts`.
+    fn dart<'v>(
+        edge: String,
+        #[starlark(require = named)] at: Value<'v>,
+        #[starlark(require = named)] width: Value<'v>,
+        #[starlark(require = named)] depth: Option<Value<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] tip: NoneOr<Pair<'v>>,
+    ) -> anyhow::Result<ItemValue> {
+        let positive = |value, what: &str| match length(value, what)? {
+            mm if mm > 0.0 => Ok(mm),
+            mm => bail!("{what} is {mm} mm, but has to be more than 0"),
+        };
+        let at = match Number::read(at)? {
+            n if n.dimension == Dimension::LENGTH => Place::Millimeters(n.value),
+            _ => Place::Fraction(Number::expect(at, Dimension::NONE, "at")?),
+        };
+        let tip = match (depth.filter(|v| !v.is_none()), tip.into_option()) {
+            (Some(depth), None) => DartTip::Deep(positive(depth, "the depth of a dart")?),
+            (None, Some(tip)) => DartTip::At(point(tip, "the tip of a dart")?),
+            _ => bail!("give a dart either a depth or a tip"),
+        };
+        let width_mm = positive(width, "the width of a dart")?;
+        Ok(ItemValue::new(Item::Dart {
+            edge,
+            at,
+            width_mm,
+            tip,
+        }))
+    }
+
     /// Part of a circle, up to a quarter of it.
     fn arc<'v>(
         from: String,
@@ -528,6 +699,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] edges: UnpackDictEntries<String, Value<'v>>,
         #[starlark(require = named, default = UnpackDictEntries::default())]
         marks: UnpackDictEntries<String, Value<'v>>,
+        #[starlark(require = named, default = UnpackDictEntries::default())]
+        darts: UnpackDictEntries<String, Value<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] fold: NoneOr<&str>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let item = ItemValue::of(fabric);
@@ -540,12 +714,14 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             edges: BTreeMap::new(),
             outline: Vec::new(),
             marks: BTreeMap::new(),
+            darts: BTreeMap::new(),
+            fold_x_mm: None,
+            chains: BTreeMap::new(),
         };
         for (key, value) in points.entries {
             let at = point(value, &format!("point \"{key}\""))?;
             panel.points.insert(key, at);
         }
-        let mut lengths = Vec::new();
         for (key, value) in edges.entries {
             if RESERVED_EDGE_NAMES.contains(&key.as_str()) {
                 bail!(
@@ -573,9 +749,6 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 to: to.clone(),
                 curve,
             };
-            // An edge to an unknown point is reported by the structure check, with a better message.
-            let length_mm = EdgeShape::new(&panel, &edge).map_or(0.0, |s| s.length_mm);
-            lengths.push((key.clone(), length_mm));
             panel.outline.push(key.clone());
             panel.edges.insert(key, edge);
         }
@@ -602,15 +775,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             };
             panel.marks.insert(key, mark);
         }
-        let shape = Arc::new(Shape {
-            edges: lengths,
-            corners: corner_angles(&panel),
-            points: panel
-                .points
-                .iter()
-                .map(|(n, p)| (n.clone(), (p.x_mm, p.y_mm)))
-                .collect(),
-        });
+        let plans = darts.entries.into_iter();
+        let plans: Vec<DartPlan> = plans
+            .map(|(key, value)| dart_plan(&panel, key, value))
+            .collect::<anyhow::Result<_>>()?;
+        insert_darts(&mut panel, &plans).map_err(anyhow::Error::msg)?;
+        if let Some(edge) = fold.into_option() {
+            panel = unfold(&panel, edge).map_err(anyhow::Error::msg)?;
+        }
+        let shape = Arc::new(shape_of(&panel));
         edit(eval, |design, at| {
             insert(&mut design.panels, "panel", name, panel)?;
             design.set_source(Kind::Panel, name, at);
@@ -638,9 +811,18 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 finishes: BTreeMap::new(),
             };
             insert(&mut design.pieces, "piece", name, piece)?;
-            design.set_source(Kind::Piece, name, at);
+            design.set_source(Kind::Piece, name, at.clone());
+            let darts = design.panels.get(panel).map(|p| p.darts.clone());
+            for (dart, Dart { legs, .. }) in darts.unwrap_or_default() {
+                let seam = dart_seam(name, &dart);
+                insert(&mut design.seams, "seam", &seam, sewn_shut(name, &legs))?;
+                design.set_source(Kind::Seam, &seam, at.clone());
+            }
             Ok(ItemValue::new(Item::Piece {
-                name: name.to_owned(),
+                piece: PieceRef {
+                    name: name.to_owned(),
+                    mirrored,
+                },
                 panel: panel.clone(),
                 shape: Arc::clone(shape),
             }))
@@ -655,7 +837,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] allowance: Option<Value<'v>>,
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::new(Item::Layer {
-            runs: runs(edges)?,
+            edges: edge_refs(edges)?,
             face: match face {
                 None => None,
                 Some("up") => Some(Face::Up),
@@ -686,26 +868,45 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 "kind is \"{other}\", but has to be plain, french, flat_felled, lapped, or bound"
             ),
         };
-        // Right sides together, unless the author says otherwise. A lapped seam is sewn from the
-        // right side, with every layer facing up.
-        let default_face = |index: usize| match (index, kind) {
-            (0, _) | (_, SeamKind::Lapped) => Face::Up,
-            _ => Face::Down,
-        };
-        let layers: anyhow::Result<Vec<_>> = layers
+        let written: anyhow::Result<Vec<WrittenLayer>> = layers
             .items
             .into_iter()
             .enumerate()
-            .map(|(i, value)| layer_of(value, default_face(i), default_allowance))
+            .map(|(i, value)| WrittenLayer::new(value, i, kind, default_allowance))
             .collect();
+        let mut written = written.with_context(|| format!("in seam \"{name}\""))?;
         let fraction = |v| Number::expect(v, Dimension::NONE, "an end of the opening");
+        let mut opening = match opening.into_option() {
+            Some((start, end)) => Some((fraction(start)?, fraction(end)?)),
+            None => None,
+        };
+        if opening.is_some_and(|(start, end)| start <= 0.0 && end >= 1.0) {
+            bail!(
+                "the opening of seam \"{name}\" is the whole seam, which leaves nothing to sew. Give the edges a finish instead"
+            );
+        }
+        edit(eval, |design, _| {
+            // A seam is the same from either end. The model has it in the direction of the first
+            // layer's outline.
+            let joined = |backward| -> usize {
+                let layers = written.iter().enumerate();
+                layers
+                    .map(|(i, layer)| layer.joined(design, i, kind, backward))
+                    .sum()
+            };
+            if joined(true) > joined(false) {
+                for layer in &mut written {
+                    layer.edges.reverse();
+                }
+                opening = opening.map(|(start, end)| (1.0 - end, 1.0 - start));
+            }
+            Ok(())
+        })?;
+        let layers = written.into_iter().enumerate();
         let seam = Seam {
             kind,
-            layers: layers.with_context(|| format!("in seam \"{name}\""))?,
-            opening: match opening.into_option() {
-                Some((start, end)) => Some((fraction(start)?, fraction(end)?)),
-                None => None,
-            },
+            layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
+            opening,
         };
         edit(eval, |design, at| {
             insert(&mut design.seams, "seam", name, seam)?;
@@ -811,9 +1012,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] note: Option<String>,
     ) -> anyhow::Result<ItemValue> {
         match target(edge)? {
-            Target::Edge { piece, edge } => {
-                Ok(ItemValue::step(Operation::Finish { piece, edge }, note))
-            }
+            Target::Edges { edges } => Ok(ItemValue::step(Operation::Finish { edges }, note)),
             _ => Err(wrong(edge, "one edge of a piece")),
         }
     }
@@ -953,7 +1152,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         let mut total = 0.0;
         for value in one_or_many(edges) {
             match ItemValue::of(value).as_deref() {
-                Some(Item::Edge(edge)) => total += edge.length_mm,
+                Some(Item::Edge(edge)) => total += edge.length_mm(),
                 _ => return Err(wrong(value, "an edge")),
             }
         }

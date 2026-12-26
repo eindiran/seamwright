@@ -4,12 +4,14 @@
     reason = "starlark's ProvidesStaticType derive writes an unsafe impl, and nothing here adds one"
 )]
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use allocative::Allocative;
 use anyhow::anyhow;
-use seamwright_model::{Curve, EdgeRun, Face, Operation, Origin, Step};
+use seamwright_kernel::DartTip;
+use seamwright_model::{Curve, Face, Operation, Origin, Step};
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
 use starlark::starlark_module;
@@ -20,19 +22,86 @@ use crate::number::{Dimension, Number};
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
-pub(crate) const RESERVED_EDGE_NAMES: [&str; 6] =
-    ["name", "length", "part", "edge", "corner", "distance"];
+pub(crate) const RESERVED_EDGE_NAMES: [&str; 7] = [
+    "name", "length", "part", "edge", "corner", "distance", "darts",
+];
+
+/// A piece that is cut from a panel.
+#[derive(Debug, Clone)]
+pub(crate) struct PieceRef {
+    pub name: String,
+    pub mirrored: bool,
+}
 
 /// An edge of a panel, or of one piece cut from it.
 #[derive(Debug, Clone)]
 pub(crate) struct EdgeRef {
     pub panel: String,
-    pub piece: Option<String>,
+    pub piece: Option<PieceRef>,
+    pub name: String,
+    /// In outline order. There are several where darts or a fold have split the edge.
+    pub parts: Vec<EdgePart>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct EdgePart {
     pub edge: String,
+    /// As fractions of the edge.
     pub start: f64,
     pub end: f64,
     /// Of the part between `start` and `end`.
     pub length_mm: f64,
+}
+
+impl EdgeRef {
+    pub fn length_mm(&self) -> f64 {
+        self.parts.iter().map(|p| p.length_mm).sum()
+    }
+
+    /// The part between two fractions of the length. Fractions outside 0 to 1 stay, for the
+    /// structure check to report.
+    fn between(&self, start: f64, end: f64) -> Self {
+        /// Shorter than anything that is sewn. Rounding would leave such slivers.
+        const SLIVER_MM: f64 = 1e-6;
+        let cut = |part: &EdgePart, low: f64, high: f64| {
+            let whole = part.end - part.start;
+            EdgePart {
+                edge: part.edge.clone(),
+                start: part.start + low * whole,
+                end: part.start + high * whole,
+                length_mm: part.length_mm * (high - low),
+            }
+        };
+        let parts = if let [only] = &self.parts[..] {
+            vec![cut(only, start, end)]
+        } else {
+            let (total, last) = (self.length_mm(), self.parts.len() - 1);
+            let mut walked = 0.0;
+            let mut parts = Vec::new();
+            for (i, part) in self.parts.iter().enumerate() {
+                let share = |fraction: f64| (fraction * total - walked) / part.length_mm;
+                let low = if i == 0 {
+                    share(start)
+                } else {
+                    share(start).max(0.0)
+                };
+                let high = if i == last {
+                    share(end)
+                } else {
+                    share(end).min(1.0)
+                };
+                walked += part.length_mm;
+                if (high - low) * part.length_mm > SLIVER_MM {
+                    parts.push(cut(part, low, high));
+                }
+            }
+            parts
+        };
+        Self {
+            parts,
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,11 +114,21 @@ pub(crate) enum PathShape {
     },
 }
 
+/// A place on an edge, from its first point.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Place {
+    Fraction(f64),
+    Millimeters(f64),
+}
+
 /// What a design file can ask a panel about.
 #[derive(Debug, Default)]
 pub(crate) struct Shape {
     /// Edge names with their lengths in millimeters.
     pub edges: Vec<(String, f64)>,
+    /// Names for edges that darts or a fold have split, with their parts.
+    pub chains: BTreeMap<String, Vec<String>>,
+    pub darts: Vec<String>,
     /// Point names with the angle inside the panel, in degrees.
     pub corners: Vec<(String, f64)>,
     /// Point names with x and y in millimeters.
@@ -64,7 +143,7 @@ pub(crate) enum Item {
         shape: Arc<Shape>,
     },
     Piece {
-        name: String,
+        piece: PieceRef,
         panel: String,
         shape: Arc<Shape>,
     },
@@ -76,8 +155,15 @@ pub(crate) enum Item {
         to: String,
         shape: PathShape,
     },
+    /// A dart of a panel that is being made.
+    Dart {
+        edge: String,
+        at: Place,
+        width_mm: f64,
+        tip: DartTip,
+    },
     Layer {
-        runs: Vec<EdgeRun>,
+        edges: Vec<EdgeRef>,
         face: Option<Face>,
         ease: f64,
         allowance_mm: Option<f64>,
@@ -89,6 +175,11 @@ pub(crate) enum Item {
         values: Vec<Number>,
         origin: Origin,
     },
+}
+
+/// The name of the seam that sews a dart shut.
+pub(crate) fn dart_seam(piece: &str, dart: &str) -> String {
+    format!("{piece}.{dart}")
 }
 
 #[derive(Debug, Clone, ProvidesStaticType, NoSerialize, Allocative)]
@@ -111,17 +202,32 @@ impl ItemValue {
     fn edge(&self, edge: &str) -> Option<Self> {
         let (panel, piece, shape) = match &*self.0 {
             Item::Panel { name, shape } => (name, None, shape),
-            Item::Piece { name, panel, shape } => (panel, Some(name.clone()), shape),
+            Item::Piece {
+                piece,
+                panel,
+                shape,
+            } => (panel, Some(piece.clone()), shape),
             _ => return None,
         };
-        let (_, length_mm) = shape.edges.iter().find(|(name, _)| name == edge)?;
+        let part = |edge: &String| {
+            let (_, length_mm) = shape.edges.iter().find(|(name, _)| name == edge)?;
+            Some(EdgePart {
+                edge: edge.clone(),
+                start: 0.0,
+                end: 1.0,
+                length_mm: *length_mm,
+            })
+        };
+        let name = edge.to_owned();
+        let parts: Option<Vec<EdgePart>> = match shape.chains.get(edge) {
+            Some(chain) => chain.iter().map(part).collect(),
+            None => part(&name).map(|p| vec![p]),
+        };
         Some(Self::new(Item::Edge(EdgeRef {
             panel: panel.clone(),
             piece,
-            edge: edge.to_owned(),
-            start: 0.0,
-            end: 1.0,
-            length_mm: *length_mm,
+            name,
+            parts: parts?,
         })))
     }
 }
@@ -131,13 +237,14 @@ impl fmt::Display for ItemValue {
         match &*self.0 {
             Item::Material(name) => write!(f, "material \"{name}\""),
             Item::Panel { name, .. } => write!(f, "panel \"{name}\""),
-            Item::Piece { name, .. } => write!(f, "piece \"{name}\""),
+            Item::Piece { piece, .. } => write!(f, "piece \"{}\"", piece.name),
             Item::Edge(e) => write!(
                 f,
                 "edge {}.{}",
-                e.piece.as_ref().unwrap_or(&e.panel),
-                e.edge
+                e.piece.as_ref().map_or(&e.panel, |p| &p.name),
+                e.name
             ),
+            Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),
             Item::Path { from, to, .. } => write!(f, "line from \"{from}\" to \"{to}\""),
             Item::Layer { .. } => write!(f, "a seam layer"),
@@ -146,6 +253,15 @@ impl fmt::Display for ItemValue {
             Item::Sourced { .. } => write!(f, "a sourced number"),
         }
     }
+}
+
+/// Darts and folds make names that the author did not write, so the error lists them.
+fn no_point(item: &ItemValue, shape: &Shape, name: &str) -> anyhow::Error {
+    let known: Vec<&str> = shape.points.iter().map(|(n, _)| n.as_str()).collect();
+    anyhow!(
+        "{item} has no point \"{name}\". Its points are {}",
+        known.join(", ")
+    )
 }
 
 #[starlark_module]
@@ -164,7 +280,7 @@ fn methods(builder: &mut MethodsBuilder) {
             ));
         };
         let found = shape.corners.iter().find(|(name, _)| name == point);
-        let (_, angle) = found.ok_or_else(|| anyhow!("{this} has no corner \"{point}\""))?;
+        let (_, angle) = found.ok_or_else(|| no_point(this, shape, point))?;
         Ok(Number::new(*angle, Dimension::ANGLE))
     }
 
@@ -179,7 +295,7 @@ fn methods(builder: &mut MethodsBuilder) {
             let found = shape.points.iter().find(|(known, _)| known == name);
             found
                 .map(|(_, at)| *at)
-                .ok_or_else(|| anyhow!("{this} has no point \"{name}\""))
+                .ok_or_else(|| no_point(this, shape, name))
         };
         let ((ax, ay), (bx, by)) = (point(a)?, point(b)?);
         Ok(Number::new((bx - ax).hypot(by - ay), Dimension::LENGTH))
@@ -192,13 +308,7 @@ fn methods(builder: &mut MethodsBuilder) {
         };
         let start = Number::expect(start, Dimension::NONE, "the start of the part")?;
         let end = Number::expect(end, Dimension::NONE, "the end of the part")?;
-        let whole = edge.end - edge.start;
-        Ok(ItemValue::new(Item::Edge(EdgeRef {
-            start: edge.start + start * whole,
-            end: edge.start + end * whole,
-            length_mm: edge.length_mm * (end - start),
-            ..edge.clone()
-        })))
+        Ok(ItemValue::new(Item::Edge(edge.between(start, end))))
     }
 }
 
@@ -214,12 +324,20 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (
                 Item::Material(name)
                 | Item::Panel { name, .. }
-                | Item::Piece { name, .. }
+                | Item::Piece {
+                    piece: PieceRef { name, .. },
+                    ..
+                }
                 | Item::Seam(name),
                 "name",
             ) => Some(heap.alloc(name.as_str())),
+            (Item::Piece { piece, shape, .. }, "darts") => {
+                let seam = |dart: &String| Self::new(Item::Seam(dart_seam(&piece.name, dart)));
+                let seams: Vec<Self> = shape.darts.iter().map(seam).collect();
+                Some(heap.alloc(seams))
+            }
             (Item::Edge(edge), "length") => {
-                Some(heap.alloc(Number::new(edge.length_mm, Dimension::LENGTH)))
+                Some(heap.alloc(Number::new(edge.length_mm(), Dimension::LENGTH)))
             }
             _ => self.edge(attribute).map(|edge| heap.alloc(edge)),
         }
@@ -228,7 +346,8 @@ impl<'v> StarlarkValue<'v> for ItemValue {
     fn dir_attr(&self) -> Vec<String> {
         match &*self.0 {
             Item::Panel { shape, .. } | Item::Piece { shape, .. } => {
-                let names = shape.edges.iter().map(|(name, _)| name.clone());
+                let names = shape.edges.iter().map(|(name, _)| name);
+                let names = names.chain(shape.chains.keys()).cloned();
                 names.chain(["name".to_owned()]).collect()
             }
             Item::Edge(_) => vec!["length".to_owned()],

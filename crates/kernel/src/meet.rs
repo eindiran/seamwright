@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use kurbo::Point;
 use seamwright_model::{Code, Design, Diagnostic, Kind, Panel, Seam};
 
+use crate::cut::bounds;
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
 
 /// A place on an edge of a piece, as a fraction of the edge from its first point.
@@ -220,7 +221,7 @@ fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 );
                 found.push(
                     Diagnostic::warning(Code::LooseJoint, message)
-                        .with_help("list the edges in the order in which the seam passes them, with every layer from the same end")
+                        .with_help("list the edges in the order in which the seam passes them, with every layer from the same end. If that is so already, list every layer from the other end")
                         .at(design.source(Kind::Seam, name)),
                 );
             }
@@ -235,38 +236,58 @@ fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
 /// before. Then the other sleeve shows the difference.
 fn uneven_pairs(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
     let mut found = Vec::new();
-    for (name, other) in mirrored_pairs(design) {
-        let meets = |piece: &str| -> Vec<(&str, &Place)> {
-            let ends = all.iter().flat_map(|s| &s.ends);
-            ends.flat_map(|end| {
-                let corners = end
+    let pairs = mirrored_pairs(design);
+    for (name, other) in &pairs {
+        let (here, there) = (
+            corners_met(design, all, name),
+            corners_met(design, all, other),
+        );
+        let targets: BTreeSet<&str> = here.iter().map(|(_, p)| p.piece).collect();
+        let odd = targets.into_iter().find_map(|target| {
+            let partner = pairs.iter().find_map(|(a, b)| match target {
+                t if t == *a => Some(*b),
+                t if t == *b => Some(*a),
+                _ => None,
+            });
+            // Corners that both pieces of the pair have on the target, or on it and its partner.
+            let opposite = partner.unwrap_or(target);
+            let mut both: Vec<(&str, &Place, Vec<Place>)> = Vec::new();
+            for (corner, place) in here.iter().filter(|(_, p)| p.piece == target) {
+                let places = there
                     .iter()
-                    .filter(|p| p.piece == piece)
-                    .filter_map(|p| p.corner(design));
-                corners.flat_map(move |c| {
-                    end.iter()
-                        .filter(move |p| p.piece != piece)
-                        .map(move |p| (c, p))
-                })
-            })
-            .collect()
-        };
-        let (here, there) = (meets(name), meets(other));
-        let odd = here.iter().find_map(|(corner, place)| {
-            let (piece, position) = counterpart(design, place)?;
-            let mut same_corner = there.iter().filter(|(c, _)| c == corner).peekable();
-            same_corner.peek()?;
-            let close =
-                |p: &Place| p.piece == piece && p.position.distance(position) < 5.0 * SAME_PLACE_MM;
-            let mut others = same_corner.clone().filter(|(_, p)| p.piece == piece);
-            let instead = others.clone().next()?;
-            (!others.any(|(_, p)| close(p))).then_some((corner, place, instead.1))
+                    .filter(|(c, p)| c == corner && p.piece == opposite);
+                let places: Vec<Place> = places.map(|(_, p)| p.clone()).collect();
+                if !places.is_empty() {
+                    both.push((*corner, place, places));
+                }
+            }
+            let images = if partner.is_some() {
+                vec![Image::Same]
+            } else if is_symmetric(design.panel_of(target)?) {
+                both.first()
+                    .map_or(Vec::new(), |(_, p, places)| Image::between(p, places))
+            } else {
+                return None;
+            };
+            let miss = |image: &Image| {
+                let off = |(_, p, places): &&(&str, &Place, Vec<Place>)| {
+                    let wanted = image.of(p.position);
+                    !places
+                        .iter()
+                        .any(|q| q.position.distance(wanted) < Image::NEAR_MM)
+                };
+                both.iter().find(off)
+            };
+            if images.iter().any(|image| miss(image).is_none()) {
+                return None;
+            }
+            images.first().map_or(both.first(), miss).cloned()
         });
         if let Some((corner, place, instead)) = odd {
             let message = format!(
                 "\"{name}\" and \"{other}\" are a mirrored pair, but are not sewn in as mirror images: {corner} of the first meets {}, and {corner} of the second meets {}",
                 place.name(design),
-                instead.name(design)
+                instead[0].name(design)
             );
             found.push(
                 Diagnostic::warning(Code::UnevenPair, message)
@@ -276,6 +297,63 @@ fn uneven_pairs(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
         }
     }
     found
+}
+
+/// What each corner of a piece is sewn to.
+fn corners_met<'a>(
+    design: &'a Design,
+    all: &[Stretch<'a>],
+    piece: &str,
+) -> Vec<(&'a str, Place<'a>)> {
+    let mut out = Vec::new();
+    for end in all.iter().flat_map(|s| &s.ends) {
+        let corners = end
+            .iter()
+            .filter(|p| p.piece == piece)
+            .filter_map(|p| p.corner(design));
+        for corner in corners {
+            let others = end.iter().filter(|p| p.piece != piece);
+            out.extend(others.map(|p| (corner, p.clone())));
+        }
+    }
+    out
+}
+
+/// Where the other half of the body is, on the piece that both pieces of a pair are sewn to.
+#[derive(Debug, Clone, Copy)]
+enum Image {
+    /// On the other piece of a pair, at the same place.
+    Same,
+    /// About an upright line at this x.
+    Upright(f64),
+    /// About a level line at this y, on a piece like a waistband that is drawn lengthwise.
+    Level(f64),
+}
+
+impl Image {
+    const NEAR_MM: f64 = 5.0 * SAME_PLACE_MM;
+
+    fn of(self, p: Point) -> Point {
+        match self {
+            Self::Same => p,
+            Self::Upright(x) => Point::new(2.0 * x - p.x, p.y),
+            Self::Level(y) => Point::new(p.x, 2.0 * y - p.y),
+        }
+    }
+
+    /// The mirror lines that bring a place to one of the others. A piece with an overlap at one
+    /// end shows that the line need not be in its middle.
+    fn between(place: &Place, others: &[Place]) -> Vec<Self> {
+        let here = place.position;
+        let lines = |other: &Place| {
+            let (there, middle) = (other.position, here.midpoint(other.position));
+            let upright = (here.y - there.y).abs() < Self::NEAR_MM;
+            let level = (here.x - there.x).abs() < Self::NEAR_MM;
+            let upright = upright.then_some(Self::Upright(middle.x));
+            [upright, level.then_some(Self::Level(middle.y))]
+        };
+        others.iter().flat_map(lines).flatten().collect()
+    }
 }
 
 /// Panels that are cut exactly once as drawn and once turned over.
@@ -289,44 +367,23 @@ fn mirrored_pairs(design: &Design) -> Vec<(&str, &str)> {
     design.panels.keys().filter_map(pair).collect()
 }
 
-/// What lies opposite a place on the other half of the body: the same place on the other piece of
-/// a mirrored pair, or the mirror image on a piece that is the same left and right.
-fn counterpart<'a>(design: &'a Design, place: &Place<'a>) -> Option<(&'a str, Point)> {
-    for (first, second) in mirrored_pairs(design) {
-        if place.piece == first {
-            return Some((second, place.position));
-        }
-        if place.piece == second {
-            return Some((first, place.position));
-        }
-    }
-    let center = axis_of_symmetry(design.panel_of(place.piece)?)?;
-    Some((
-        place.piece,
-        Point::new(2.0 * center - place.position.x, place.position.y),
-    ))
-}
-
-/// The x of a vertical line about which a panel's corners are symmetric.
-fn axis_of_symmetry(panel: &Panel) -> Option<f64> {
+/// True when a panel's corners are the same left and right, or top and bottom.
+fn is_symmetric(panel: &Panel) -> bool {
     let corners: Vec<Point> = panel
         .points
         .values()
         .map(|p| Point::new(p.x_mm, p.y_mm))
         .collect();
-    let low = corners.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-    let high = corners
+    let (low, high) = bounds(&corners);
+    let middle = low.midpoint(high);
+    [Image::Upright(middle.x), Image::Level(middle.y)]
         .iter()
-        .map(|p| p.x)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let mirrored = |p: &Point| Point::new(low + high - p.x, p.y);
-    let has_image = |p: &Point| {
-        corners
-            .iter()
-            .any(|q| q.distance(mirrored(p)) < SAME_PLACE_MM)
-    };
-    corners
-        .iter()
-        .all(has_image)
-        .then(|| f64::midpoint(low, high))
+        .any(|image| {
+            let has_image = |p: &Point| {
+                corners
+                    .iter()
+                    .any(|q| q.distance(image.of(*p)) < SAME_PLACE_MM)
+            };
+            corners.iter().all(has_image)
+        })
 }

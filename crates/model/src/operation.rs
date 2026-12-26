@@ -2,12 +2,18 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeName {
+    pub piece: String,
+    pub edge: String,
+}
+
 /// What an operation works on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Target {
     Seam { seam: String },
-    Edge { piece: String, edge: String },
+    Edges { edges: Vec<EdgeName> },
     Piece { piece: String },
 }
 
@@ -27,10 +33,9 @@ pub enum Operation {
     Turn {
         through: Target,
     },
-    /// Apply the finish that an edge has.
+    /// Apply the finish that each edge has.
     Finish {
-        piece: String,
-        edge: String,
+        edges: Vec<EdgeName>,
     },
     Press {
         target: Target,

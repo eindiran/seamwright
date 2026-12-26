@@ -18,6 +18,7 @@ reads a design takes `--json`.
 | [glasses_case.star](examples/glasses_case.star) | Rounded corners, marks, and a seam of many edges |
 | [cushion.star](examples/cushion.star) | Hems, a seam with three layers, and seams along part of an edge |
 | [top.star](examples/top.star) | A garment with set-in sleeves, and lengths that the solver finds |
+| [skirt.star](examples/skirt.star) | Darts that the solver sizes, and a front that is cut on a fold |
 
 ## Layout
 

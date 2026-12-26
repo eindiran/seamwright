@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
-use seamwright_model::{Code, Design, Diagnostic, Kind, Relation, Requirement, SeamKind};
+use seamwright_model::{Code, Design, Diagnostic, EdgeName, Kind, Relation, Requirement, SeamKind};
 
 use crate::cut::{Cover, CutPattern, cut_patterns, edge_covers, used_materials};
 use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
-use crate::path::{LayerLength, layer_lengths};
+use crate::path::{LayerLength, edge_names, layer_lengths, run_names};
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
 pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
@@ -152,14 +152,10 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                 continue;
             }
             let runs = &seam.layers[layer].runs;
-            let edges: Vec<_> = runs
-                .iter()
-                .map(|r| format!("{}.{}", r.piece, r.edge))
-                .collect();
             let message = format!(
                 "seam \"{name}\": layer {} ({}) is {actual_mm:.1} mm, but layer 1 is {first_mm:.1} mm and calls for {wanted_mm:.1} mm",
                 layer + 1,
-                edges.join(" + "),
+                run_names(design, runs).join(" + "),
             );
             let help = format!(
                 "change a panel by {:.1} mm, or give the layer ease = {:.1} * pct if the difference is meant to be eased in",
@@ -172,13 +168,14 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                     .at(at.clone()),
             );
         }
-        if seam.kind != SeamKind::Bound && seam.layers.iter().any(|l| l.allowance_mm <= 0.0) {
+        let has_none = !matches!(seam.kind, SeamKind::Bound | SeamKind::Dart);
+        if has_none && seam.layers.iter().any(|l| l.allowance_mm <= 0.0) {
             let message = format!(
                 "seam \"{name}\" has a layer without allowance, so it is sewn right at the cut edge"
             );
             found.push(
                 Diagnostic::warning(Code::NoAllowance, message)
-                    .with_help("give the layer an allowance. A dart that is drawn as a cut-out wedge cannot have one: darts are not supported yet")
+                    .with_help("give the layer an allowance. For a dart, give the panel a dart() instead of a cut-out wedge")
                     .at(at),
             );
         }
@@ -193,38 +190,53 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
         let Some(panel) = design.panels.get(&piece.panel) else {
             continue;
         };
+        // Edges with a gap, and its size, and edges whose finish is not used.
+        let mut bare: Vec<(EdgeName, f64)> = Vec::new();
+        let mut unused: Vec<EdgeName> = Vec::new();
         for edge in &panel.outline {
             let Some(shape) = EdgeShape::new(panel, &panel.edges[edge]) else {
                 continue;
             };
+            let this = EdgeName {
+                piece: name.clone(),
+                edge: edge.clone(),
+            };
             let covers = edge_covers(design, name, edge);
-            let bare = covers.iter().filter(|c| c.2 == Cover::Nothing);
-            let bare: f64 = bare
+            let gaps = covers.iter().filter(|c| c.2 == Cover::Nothing);
+            let gap: f64 = gaps
                 .map(|(start, end, _)| (end - start) * shape.length_mm)
                 .sum();
-            if bare > LENGTH_TOLERANCE_MM {
-                let message = format!(
-                    "{bare:.1} mm of {name}.{edge} is in no seam and has no finish, so its allowance is not known"
-                );
-                found.push(
-                    Diagnostic::error(Code::UnfinishedEdge, message)
-                        .with_help("add the edge to a seam, or give it a hem() or finish()")
-                        .at(design.source(Kind::Piece, name)),
-                );
+            if gap > LENGTH_TOLERANCE_MM {
+                bare.push((this.clone(), gap));
             }
             let is_used = covers.iter().any(|c| matches!(c.2, Cover::Finish(_)));
             if piece.finishes.contains_key(edge) && !is_used {
-                let message = format!(
-                    "{name}.{edge} has a finish, but all of it is in seams, so nothing is cut for the finish"
-                );
-                found.push(
-                    Diagnostic::error(Code::UnusedFinish, message)
-                        .with_help(
-                            "drop the finish, or leave a part() of the edge out of the seams",
-                        )
-                        .at(design.source(Kind::Piece, name)),
-                );
+                unused.push(this);
             }
+        }
+        let at = design.source(Kind::Piece, name);
+        if !bare.is_empty() {
+            let gap: f64 = bare.iter().map(|(_, gap)| gap).sum();
+            let edges: Vec<EdgeName> = bare.into_iter().map(|(edge, _)| edge).collect();
+            let message = format!(
+                "{gap:.1} mm of {} is in no seam and has no finish, so its allowance is not known",
+                edge_names(design, &edges).join(" + ")
+            );
+            found.push(
+                Diagnostic::error(Code::UnfinishedEdge, message)
+                    .with_help("add the edge to a seam, or give it a hem() or finish()")
+                    .at(at.clone()),
+            );
+        }
+        for edge in edge_names(design, &unused) {
+            let message = format!(
+                "{edge} has a finish, but all of it is in seams, so nothing is cut for the finish"
+            );
+            found.push(
+                Diagnostic::error(Code::UnusedFinish, message)
+                    .with_help("drop the finish, or leave a part() of the edge out of the seams")
+                    .at(at.clone()),
+            );
         }
     }
     let runs: Vec<_> = design
@@ -318,7 +330,7 @@ fn fabric_width(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
             continue;
         };
         for pattern in patterns.iter().filter(|p| p.material == name) {
-            let (needed, _) = pattern.size_mm();
+            let needed = pattern.fabric_width_mm();
             if needed > width.value {
                 let piece = &pattern.pieces[0];
                 let message = format!(

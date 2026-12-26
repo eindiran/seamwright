@@ -21,6 +21,23 @@ pub struct EdgeRun {
     pub end: f64,
 }
 
+impl EdgeRun {
+    #[must_use]
+    pub fn whole(piece: &str, edge: &str) -> Self {
+        Self {
+            piece: piece.to_owned(),
+            edge: edge.to_owned(),
+            start: 0.0,
+            end: 1.0,
+        }
+    }
+
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.start <= 1e-9 && self.end >= 1.0 - 1e-9
+    }
+}
+
 /// Which way a layer's right side points when the seam is sewn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +55,8 @@ pub enum SeamKind {
     FlatFelled,
     Lapped,
     Bound,
+    /// The two legs of a dart. The fabric between them is folded and stays.
+    Dart,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,8 +82,15 @@ impl Seam {
     /// point. The first layer is 0.
     #[must_use]
     pub fn is_reversed(&self, layer: usize, mirrored: bool) -> bool {
-        let is_down = self.layers[layer].face == Face::Down;
-        let is_across = self.kind == SeamKind::Lapped && layer > 0;
-        (is_down != is_across) != mirrored
+        self.kind.reverses(layer, self.layers[layer].face, mirrored)
+    }
+}
+
+impl SeamKind {
+    /// See [`Seam::is_reversed`], for a layer that is not in a seam yet.
+    #[must_use]
+    pub fn reverses(self, layer: usize, face: Face, mirrored: bool) -> bool {
+        let is_across = self == Self::Lapped && layer > 0;
+        ((face == Face::Down) != is_across) != mirrored
     }
 }

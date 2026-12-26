@@ -6,10 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seamwright_model::{Code, Design, Diagnostic, Face, Kind, Operation, Target};
+use seamwright_model::{
+    Code, Design, Diagnostic, EdgeName, Face, Kind, Operation, SeamKind, Target,
+};
 
 use crate::check::open_length;
-use crate::path::paths;
+use crate::path::{edge_names, paths};
 
 /// About the width of a hand. The narrowest gap that work can be pulled through also depends
 /// on its bulk, so this is a rule of thumb.
@@ -94,15 +96,16 @@ impl<'a> Work<'a> {
                 self.sealed(seam)
             }
             Operation::Turn { through } => self.turn(through),
-            Operation::Finish { piece, edge } => {
-                self.finished.insert((piece, edge));
-                if self.design.pieces[piece].finishes.contains_key(edge) {
-                    Vec::new()
-                } else {
-                    vec![out_of_order(format!(
-                        "{piece}.{edge} is worked, but has no finish"
-                    ))]
-                }
+            Operation::Finish { edges } => {
+                self.finished
+                    .extend(edges.iter().map(|e| (e.piece.as_str(), e.edge.as_str())));
+                let has_none =
+                    |e: &&EdgeName| !self.design.pieces[&e.piece].finishes.contains_key(&e.edge);
+                let bare: Vec<EdgeName> = edges.iter().filter(has_none).cloned().collect();
+                let names = edge_names(self.design, &bare).into_iter();
+                names
+                    .map(|n| out_of_order(format!("{n} is worked, but has no finish")))
+                    .collect()
             }
             Operation::Press { target } | Operation::Topstitch { target } => match target {
                 Target::Seam { seam } if !self.sewn.contains(seam.as_str()) => {
@@ -160,7 +163,9 @@ impl<'a> Work<'a> {
         let gap_left = seams
             .clone()
             .any(|(n, s)| s.opening.is_some() && !self.closed.contains(n));
-        let right_sides_in = seams.any(|(_, s)| s.layers.iter().any(|l| l.face == Face::Down));
+        let right_sides_in = seams.any(|(_, s)| {
+            s.kind != SeamKind::Dart && s.layers.iter().any(|l| l.face == Face::Down)
+        });
         let edge_open = work.iter().any(|p| {
             let panel = self.design.panel_of(p);
             panel.is_some_and(|panel| {
@@ -220,17 +225,17 @@ impl<'a> Work<'a> {
                     format!("seam \"{seam}\""),
                 )
             }
-            Target::Edge { piece, edge } => {
-                let gap = open_length(self.design, piece, edge, &self.sewn);
+            Target::Edges { edges } => {
+                let open = |e: &EdgeName| open_length(self.design, &e.piece, &e.edge, &self.sewn);
+                let gap = edges.iter().map(open).sum();
+                let name = edge_names(self.design, edges).join(" + ");
                 if gap < 0.5 {
                     return refuse(
-                        format!(
-                            "the work is turned through {piece}.{edge}, which is already sewn shut"
-                        ),
+                        format!("the work is turned through {name}, which is already sewn shut"),
                         "turn before that seam, or leave an opening in it",
                     );
                 }
-                (piece.as_str(), gap, format!("{piece}.{edge}"))
+                (edges[0].piece.as_str(), gap, name)
             }
             Target::Piece { piece } => {
                 return refuse(
@@ -263,13 +268,23 @@ impl<'a> Work<'a> {
             }
         }
         for (name, piece) in &self.design.pieces {
-            for edge in piece.finishes.keys() {
-                let raw = piece.finishes[edge].is_left_alone();
-                if !raw && !self.finished.contains(&(name.as_str(), edge.as_str())) {
-                    let message = format!("no step works the finish of {name}.{edge}");
-                    let at = self.design.source(Kind::Piece, name);
-                    found.push(Diagnostic::warning(Code::StepOrder, message).at(at));
-                }
+            let is_left = |edge: &&String| {
+                let finish = piece.finishes.get(*edge);
+                finish.is_some_and(|f| !f.is_left_alone())
+                    && !self.finished.contains(&(name.as_str(), edge.as_str()))
+            };
+            let outline = self.design.panels[&piece.panel].outline.iter();
+            let left: Vec<EdgeName> = outline
+                .filter(is_left)
+                .map(|edge| EdgeName {
+                    piece: name.clone(),
+                    edge: edge.clone(),
+                })
+                .collect();
+            for edge in edge_names(self.design, &left) {
+                let message = format!("no step works the finish of {edge}");
+                let at = self.design.source(Kind::Piece, name);
+                found.push(Diagnostic::warning(Code::StepOrder, message).at(at));
             }
         }
         found

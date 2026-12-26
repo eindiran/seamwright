@@ -2,6 +2,7 @@
 
 mod check;
 mod cut;
+mod draft;
 mod meet;
 mod order;
 mod outline;
@@ -11,6 +12,7 @@ mod svd;
 
 pub use check::check;
 pub use cut::{CutPattern, EdgeLabel, Notch, cut_patterns, seam_letters};
+pub use draft::{DartPlan, DartTip, insert_darts, unfold};
 pub use outline::{EdgeShape, corner_angles, signed_area};
-pub use path::{LayerLength, layer_lengths, seam_start};
+pub use path::{LayerLength, edge_names, layer_lengths, run_names, seam_start};
 pub use solve::solve;

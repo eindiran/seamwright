@@ -13,5 +13,8 @@ seamwright-kernel.workspace = true
 seamwright-model.workspace = true
 starlark.workspace = true
 
+[dev-dependencies]
+kurbo.workspace = true
+
 [lints]
 workspace = true

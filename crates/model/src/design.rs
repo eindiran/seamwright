@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Code, Diagnostic, EdgeRun, Material, Operation, Panel, Piece, Quantity, Seam, Solution,
-    SourceSpan, Sourced, Step, Target, Unknown,
+    Code, Diagnostic, EdgeName, EdgeRun, Material, Operation, Panel, Piece, Quantity, Seam,
+    Solution, SourceSpan, Sourced, Step, Target, Unknown,
 };
 
 /// The version of the JSON form of [`Design`]. It changes when a reader has to change.
@@ -209,7 +209,7 @@ impl Design {
     fn step_errors(&self, step: &Step) -> Option<Diagnostic> {
         let target = |target: &Target| match target {
             Target::Seam { seam } => self.seam_error(seam),
-            Target::Edge { piece, edge } => self.edge_error("a step", piece, edge),
+            Target::Edges { edges } => self.edge_errors(edges),
             Target::Piece { piece } => self.piece_error(piece),
         };
         match &step.operation {
@@ -217,12 +217,18 @@ impl Design {
             Operation::Turn { through: on }
             | Operation::Press { target: on }
             | Operation::Topstitch { target: on } => target(on),
-            Operation::Finish { piece, edge } => self.edge_error("a step", piece, edge),
+            Operation::Finish { edges } => self.edge_errors(edges),
             Operation::Fuse { piece, onto } => {
                 self.piece_error(piece).or_else(|| self.piece_error(onto))
             }
             Operation::Manual => None,
         }
+    }
+
+    fn edge_errors(&self, edges: &[EdgeName]) -> Option<Diagnostic> {
+        edges
+            .iter()
+            .find_map(|e| self.edge_error("a step", &e.piece, &e.edge))
     }
 
     fn seam_error(&self, seam: &str) -> Option<Diagnostic> {
@@ -366,6 +372,9 @@ mod tests {
                 .into(),
             outline: sides.map(|(name, ..)| name.into()).into(),
             marks: BTreeMap::new(),
+            darts: BTreeMap::new(),
+            fold_x_mm: None,
+            chains: BTreeMap::new(),
         };
         let canvas = Material {
             construction: Construction::Woven,
@@ -475,9 +484,11 @@ mod tests {
     fn steps_and_finishes_must_name_defined_items() {
         let mut design = two_squares();
         design.steps[0].operation = Operation::Turn {
-            through: Target::Edge {
-                piece: "front".into(),
-                edge: "mouth".into(),
+            through: Target::Edges {
+                edges: vec![EdgeName {
+                    piece: "front".into(),
+                    edge: "mouth".into(),
+                }],
             },
         };
         let hem = Finish::Hem {

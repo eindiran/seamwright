@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Vec2};
-use seamwright_model::{Design, Finish, Operation, Panel, Seam};
+use seamwright_model::{Dart, Design, Finish, Operation, Panel, Seam, SeamKind};
 
-use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line};
+use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line, unit};
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
 
 /// Seams shorter than this get no notch: their ends are enough to match them by.
@@ -43,8 +43,14 @@ pub struct CutPattern {
     pub sewing_line: Vec<Point>,
     pub notches: Vec<Notch>,
     pub labels: Vec<EdgeLabel>,
-    /// Named places and lines inside the shape.
+    /// Named places and lines inside the shape. The tip of a dart has no name.
     pub marks: Vec<(String, Vec<Point>)>,
+    /// The ends of the edge to lay on a fold of the fabric. The shape is then one half of the
+    /// piece, and its lines start and end there.
+    pub fold: Option<[Point; 2]>,
+    /// True for a piece that was drawn as a half on a fold, and is shown whole because its sides
+    /// are not cut and marked alike.
+    pub is_uneven: bool,
 }
 
 impl CutPattern {
@@ -53,6 +59,12 @@ impl CutPattern {
     pub fn size_mm(&self) -> (f64, f64) {
         let (low, high) = bounds(&self.cut_line);
         (high.x - low.x, high.y - low.y)
+    }
+
+    /// The width of the whole piece across the grain.
+    #[must_use]
+    pub fn fabric_width_mm(&self) -> f64 {
+        self.size_mm().0 * if self.fold.is_some() { 2.0 } else { 1.0 }
     }
 }
 
@@ -126,6 +138,10 @@ fn visible_joints(design: &Design, path: &Path) -> Vec<f64> {
 fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>> {
     /// A mark this close to a crossing seam or to an opening would be taken for it.
     const CLEAR_MM: f64 = 15.0;
+    // The legs of a dart are marked at their ends.
+    if seam.kind == SeamKind::Dart {
+        return vec![Vec::new(); paths.len()];
+    }
     let length = paths.first().map_or(0.0, |p| p.length_mm);
     let is_near = |a: f64, b: f64| (a - b).abs() * length < SAME_PLACE_MM;
     let all: Vec<Vec<f64>> = paths.iter().map(Path::joints).collect();
@@ -226,23 +242,120 @@ pub(crate) fn edge_covers(design: &Design, piece: &str, edge: &str) -> Vec<(f64,
     stops.windows(2).map(cover).collect()
 }
 
+/// Where a dart opens on the outline, with the edges on both sides of it.
+struct Mouth<'a> {
+    names: [&'a str; 2],
+    /// The edge that arrives at the dart, and the one that leaves it.
+    shapes: [EdgeShape; 2],
+    ends: [Point; 2],
+    tip: Point,
+}
+
+fn mirrored(p: Point, on: Point, along: Vec2) -> Point {
+    on + along * (2.0 * (p - on).dot(along)) - (p - on)
+}
+
+impl<'a> Mouth<'a> {
+    fn new(panel: &'a Panel, dart: &Dart) -> Option<Self> {
+        let n = panel.outline.len();
+        let at = panel.outline.iter().position(|e| *e == dart.legs[0])?;
+        let names = [at + n - 1, at + 2].map(|i| panel.outline[i % n].as_str());
+        let shape = |edge: &str| EdgeShape::new(panel, panel.edges.get(edge)?);
+        let shapes = [shape(names[0])?, shape(names[1])?];
+        Some(Self {
+            names,
+            ends: [*shapes[0].points.last()?, *shapes[1].points.first()?],
+            tip: shape(&dart.legs[0])?.points[1],
+            shapes,
+        })
+    }
+
+    /// What the fabric beside each end of the mouth is for.
+    fn covers(&self, design: &Design, piece: &str) -> [Cover; 2] {
+        let before = edge_covers(design, piece, self.names[0]).pop();
+        let after = edge_covers(design, piece, self.names[1]).into_iter().next();
+        [before, after].map(|c| c.map_or(Cover::Nothing, |c| c.2))
+    }
+
+    /// The sewing line across the mouth, as the points from the first end to the dart's own fold
+    /// line, and those from there to just before the second end.
+    ///
+    /// Sewn shut, the dart is folded and lies on the piece beside it, on the lower side. Its
+    /// fabric has to end where the piece under it ends, so the line across the mouth is the image
+    /// of the edge there: mirrored at the leg, and again at the dart's fold line.
+    fn crossing(&self) -> [Vec<Point>; 2] {
+        let [a, b] = self.ends;
+        let is_first_lower = a.y <= b.y;
+        let mut under = self.shapes[usize::from(!is_first_lower)].points.clone();
+        if is_first_lower {
+            under.reverse();
+        }
+        let leg = unit(under[0] - self.tip);
+        let fold = unit(unit(a - self.tip) + unit(b - self.tip));
+        let image = under.iter().map(|p| mirrored(*p, self.tip, leg));
+        let past = |p: Point| fold.cross(p - self.tip);
+        let mut near: Vec<Point> = Vec::new();
+        let mut peak = a.midpoint(b);
+        for p in image {
+            if let Some(last) = near.last().copied()
+                && past(last) * past(p) <= 0.0
+            {
+                peak = last.lerp(p, past(last) / (past(last) - past(p)));
+                break;
+            }
+            near.push(p);
+        }
+        let far = near
+            .iter()
+            .skip(1)
+            .rev()
+            .map(|p| mirrored(*p, self.tip, fold));
+        let far: Vec<Point> = std::iter::once(peak).chain(far).collect();
+        if is_first_lower {
+            return [near, far];
+        }
+        // Seen from the second end, so it is put the other way around.
+        let first = std::iter::once(a)
+            .chain(far.into_iter().skip(1).rev())
+            .collect();
+        let second = std::iter::once(peak)
+            .chain(near.into_iter().skip(1).rev())
+            .collect();
+        [first, second]
+    }
+}
+
 /// The cut line of one piece.
 pub(crate) fn cut_line(design: &Design, piece: &str, panel: &Panel) -> Vec<Point> {
+    let fold = |cover: Cover| match cover {
+        Cover::Finish(Finish::Hem { depth_mm, .. }) => Some(depth_mm),
+        _ => None,
+    };
     let mut sides: Vec<Side> = Vec::new();
     for name in &panel.outline {
+        if let Some(dart) = panel.darts.values().find(|d| d.legs.contains(name)) {
+            // The legs lie inside. The cut line crosses the mouth.
+            if let Some(mouth) = Mouth::new(panel, dart).filter(|_| dart.legs[0] == *name) {
+                let halves = mouth.crossing().into_iter();
+                for (points, cover) in halves.zip(mouth.covers(design, piece)) {
+                    sides.extend(points.into_iter().map(|from| Side {
+                        from,
+                        width: cover.width_mm(),
+                        fold: fold(cover),
+                    }));
+                }
+            }
+            continue;
+        }
         let Some(shape) = panel.edges.get(name).and_then(|e| EdgeShape::new(panel, e)) else {
             continue;
         };
         for (start, end, cover) in edge_covers(design, piece, name) {
-            let fold = match cover {
-                Cover::Finish(Finish::Hem { depth_mm, .. }) => Some(depth_mm),
-                _ => None,
-            };
             let points = shape.between(start, end);
             let side = |from: &Point| Side {
                 from: *from,
                 width: cover.width_mm(),
-                fold,
+                fold: fold(cover),
             };
             sides.extend(points[..points.len() - 1].iter().map(side));
         }
@@ -284,6 +397,19 @@ fn notches(design: &Design, piece: &str) -> Vec<Notch> {
             }
         }
     }
+    if let Some(panel) = design.panel_of(piece) {
+        for mouth in panel.darts.values().filter_map(|d| Mouth::new(panel, d)) {
+            let [arriving, leaving] = &mouth.shapes;
+            let directions = [arriving.end_directions[1], leaving.end_directions[0]];
+            let sides = directions.into_iter().zip(mouth.covers(design, piece));
+            for (end, (direction, cover)) in mouth.ends.into_iter().zip(sides) {
+                let leg = unit(end - mouth.tip);
+                // Along the leg, the cut line is farther away where the leg is not square to it.
+                let square = leg.cross(direction).abs().max(0.3);
+                out.push(notch(end, leg, cover.width_mm() / square));
+            }
+        }
+    }
     out.sort_by(|a, b| {
         (a.outer.x, a.outer.y)
             .partial_cmp(&(b.outer.x, b.outer.y))
@@ -300,6 +426,13 @@ fn labels(
     piece: &str,
     panel: &Panel,
 ) -> Vec<EdgeLabel> {
+    // Off the middle, where a notch may be, and at mirrored places on the two halves of a panel
+    // that was unfolded.
+    let place = |edge: &str, start: f64, end: f64| {
+        let at = panel.outline.iter().position(|e| e == edge).unwrap_or(0);
+        let is_image = panel.fold_x_mm.is_some() && at >= panel.outline.len() / 2;
+        start + if is_image { 0.6 } else { 0.4 } * (end - start)
+    };
     let mut out = Vec::new();
     let mut add = |edge: &str, fraction: f64, text: String| {
         if let Some(shape) = panel.edges.get(edge).and_then(|e| EdgeShape::new(panel, e)) {
@@ -318,11 +451,9 @@ fn labels(
             .flat_map(|l| &l.runs)
             .filter(|r| r.piece == piece)
         {
-            // Off the middle, where a notch may be.
-            let fraction = run.start + 0.4 * (run.end - run.start);
             add(
                 &run.edge,
-                fraction,
+                place(&run.edge, run.start, run.end),
                 letters.get(name).cloned().unwrap_or_default(),
             );
         }
@@ -339,7 +470,7 @@ fn labels(
                 // A raw edge needs no work, and no label.
                 _ => continue,
             };
-            add(edge, start + 0.4 * (end - start), text);
+            add(edge, place(edge, start, end), text);
         }
     }
     out.sort_by(|a, b| {
@@ -351,13 +482,15 @@ fn labels(
 }
 
 fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
-    let points = |mark: &Vec<seamwright_model::Point>| {
-        mark.iter().map(|p| Point::new(p.x_mm, p.y_mm)).collect()
-    };
-    panel
-        .marks
-        .iter()
-        .map(|(name, mark)| (name.clone(), points(mark)))
+    let to_point = |p: &seamwright_model::Point| Point::new(p.x_mm, p.y_mm);
+    let named = panel.marks.iter();
+    let named = named.map(|(name, mark)| (name.clone(), mark.iter().map(to_point).collect()));
+    let tips = panel
+        .darts
+        .values()
+        .filter_map(|d| panel.points.get(&d.tip));
+    named
+        .chain(tips.map(|tip| (String::new(), vec![to_point(tip)])))
         .collect()
 }
 
@@ -371,43 +504,159 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         let Some(panel) = design.panels.get(&piece.panel) else {
             continue;
         };
-        let cut_line = cut_line(design, name, panel);
-        let notches = notches(design, name);
-        let labels = labels(design, &letters, name, panel);
+        let whole = CutPattern {
+            panel: piece.panel.clone(),
+            material: panel.material.clone(),
+            pieces: vec![name.clone()],
+            mirrored: usize::from(piece.mirrored),
+            cut_line: cut_line(design, name, panel),
+            sewing_line: sewing_line(panel),
+            notches: notches(design, name),
+            labels: labels(design, &letters, name, panel),
+            marks: marks(panel),
+            fold: None,
+            is_uneven: panel.fold_x_mm.is_some(),
+        };
+        let pattern = halved(&whole, panel).unwrap_or(whole);
         let same = |p: &&mut CutPattern| {
-            p.panel == piece.panel
-                && close(p.cut_line.iter().copied(), cut_line.iter().copied())
-                && close(
-                    p.notches.iter().map(|n| n.outer),
-                    notches.iter().map(|n| n.outer),
-                )
-                && close(p.labels.iter().map(|l| l.at), labels.iter().map(|l| l.at))
+            p.panel == pattern.panel
+                && close(&p.cut_line, &pattern.cut_line)
+                && close(&outer_ends(&p.notches), &outer_ends(&pattern.notches))
+                && close(&places(&p.labels), &places(&pattern.labels))
         };
         if let Some(shared) = out.iter_mut().find(same) {
-            shared.pieces.push(name.clone());
-            shared.mirrored += usize::from(piece.mirrored);
-            for (all, mine) in shared.labels.iter_mut().zip(labels) {
+            shared.pieces.extend(pattern.pieces);
+            shared.mirrored += pattern.mirrored;
+            for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
                 all.texts.extend(mine.texts);
             }
         } else {
-            out.push(CutPattern {
-                panel: piece.panel.clone(),
-                material: panel.material.clone(),
-                pieces: vec![name.clone()],
-                mirrored: usize::from(piece.mirrored),
-                cut_line,
-                sewing_line: sewing_line(panel),
-                notches,
-                labels,
-                marks: marks(panel),
-            });
+            out.push(pattern);
         }
     }
     out
 }
 
-fn close(a: impl ExactSizeIterator<Item = Point>, b: impl ExactSizeIterator<Item = Point>) -> bool {
-    a.len() == b.len() && a.zip(b).all(|(a, b)| a.distance(b) < 1e-6)
+fn outer_ends(notches: &[Notch]) -> Vec<Point> {
+    notches.iter().map(|n| n.outer).collect()
+}
+
+fn places(labels: &[EdgeLabel]) -> Vec<Point> {
+    labels.iter().map(|l| l.at).collect()
+}
+
+fn close(a: &[Point], b: &[Point]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.distance(*b) < 1e-6)
+}
+
+/// The half of a pattern that its author drew, to cut on a fold. `None` for a panel that was
+/// drawn whole, and when the two halves are not cut and marked alike.
+fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
+    let axis = panel.fold_x_mm?;
+    let drawn = panel.edges.get(panel.outline.first()?)?;
+    let ends = [&drawn.from, &drawn.to].map(|p| panel.points.get(p).map_or(axis, |p| p.x_mm));
+    let side = if ends[0] + ends[1] > 2.0 * axis {
+        1.0
+    } else {
+        -1.0
+    };
+    let is_here = |p: Point| (p.x - axis) * side > -SAME_PLACE_MM;
+    let image = |p: Point| Point::new(2.0 * axis - p.x, p.y);
+    let is_alike = |a: Point, b: Point| a.distance(b) < SAME_PLACE_MM / 2.0;
+    let is_even = |points: &[Point]| {
+        points
+            .iter()
+            .all(|p| points.iter().any(|q| is_alike(image(*p), *q)))
+    };
+    let cut_line = half_of(&whole.cut_line, axis, side)?;
+    let other_half = half_of(&whole.cut_line, axis, -side)?;
+    if !same_course(&cut_line, &other_half, image) || !is_even(&outer_ends(&whole.notches)) {
+        return None;
+    }
+    let mut labels = Vec::new();
+    for label in whole.labels.iter().filter(|l| is_here(l.at)) {
+        let other = whole
+            .labels
+            .iter()
+            .find(|l| is_alike(l.at, image(label.at)))?;
+        let mut label = label.clone();
+        if label.texts != other.texts {
+            label.texts[0] = format!("{}, {}", label.texts[0], other.texts[0]);
+        }
+        labels.push(label);
+    }
+    // A mark and its image were given two names, which end in the side.
+    let single = |(name, mark): &(String, Vec<Point>)| {
+        let is_crossing = mark.iter().all(|p| (p.x - axis).abs() < SAME_PLACE_MM);
+        let short = name
+            .get(..name.len().saturating_sub(2))
+            .filter(|_| !is_crossing);
+        (short.unwrap_or(name).to_owned(), mark.clone())
+    };
+    let is_mark_here = |mark: &&(String, Vec<Point>)| mark.1.iter().all(|p| is_here(*p));
+    Some(CutPattern {
+        fold: Some([*cut_line.last()?, *cut_line.first()?]),
+        is_uneven: false,
+        sewing_line: half_of(&whole.sewing_line, axis, side)?,
+        notches: whole
+            .notches
+            .iter()
+            .filter(|n| is_here(n.outer))
+            .copied()
+            .collect(),
+        marks: whole
+            .marks
+            .iter()
+            .filter(is_mark_here)
+            .map(single)
+            .collect(),
+        cut_line,
+        labels,
+        ..whole.clone()
+    })
+}
+
+/// The part of a closed polygon on one side of an upright line, from the line and back to it.
+/// `None` when the polygon does not cross the line exactly twice.
+fn half_of(polygon: &[Point], axis: f64, side: f64) -> Option<Vec<Point>> {
+    /// A point this close to the line is on it.
+    const ON_LINE_MM: f64 = 1e-6;
+    let reach = |p: Point| (p.x - axis) * side;
+    let n = polygon.len();
+    let mut kept: Vec<Point> = Vec::new();
+    for i in 0..n {
+        let (p, q) = (polygon[i], polygon[(i + 1) % n]);
+        if reach(p) > ON_LINE_MM {
+            kept.push(p);
+        } else if reach(p) > -ON_LINE_MM {
+            kept.push(Point::new(axis, p.y));
+        }
+        if reach(p).min(reach(q)) < -ON_LINE_MM && reach(p).max(reach(q)) > ON_LINE_MM {
+            let on_line = p.lerp(q, (axis - p.x) / (q.x - p.x));
+            kept.push(Point::new(axis, on_line.y));
+        }
+    }
+    kept.dedup_by(|a, b| a.distance(*b) < ON_LINE_MM);
+    let is_on = |p: &Point| reach(*p).abs() <= ON_LINE_MM;
+    if kept.iter().filter(|p| is_on(p)).count() != 2 {
+        return None;
+    }
+    let first =
+        (0..kept.len()).find(|i| is_on(&kept[*i]) && !is_on(&kept[(i + 1) % kept.len()]))?;
+    kept.rotate_left(first);
+    Some(kept)
+}
+
+/// True when two lines from the fold are mirror images, however many points each has.
+fn same_course(line: &[Point], other: &[Point], image: impl Fn(Point) -> Point) -> bool {
+    let near = |p: Point, line: &[Point]| {
+        line.windows(2).any(|w| {
+            let along = w[1] - w[0];
+            let share = ((p - w[0]).dot(along) / along.hypot2().max(1e-12)).clamp(0.0, 1.0);
+            p.distance(w[0] + along * share) < 0.1
+        })
+    };
+    line.iter().all(|p| near(image(*p), other)) && other.iter().all(|p| near(image(*p), line))
 }
 
 /// The materials that the design's pieces are cut from.

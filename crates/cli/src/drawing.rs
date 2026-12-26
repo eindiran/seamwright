@@ -142,8 +142,12 @@ pub(crate) fn pattern(pattern: &CutPattern) -> Drawing {
         height_mm: height + 2.0 * PAD_MM,
         marks: Vec::new(),
     };
-    out.line(moved(&pattern.cut_line), true, Pen::Cut);
-    out.line(moved(&pattern.sewing_line), true, Pen::Sew);
+    let is_whole = pattern.fold.is_none();
+    out.line(moved(&pattern.cut_line), is_whole, Pen::Cut);
+    out.line(moved(&pattern.sewing_line), is_whole, Pen::Sew);
+    if let Some(ends) = pattern.fold {
+        fold_edge(&mut out, ends.map(|p| p + shift));
+    }
     for notch in &pattern.notches {
         out.line(moved(&[notch.outer, notch.inner]), false, Pen::Cut);
     }
@@ -162,12 +166,10 @@ pub(crate) fn pattern(pattern: &CutPattern) -> Drawing {
             for arm in [Vec2::new(3.0, 0.0), Vec2::new(0.0, 3.0)] {
                 out.line(vec![place - arm, place + arm], false, Pen::Thin);
             }
-            out.text(
-                place + Vec2::new(4.0, -1.2),
-                3.5,
-                Anchor::Start,
-                name.clone(),
-            );
+            if !name.is_empty() {
+                let beside = place + Vec2::new(4.0, -1.2);
+                out.text(beside, 3.5, Anchor::Start, name.clone());
+            }
         } else if let [first, second, ..] = points[..] {
             out.label(
                 first.lerp(second, 0.25),
@@ -208,6 +210,23 @@ pub(crate) fn pattern(pattern: &CutPattern) -> Drawing {
     out
 }
 
+/// The edge that lies on a fold of the fabric, with arrows that point to it. The piece is to its
+/// left, seen from the first end.
+fn fold_edge(out: &mut Drawing, [from, to]: [Point; 2]) {
+    out.line(vec![from, to], false, Pen::Thin);
+    let inward = -right_of(to - from);
+    let along = (to - from) / (to - from).hypot().max(1e-9);
+    for share in [0.15, 0.85] {
+        let tip = from.lerp(to, share);
+        let back = tip + inward * 12.0;
+        out.line(vec![back, tip], false, Pen::Thin);
+        let barbs = [1.0, -1.0].map(|side| tip + inward * 4.0 + along * (2.0 * side));
+        out.line(vec![barbs[0], tip, barbs[1]], false, Pen::Thin);
+    }
+    let beside = from.lerp(to, 0.85) + inward * 4.0 - along * 6.0;
+    out.label(beside, inward, "on the fold".into());
+}
+
 /// Titles smaller than this are hard to read on paper.
 const MIN_TITLE_MM: f64 = 2.5;
 
@@ -244,6 +263,8 @@ fn grain_arrow(out: &mut Drawing, x: f64) {
 fn title(pattern: &CutPattern) -> Vec<String> {
     let count = pattern.pieces.len();
     let cut = match pattern.mirrored {
+        // Unfolded, a piece is the same turned over.
+        _ if pattern.fold.is_some() => format!("cut {count} on the fold from {}", pattern.material),
         0 => format!("cut {count} from {}", pattern.material),
         m if m == count => format!("cut {count} from {}, pattern turned over", pattern.material),
         m => format!(
@@ -262,6 +283,9 @@ fn title(pattern: &CutPattern) -> Vec<String> {
         .any(|l| l.texts.iter().any(|t| *t != l.texts[0]))
     {
         lines.push("letters are in the same order as the names".into());
+    }
+    if pattern.fold.is_some() && pattern.labels.iter().any(|l| l.texts[0].contains(", ")) {
+        lines.push("where there are two letters, the second is for the other half".into());
     }
     lines
 }
