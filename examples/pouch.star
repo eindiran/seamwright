@@ -91,6 +91,7 @@ steps([
     sew("top_back"),
     turn(through = "lining_base"),
     close("lining_base"),
+    manual("Push the lining into the shell"),
     press("top_front"),
     press("top_back"),
 ])

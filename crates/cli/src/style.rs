@@ -275,12 +275,15 @@ pub(crate) enum TitleLine {
     Pieces,
     Size,
     Design,
+    /// The style's own `title.text`, such as the name of a shop.
+    Text,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Title {
     pub lines: Vec<TitleLine>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -424,6 +427,11 @@ impl Style {
             not_negative(format!("boxes.{name}.padding"), style.padding)?;
             not_negative(format!("boxes.{name}.radius"), style.radius)?;
             not_negative(format!("boxes.{name}.border_width"), style.border_width)?;
+        }
+        if self.lines.cut.color.0.is_none() || self.lines.cut.width <= 0.0 {
+            bail!(
+                "lines.cut needs a color and a width: nobody can cut along a line that is not there"
+            );
         }
         if self.pieces.palette.is_empty() {
             bail!("pieces.palette needs at least one color, or \"none\"");
@@ -590,6 +598,7 @@ mod tests {
             ("[lines.cut]\ndash = [1.0]", "lines.cut.dash"),
             ("[text.title]\nsize = 0.0", "text.title.size"),
             ("base = \"fancy\"", "studio, mono, blueprint"),
+            ("[lines.cut]\ncolor = \"none\"", "lines.cut needs a color"),
             ("[title]\nlines = [\"name\", \"price\"]", "price"),
         ] {
             let error = format!("{:#}", read(text).unwrap_err());

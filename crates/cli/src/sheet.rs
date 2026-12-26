@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Rect, Vec2};
-use seamwright_kernel::CutPattern;
+use seamwright_kernel::{CutPattern, rows};
 
 use crate::drawing::{Anchor, Drawing, LINE, Look, fills, pattern};
 use crate::style::{Line, Paint, Role, Style};
@@ -16,35 +16,6 @@ pub(crate) fn colors(patterns: &[CutPattern], style: &Style) -> BTreeMap<String,
         .into_iter()
         .map(|(name, color)| (name.to_owned(), color))
         .collect()
-}
-
-/// Boxes in rows, from the top left, with the tallest first.
-pub(crate) struct Rows {
-    /// The top left corner of each box, with y pointing down. In the order of the boxes given.
-    pub corners: Vec<Vec2>,
-    pub size: Vec2,
-}
-
-pub(crate) fn rows(sizes: &[Vec2], width: f64, gap: f64) -> Rows {
-    let mut order: Vec<usize> = (0..sizes.len()).collect();
-    order.sort_by(|a, b| sizes[*b].y.total_cmp(&sizes[*a].y));
-    let mut corners = vec![Vec2::ZERO; sizes.len()];
-    let (mut at, mut row_height, mut widest) = (Vec2::ZERO, 0.0_f64, 0.0_f64);
-    for i in order {
-        if at.x > 0.0 && at.x + sizes[i].x > width {
-            at = Vec2::new(0.0, at.y + row_height + gap);
-            row_height = 0.0;
-        }
-        corners[i] = at;
-        row_height = row_height.max(sizes[i].y);
-        at.x += sizes[i].x;
-        widest = widest.max(at.x);
-        at.x += gap;
-    }
-    Rows {
-        corners,
-        size: Vec2::new(widest, at.y + row_height),
-    }
 }
 
 /// One entry of the key: a sample, and what it is.
@@ -73,6 +44,10 @@ fn entries(patterns: &[CutPattern], style: &Style) -> Vec<Entry> {
     }
     if style.show.grain {
         out.push(line("grain", &lines.grain, "Grain"));
+    }
+    let is_marked = |p: &CutPattern| !p.marks.is_empty() || !p.caught.is_empty();
+    if style.show.marks && patterns.iter().any(is_marked) {
+        out.push(line("mark", &lines.mark, "Marks and places"));
     }
     for (name, color) in colors(patterns, style) {
         let (inside, allowance) = fills(style, color);

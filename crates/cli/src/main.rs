@@ -1,5 +1,6 @@
 //! The seamwright command.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -39,6 +40,9 @@ impl StyleChoice {
         let look = Look::load(&self.style)?;
         for name in look.unused_materials(patterns) {
             eprintln!("warning: the style has a color for \"{name}\", but no piece is cut from it");
+        }
+        for text in look.missing_fonts() {
+            eprintln!("warning: {text}");
         }
         Ok(look)
     }
@@ -128,24 +132,33 @@ fn load(file: &Path) -> anyhow::Result<(Report, Option<Loaded>)> {
 
 fn print(report: &Report, json: bool) -> anyhow::Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(report)?);
+        say(&serde_json::to_string_pretty(report)?)
     } else {
-        println!("{report}");
+        say(&report.to_string())
     }
-    Ok(())
+}
+
+/// Prints a text. A reader that stops early, such as `head`, is no failure.
+fn say(text: &str) -> anyhow::Result<()> {
+    match writeln!(std::io::stdout(), "{text}") {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => other.context("printing"),
+    }
 }
 
 /// True when the design has no errors.
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
         Command::Guide { page: Page::Trims } => {
-            print!("{}", include_str!("../../../docs/trims.md"));
+            say(include_str!("../../../docs/trims.md"))?;
             Ok(true)
         }
         Command::Guide { page: Page::Design } => {
-            println!("{}", include_str!("../../../docs/language.md"));
-            println!("## A whole design\n\n```python");
-            println!("{}```", include_str!("../../../examples/pouch.star"));
+            say(include_str!("../../../docs/language.md"))?;
+            say("## A whole design
+
+```python")?;
+            say(concat!(include_str!("../../../examples/pouch.star"), "```"))?;
             Ok(true)
         }
         Command::Style { name } => {
@@ -153,7 +166,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 let known = built_in_names().join(", ");
                 format!("there is no style \"{name}\". The built-in ones are {known}")
             })?;
-            print!("{text}");
+            say(text.trim_end())?;
             Ok(true)
         }
         Command::Check(input) => {
@@ -212,16 +225,20 @@ fn run(command: Command) -> anyhow::Result<bool> {
     }
 }
 
-/// A design's name as a file name: letters, digits, and dashes.
+/// A design's name as a file name: letters and digits, with single dashes between them.
 fn file_stem(name: &str) -> String {
-    let safe = |c: char| {
-        if c.is_ascii_alphanumeric() {
-            c.to_ascii_lowercase()
-        } else {
-            '-'
-        }
-    };
-    name.chars().map(safe).collect()
+    let words = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty());
+    let stem = words
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join("-");
+    if stem.is_empty() {
+        "design".to_owned()
+    } else {
+        stem
+    }
 }
 
 fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {

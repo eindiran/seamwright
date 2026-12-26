@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{CubicBez, ParamCurve, ParamCurveArclen, Point, Vec2};
-use seamwright_model::{Curve, Dart, Edge, Panel};
+use seamwright_model::{Curve, Dart, Edge, Panel, Pleat};
 
 use crate::outline::{outward, unit};
 
@@ -27,11 +27,137 @@ pub struct DartPlan {
     pub tip: DartTip,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum DartTip {
     At(seamwright_model::Point),
     /// Square into the panel, this far from the edge.
     Deep(f64),
+    /// On the edge itself, which makes it a pleat.
+    Fold(Pleat),
+}
+
+/// A pleat as an author asks for it.
+#[derive(Debug, Clone)]
+pub struct PleatPlan {
+    pub name: String,
+    pub edge: String,
+    /// The middle of what is taken up, as a fraction of the drawn edge.
+    pub at: f64,
+    /// From the visible fold to the hidden one. The edge gets shorter by twice as much.
+    pub depth_mm: f64,
+    /// The edge that the folds run to, square to the first one.
+    pub to: Option<String>,
+    pub toward: Toward,
+}
+
+/// Where the visible fold of a pleat points, as the panel is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toward {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Toward {
+    fn direction(self) -> Vec2 {
+        match self {
+            Self::Up => Vec2::new(0.0, 1.0),
+            Self::Down => Vec2::new(0.0, -1.0),
+            Self::Left => Vec2::new(-1.0, 0.0),
+            Self::Right => Vec2::new(1.0, 0.0),
+        }
+    }
+}
+
+/// Stands for the mirror image of the pleat itself, until the panel is unfolded.
+const OWN_IMAGE: &str = "";
+
+/// The folds of a pleat at its edge, and at the edge that it runs to. `fold` is the edge that the
+/// panel is cut on, if any. A pleat that runs to it goes on to the other half.
+///
+/// Fails with a message for the author when the pleat does not fit.
+pub fn pleat(panel: &Panel, plan: &PleatPlan, fold: Option<&str>) -> Result<Vec<DartPlan>, String> {
+    let PleatPlan { name, edge, .. } = plan;
+    let curve_of = |edge: &String| {
+        let known = panel.edges.get(edge);
+        let known = known.ok_or_else(|| format!("there is no edge \"{edge}\" for a pleat"))?;
+        Ok::<_, String>(cubic(panel, known))
+    };
+    // An edge to a missing point is reported by the structure check.
+    let Some(curve) = curve_of(edge)? else {
+        return Ok(Vec::new());
+    };
+    let length = curve.arclen(ACCURACY);
+    let point_at = |mm: f64| curve.eval(curve.inv_arclen(mm.clamp(0.0, length), ACCURACY));
+    let middle = plan.at * length;
+    let [a, tip, b] = [-1.0, 0.0, 1.0].map(|side| point_at(middle + side * plan.depth_mm));
+    let along = unit(b - a).dot(plan.toward.direction());
+    if along.abs() < 0.3 {
+        return Err(format!(
+            "pleat \"{name}\" cannot be folded {:?} on edge \"{edge}\", which runs across that. Give toward another direction",
+            plan.toward
+        )
+        .replace("Up", "up").replace("Down", "down").replace("Left", "left").replace("Right", "right"));
+    }
+    // The visible fold is laid onto the end that lies in the direction it points to.
+    let over = usize::from(along < 0.0);
+    let here = |partner: Option<String>| DartPlan {
+        name: name.clone(),
+        edge: edge.clone(),
+        at: plan.at,
+        width_mm: 2.0 * plan.depth_mm,
+        tip: DartTip::Fold(Pleat { over, partner }),
+    };
+    let Some(to) = &plan.to else {
+        return Ok(vec![here(None)]);
+    };
+    if fold == Some(to.as_str()) {
+        return Ok(vec![here(Some(OWN_IMAGE.to_owned()))]);
+    }
+    let Some(other) = curve_of(to)? else {
+        return Ok(Vec::new());
+    };
+    let inward = -outward(unit(b - a));
+    let reached = [a, tip, b].map(|p| place_across(other, p, inward));
+    let [Some(first), Some(center), Some(last)] = reached else {
+        return Err(format!(
+            "the folds of pleat \"{name}\" run square to edge \"{edge}\", and do not reach edge \"{to}\""
+        ));
+    };
+    let far = format!("{name}_end");
+    let over_there = usize::from((first > last) != (over == 1));
+    let there = DartPlan {
+        name: far.clone(),
+        edge: to.clone(),
+        at: center / other.arclen(ACCURACY),
+        width_mm: (first - last).abs(),
+        tip: DartTip::Fold(Pleat {
+            over: over_there,
+            partner: Some(name.clone()),
+        }),
+    };
+    Ok(vec![here(Some(far)), there])
+}
+
+/// How far along a curve a straight line from a point meets it.
+fn place_across(curve: CubicBez, from: Point, direction: Vec2) -> Option<f64> {
+    const STEPS: u32 = 400;
+    let side = |t: f64| direction.cross(curve.eval(t) - from);
+    let at = |i: u32| f64::from(i) / f64::from(STEPS);
+    let crossing = (0..STEPS).map(|i| (at(i), at(i + 1))).find(|(low, high)| {
+        side(*low) * side(*high) <= 0.0 && direction.dot(curve.eval(*low) - from) > 0.0
+    });
+    let (mut low, mut high) = crossing?;
+    for _ in 0..50 {
+        let middle = f64::midpoint(low, high);
+        if side(low) * side(middle) <= 0.0 {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    Some(curve.subsegment(0.0..low).arclen(ACCURACY))
 }
 
 fn to_kurbo(p: seamwright_model::Point) -> Point {
@@ -109,9 +235,17 @@ impl Mouth {
         let direction_at = |mm: f64| unit(point_at(mm + 0.01) - point_at(mm - 0.01));
         let middle = plan.at * length;
         let range = (middle - opening / 2.0, middle + opening / 2.0);
-        let tip = match plan.tip {
-            DartTip::At(point) => to_kurbo(point),
-            DartTip::Deep(depth) => point_at(middle) - outward(direction_at(middle)) * depth,
+        let tip = match &plan.tip {
+            DartTip::At(point) => to_kurbo(*point),
+            DartTip::Deep(depth) => point_at(middle) - outward(direction_at(middle)) * *depth,
+            DartTip::Fold(_) => {
+                return Ok(Self {
+                    range,
+                    tip: point_at(middle),
+                    ends: [range.0, range.1].map(point_at),
+                    directions: [range.0, range.1].map(direction_at),
+                });
+            }
         };
         let raw = [range.0, range.1].map(|mm| point_at(mm) - tip);
         let reach = f64::midpoint(raw[0].hypot(), raw[1].hypot());
@@ -138,42 +272,94 @@ impl Mouth {
 
 const ACCURACY: f64 = 1e-9;
 
-/// The darts of one edge, and what is left of the edge around them.
+/// How much longer than its width the part of the edge is that a dart replaces.
 ///
 /// The legs of a slanted dart are not square to the edge, so making them equally long moves the
-/// ends of the edge's parts. The openings are scaled until the edge is shorter by what was asked.
+/// ends of the edge's parts. The opening is scaled until the edge gets shorter by the width.
+fn scale_of(plan: &DartPlan, curve: CubicBez, length: f64) -> Result<f64, String> {
+    if matches!(plan.tip, DartTip::Fold(_)) {
+        return Ok(1.0);
+    }
+    let taken = |scale: f64| -> Result<f64, String> {
+        let mouth = Mouth::new(plan, plan.width_mm * scale, curve, length)?;
+        let parts = parts(curve, length, std::slice::from_ref(&mouth));
+        Ok(length - parts.iter().map(|p| p.arclen(ACCURACY)).sum::<f64>())
+    };
+    settle(1.0, plan.width_mm, taken).unwrap_or_else(|| {
+        Err(format!(
+            "dart \"{}\" cannot take {:.0} mm out of edge \"{}\": it is too wide for its depth, or its tip is too far to one side",
+            plan.name, plan.width_mm, plan.edge
+        ))
+    })
+}
+
+/// The scale at which `taken` gives what is wanted. `None` when no scale does.
+fn settle(
+    mut scale: f64,
+    wanted: f64,
+    taken: impl Fn(f64) -> Result<f64, String>,
+) -> Option<Result<f64, String>> {
+    for _ in 0..40 {
+        let now = match taken(scale) {
+            Ok(now) => now,
+            Err(message) => return Some(Err(message)),
+        };
+        if (now - wanted).abs() < 1e-7 {
+            return Some(Ok(scale));
+        }
+        // It has to stay a dart on the way there.
+        if now <= 0.0 || scale > 5.0 {
+            return None;
+        }
+        scale *= (wanted / now).clamp(0.5, 2.0);
+    }
+    None
+}
+
+/// The darts of one edge, and what is left of the edge around them. Each one gets its own width,
+/// and a last common correction makes the sum exact.
 fn openings(
     name: &str,
     curve: CubicBez,
     darts: &[&DartPlan],
 ) -> Result<(Vec<Mouth>, Vec<CubicBez>), String> {
     let length = curve.arclen(ACCURACY);
-    let wanted: f64 = darts.iter().map(|d| d.width_mm).sum();
-    let mut scale = 1.0;
-    let mut tries = 0;
-    loop {
-        let mut mouths = Vec::new();
+    let scales: Vec<f64> = darts
+        .iter()
+        .map(|d| scale_of(d, curve, length))
+        .collect::<Result<_, _>>()?;
+    let mouths = |common: f64| -> Result<Vec<Mouth>, String> {
         let mut reached = 0.0;
-        for dart in darts {
+        let mut mouths = Vec::new();
+        for (dart, own) in darts.iter().zip(&scales) {
+            let is_pleat = matches!(dart.tip, DartTip::Fold(_));
+            let scale = if is_pleat { 1.0 } else { own * common };
             let mouth = Mouth::new(dart, dart.width_mm * scale, curve, length)?;
             let (start, end) = mouth.range;
             if start < reached + ON_LINE_MM || end > length - ON_LINE_MM {
                 return Err(format!(
-                    "dart \"{}\" does not fit on edge \"{name}\": it reaches from {start:.1} to {end:.1} mm of {length:.1} mm, over an end or into another dart",
+                    "\"{}\" does not fit on edge \"{name}\": it reaches from {start:.1} to {end:.1} mm of {length:.1} mm, over an end or into the next dart or pleat",
                     dart.name
                 ));
             }
             reached = end;
             mouths.push(mouth);
         }
-        let parts = parts(curve, length, &mouths);
-        let taken = length - parts.iter().map(|p| p.arclen(ACCURACY)).sum::<f64>();
-        tries += 1;
-        if (taken - wanted).abs() < 1e-7 || tries == 30 || taken <= 0.0 {
-            return Ok((mouths, parts));
-        }
-        scale *= wanted / taken;
-    }
+        Ok(mouths)
+    };
+    let wanted: f64 = darts.iter().map(|d| d.width_mm).sum();
+    let taken = |common: f64| -> Result<f64, String> {
+        let parts = parts(curve, length, &mouths(common)?);
+        Ok(length - parts.iter().map(|p| p.arclen(ACCURACY)).sum::<f64>())
+    };
+    let common = settle(1.0, wanted, taken).unwrap_or_else(|| {
+        Err(format!(
+            "the darts on edge \"{name}\" are too wide to be there together"
+        ))
+    })?;
+    let mouths = mouths(common)?;
+    let parts = parts(curve, length, &mouths);
+    Ok((mouths, parts))
 }
 
 /// The parts of an edge before, between, and after its darts, bent to run on smoothly over them.
@@ -245,7 +431,11 @@ fn split(
             add_edge(panel, leg, line)?;
             outline.push(leg.clone());
         }
-        panel.darts.insert(dart.clone(), Dart { legs, tip });
+        let pleat = match &darts[i].tip {
+            DartTip::Fold(pleat) => Some(pleat.clone()),
+            _ => None,
+        };
+        panel.darts.insert(dart.clone(), Dart { legs, tip, pleat });
         from = b;
     }
     let at = panel.outline.iter().position(|e| e == name);
@@ -412,6 +602,17 @@ pub fn unfold(half: &Panel, fold: &str) -> Result<Panel, String> {
             let dart = Dart {
                 legs: legs.map(|leg| sides.name(leg, i)),
                 tip: sides.point_name(&dart.tip, i),
+                pleat: dart.pleat.as_ref().map(|pleat| Pleat {
+                    // The image has its legs the other way around.
+                    over: if i == 0 { pleat.over } else { 1 - pleat.over },
+                    partner: pleat
+                        .partner
+                        .as_ref()
+                        .map(|partner| match partner.as_str() {
+                            OWN_IMAGE => sides.name(name, 1 - i),
+                            partner => sides.name(partner, i),
+                        }),
+                }),
             };
             whole.darts.insert(sides.name(name, i), dart);
         }

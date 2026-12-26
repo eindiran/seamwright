@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::TrimEnd;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EdgeName {
     pub piece: String,
     pub edge: String,
@@ -76,6 +76,20 @@ pub enum Operation {
         what: Attached,
         piece: String,
         mark: String,
+    },
+    /// Lay pieces on each other, from the bottom, and baste or quilt them together.
+    Stack {
+        pieces: Vec<String>,
+    },
+    /// Put finished work into other work, such as a lining into its shell.
+    Insert {
+        piece: String,
+        into: String,
+    },
+    /// Sew a zip into a seam's opening, which stays a way in and out.
+    Zip {
+        seam: String,
+        what: String,
     },
     /// Pull a cord or a tape through a hem.
     Thread {

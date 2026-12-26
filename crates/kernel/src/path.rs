@@ -114,17 +114,123 @@ pub fn layer_lengths(design: &Design, seam: &Seam) -> Vec<LayerLength> {
     paths.iter().enumerate().skip(1).map(length).collect()
 }
 
-/// The point where a seam starts, as an edge of a piece and the name of its point there. `None`
-/// when the seam starts in the middle of an edge.
+/// An end of a seam, as one sees it on the first layer's pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamEnd {
+    /// The edge that the seam starts or stops on.
+    pub edge: String,
+    /// Left, right, upper, or lower.
+    pub side: &'static str,
+    /// False when the seam starts or stops along the edge.
+    pub is_at_corner: bool,
+}
+
+/// The two ends of a seam, its start first.
 #[must_use]
-pub fn seam_start(design: &Design, seam: &Seam) -> Option<(String, String)> {
+pub fn seam_ends(design: &Design, seam: &Seam) -> Option<[SeamEnd; 2]> {
     let paths = paths(design, seam);
-    let leg = paths.first()?.legs.first()?;
-    let at = leg.on_edge(0.0);
-    let edge = design.panel_of(&leg.run.piece)?.edges.get(&leg.run.edge)?;
-    let point = if at < 0.5 { &edge.from } else { &edge.to };
-    let name = format!("{}.{}", leg.run.piece, leg.run.edge);
-    (!leg.shape.is_inside(at, SAME_PLACE_MM)).then(|| (name, point.clone()))
+    let path = paths.first()?;
+    let end = |leg: &Leg, fraction: f64| {
+        let run = leg.run;
+        let at = leg.on_edge(fraction);
+        let here = leg.shape.at(at).0;
+        // Darts and folds split edges. The author's name for the whole one is used at its ends.
+        let whole = design.panel_of(&run.piece).and_then(|panel| {
+            let chains = panel.chains.iter().filter(|(_, parts)| {
+                let end = if at < 0.5 {
+                    parts.first()
+                } else {
+                    parts.last()
+                };
+                parts.len() > 1 && end == Some(&run.edge)
+            });
+            let (name, parts) = chains.min_by_key(|(_, parts)| parts.len())?;
+            let far = if at < 0.5 {
+                parts.last()
+            } else {
+                parts.first()
+            };
+            let shape = EdgeShape::new(panel, panel.edges.get(far?)?)?;
+            Some((
+                name,
+                if at < 0.5 {
+                    *shape.points.last()?
+                } else {
+                    *shape.points.first()?
+                },
+            ))
+        });
+        let far = leg.shape.at(if at < 0.5 { 1.0 } else { 0.0 }).0;
+        let (name, there) = whole.unwrap_or((&run.edge, far));
+        let away = there - here;
+        SeamEnd {
+            edge: format!("{}.{name}", run.piece),
+            side: match (away.x.abs() > away.y.abs(), away.x > 0.0, away.y > 0.0) {
+                (true, true, _) => "left",
+                (true, false, _) => "right",
+                (false, _, true) => "lower",
+                (false, _, false) => "upper",
+            },
+            is_at_corner: !leg.shape.is_inside(at, SAME_PLACE_MM),
+        }
+    };
+    Some([end(path.legs.first()?, 0.0), end(path.legs.last()?, 1.0)])
+}
+
+/// What the layers of a seam do that lies flat only after clipping.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bends {
+    /// Pieces that go straight on where another layer turns a corner.
+    pub around_corners: Vec<String>,
+    /// True when an edge is curved enough to need clips or notches in its allowance.
+    pub is_curved: bool,
+}
+
+#[must_use]
+pub fn bends(design: &Design, seam: &Seam) -> Bends {
+    /// The turn of an edge, in radians, above which its allowance does not lie flat.
+    const CURVED: f64 = 0.5;
+    let paths = paths(design, seam);
+    let turns_at = |path: &Path, place: f64| {
+        path.legs.windows(2).any(|pair| {
+            let is_here = (pair[0].end - place).abs() * path.length_mm < 3.0 * SAME_PLACE_MM;
+            let direction = |leg: &Leg, fraction: f64| {
+                let at = leg.on_edge(fraction);
+                let along = leg.shape.end_directions[usize::from(at > 0.5)];
+                if leg.is_reversed { -along } else { along }
+            };
+            let (arriving, leaving) = (
+                direction(&pair[0], pair[0].end),
+                direction(&pair[1], pair[1].begin),
+            );
+            is_here && pair[0].run.piece == pair[1].run.piece && arriving.cross(leaving).abs() > 0.4
+        })
+    };
+    let corners: Vec<f64> = paths
+        .iter()
+        .flat_map(|p| {
+            p.joints()
+                .into_iter()
+                .filter(|j| turns_at(p, *j))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut out = Bends::default();
+    for path in &paths {
+        for corner in corners.iter().filter(|c| !turns_at(path, **c)) {
+            let Some(leg) = path.leg_at(*corner) else {
+                continue;
+            };
+            if !out.around_corners.contains(&leg.run.piece) {
+                out.around_corners.push(leg.run.piece.clone());
+            }
+        }
+    }
+    out.is_curved = paths.iter().flat_map(|p| &p.legs).any(|leg| {
+        let [leaving, arriving] = leg.shape.end_directions;
+        leaving.cross(arriving).atan2(leaving.dot(arriving)).abs() > CURVED
+    });
+    out
 }
 
 /// Names for the edges of a layer, as an author would write them: the parts of an edge that darts

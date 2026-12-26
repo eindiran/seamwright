@@ -11,11 +11,14 @@ belt = strap("belt", fabric = wool, width = 4 * cm, length = 95 * cm, ends = ("s
 webbing = strap("webbing", bought = "cotton webbing", width = 25 * mm, length = 1.2 * m)
 ```
 
+Names are shared with pieces, so a strap needs a name of its own.
+
 | Argument | Says |
 | --- | --- |
 | `fold` | `"in_four"`: four layers, stitched on both sides, with cut edges inside. `"tube"`: two layers, sewn right sides together and turned. The default is `"in_four"`, or `"tube"` with shaped ends |
 | `ends` | `"open"`, `"square"`, `"pointed"`, or `"slanted"`, for both ends or as a pair of (start, end). The default is open, for an end that disappears in a seam |
 | `allowance` | Of a tube. The default is 10 mm |
+| `across` | `True` cuts the strip across the fabric. Along the grain, a long strap decides how much fabric to buy |
 
 `length` leaves out what is caught in a seam. That is added to the strip, or to the length to buy.
 A fabric strap that is not caught needs closed ends, or a `finish()` of `belt.start` and
@@ -24,8 +27,9 @@ A fabric strap that is not caught needs closed ends, or a `finish()` of `belt.st
 There are three ways to use one:
 
 ```python
-# An end, or both, between the layers of a seam. Places are the middle of the strap, from the start
-# of the seam, which is the first point of the first layer's first edge as you list it.
+# An end, or both, between the layers of a seam. Places are the middle of the strap, from the first
+# point of the first edge that you list, or from where a list of edges starts.
+# Both ends in one place make a loop.
 seam("top", front.top, lining.top, allowance = 10 * mm,
      caught = [(handle.start, 9 * cm), (handle.end, width - 9 * cm)])
 
@@ -36,22 +40,32 @@ attach(webbing.start, to = front, at = "strap")
 steps(belt.steps)
 ```
 
-The marks for a caught strap are added to every layer. Add bought buckles, rings, and snaps with
-`buy()`.
+The marks for a caught strap are added to every layer. `caught` works in a `"bound"` seam too, as for
+the loop of a pot holder. Add bought buckles, rings, and snaps with `buy()`.
 
 ## Cords and elastic in a tunnel
 
 ```python
 string = cord("drawstring", "cotton cord", diameter = 5 * mm, length = 110 * cm)
-elastic = strap("elastic", bought = "flat elastic", width = 20 * mm, length = 64 * cm)
+waist = elastic("waist", width = 20 * mm, length = 64 * cm)
 
-hem([front.top, back.top], depth = 15 * mm)
-steps([work(front.top), work(back.top), thread(string, through = [front.top, back.top])])
+hem([front.top, back.top], depth = 25 * mm, folds = 1)
+steps([work([front.top, back.top]), thread(waist, through = [front.top, back.top],
+                                           note = "through a gap of 5 cm in the hem")])
 ```
 
-The hem is the tunnel, and has to be deep enough. An elastic that is shorter than its tunnel gathers
-it, and the instructions say from what to what. Leave a way in: end the side seam below the hem, or
-leave a gap in the hem, and say which in the `note` of the step.
+The hem is the tunnel, and has to be deep enough for all that goes through it. An elastic is shorter
+than its tunnel, and gathers it. Around a tube there is no way in: end a side seam below the hem, or
+say in the `note` where the gap or the eyelets are.
+
+## Piping
+
+Cut a strip as a piece, and make it the middle layer of the seam. Draw it at its folded width:
+
+```python
+seam("edge", top.edge, layer(piping.long, face = "up"), base.edge, allowance = 10 * mm)
+steps([manual("Fold the bias strip around the cord, and baste close to it"), sew("edge")])
+```
 
 ## Bows
 

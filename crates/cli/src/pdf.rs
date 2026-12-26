@@ -210,7 +210,7 @@ fn tiles(shape: &CutPattern, drawn: &Drawing, plan: &Plan, look: &Look) -> Vec<P
             }
             let label = format!(
                 "{} {}: column {} of {}, row {} of {}",
-                shape.panel,
+                shape.title,
                 Plan::name(column, row),
                 column + 1,
                 plan.across,
@@ -244,6 +244,21 @@ fn draw_crosses(plan: &Plan, look: &Look, frame: &mut Drawing) {
     };
     let half = OVERLAP_MM / 2.0;
     let step = plan.step();
+    // A light frame along the crosses, so that no page is without anything to go by.
+    let light = Line {
+        width: 0.1,
+        color: look.style.lines.grain.color,
+        dash: vec![0.5, 2.5],
+    };
+    let low = Point::new(MARGIN_MM + half, MARGIN_MM + half);
+    let right = Vec2::new(step.x, 0.0);
+    let up = Vec2::new(0.0, step.y);
+    frame.line(
+        vec![low, low + right, low + right + up, low + up],
+        true,
+        "frame",
+        &light,
+    );
     for x in [half, half + step.x] {
         for y in [half, half + step.y] {
             let at = Point::new(MARGIN_MM + x, MARGIN_MM + y);
@@ -429,7 +444,7 @@ pub fn pdf(
     }
     let plan = |(shape, drawn): (&CutPattern, &Drawing)| {
         let mut plan = Plan::new(drawn, paper);
-        if shape.is_strip {
+        if shape.is_strip || shape.same_as.is_some() {
             plan.used.clear();
         }
         plan

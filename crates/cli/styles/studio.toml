@@ -126,8 +126,10 @@ radius = 1.0
 padding = 0.8
 
 [title]
-# What the box in a piece says, in this order: "name", "cut", "pieces", "size", "design".
+# What the box in a piece says, in this order: "name", "cut", "pieces", "size", "design", and
+# "text" for a text of your own, such as the name of a shop.
 lines = ["name", "cut", "pieces", "size"]
+text = ""
 
 [show]
 sewing_line = true

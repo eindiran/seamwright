@@ -59,6 +59,8 @@ pub enum SeamKind {
     Bound,
     /// The two legs of a dart. The fabric between them is folded and stays.
     Dart,
+    /// The two halves of what a pleat takes up at an edge.
+    Pleat,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +93,12 @@ impl Seam {
 }
 
 impl SeamKind {
+    /// True for what is folded within one piece, without an allowance or a second layer.
+    #[must_use]
+    pub fn is_within_piece(self) -> bool {
+        matches!(self, Self::Dart | Self::Pleat)
+    }
+
     /// See [`Seam::is_reversed`], for a layer that is not in a seam yet.
     #[must_use]
     pub fn reverses(self, layer: usize, face: Face, mirrored: bool) -> bool {

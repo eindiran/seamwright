@@ -17,6 +17,8 @@ use crate::svd::{dot, svd};
 
 /// Stops a design that never settles. A run takes well under a millisecond.
 const MAX_RUNS: usize = 10_000;
+/// Runs for each question about a failed solve: can it be met without this condition?
+const RUNS_PER_QUESTION: usize = 1_500;
 const MAX_STEPS: usize = 100;
 /// A trial step for a slope, as a share of an unknown's scale.
 const SLOPE_STEP: f64 = 1e-6;
@@ -428,13 +430,13 @@ impl Solver<'_> {
     }
 
     /// The best end from `first` and from places spread over the ranges.
-    fn search(&self, first: &Trial, ranges: &[Range]) -> (Trial, bool) {
+    fn search(&self, first: &Trial, ranges: &[Range], skip: &[usize]) -> (Trial, bool) {
         const STARTS: u32 = 8;
-        let (mut best, met) = self.attempt(first.clone(), ranges, &[]);
+        let (mut best, met) = self.attempt(first.clone(), ranges, skip);
         if met {
             return (best, true);
         }
-        let weights = self.weights(&[]);
+        let weights = self.weights(skip);
         let cost = |t: &Trial| {
             t.misses
                 .iter()
@@ -460,7 +462,7 @@ impl Solver<'_> {
             let Some(start) = self.trial(values) else {
                 continue;
             };
-            let (end, met) = self.attempt(start, ranges, &[]);
+            let (end, met) = self.attempt(start, ranges, skip);
             if met {
                 return (end, true);
             }
@@ -473,8 +475,13 @@ impl Solver<'_> {
 
     /// A smallest set of conditions that contradict each other. Every condition that the rest
     /// cannot be met without is left out in turn, so what remains is needed for the contradiction.
-    fn conflict(&self, best: &Trial, first: &Trial, ranges: &[Range]) -> Vec<String> {
+    ///
+    /// The search for a solution can miss one, and then blame the wrong conditions. So the set is
+    /// tried once more from many starts. When it can be met after all, the result is the second
+    /// list: conditions of which any one can be left out to meet the rest.
+    fn conflict(&self, best: &Trial, first: &Trial, ranges: &[Range]) -> [Vec<String>; 2] {
         let mut depends = vec![false; self.names.len()];
+        self.runs.set(MAX_RUNS - RUNS_PER_QUESTION);
         for trial in [best, first] {
             if let Some(slopes) = self.slopes(trial, ranges) {
                 depends
@@ -485,20 +492,35 @@ impl Solver<'_> {
         }
         let is_candidate = |c: &usize| depends[*c] && !self.is_preference[*c];
         let candidates: Vec<usize> = (0..self.names.len()).filter(is_candidate).collect();
+        // Each question gets a budget of its own. One that runs out of it has no answer, and a
+        // guess would send the author after the wrong condition.
+        let has_run_out = Cell::new(false);
+        let is_solved = |skip: &[usize]| {
+            let met = [best, first].into_iter().any(|from| {
+                self.runs.set(MAX_RUNS - RUNS_PER_QUESTION);
+                self.attempt(from.clone(), ranges, skip).1
+            });
+            has_run_out.set(has_run_out.get() || (!met && self.runs.get() >= MAX_RUNS));
+            met
+        };
         let mut left_out: Vec<usize> = Vec::new();
         for condition in &candidates {
             left_out.push(*condition);
-            let is_solved = |from: &Trial| self.attempt(from.clone(), ranges, &left_out).1;
-            if is_solved(best) || is_solved(first) {
+            if is_solved(&left_out) {
                 left_out.pop();
             }
         }
-        let is_needed = |c: &usize| !left_out.contains(c);
-        candidates
-            .into_iter()
-            .filter(is_needed)
-            .map(|c| self.names[c].clone())
-            .collect()
+        let named = |list: Vec<usize>| -> Vec<String> {
+            list.into_iter().map(|c| self.names[c].clone()).collect()
+        };
+        self.runs.set(MAX_RUNS / 2);
+        let is_wrong = self.search(first, ranges, &left_out).1;
+        if is_wrong || has_run_out.get() {
+            let helps = candidates.into_iter().filter(|c| is_solved(&[*c]));
+            return [Vec::new(), named(helps.collect())];
+        }
+        let needed = candidates.into_iter().filter(|c| !left_out.contains(c));
+        [named(needed.collect()), Vec::new()]
     }
 }
 
@@ -560,7 +582,7 @@ pub fn solve(
     let Some(start) = solver.trial(unknowns.iter().map(|u| u.start).collect()) else {
         return Ok(first);
     };
-    let (mut best, met) = solver.search(&start, &ranges);
+    let (mut best, met) = solver.search(&start, &ranges, &[]);
     let mut solution = Solution {
         met,
         ..Solution::default()
@@ -597,7 +619,7 @@ pub fn solve(
             }
         }
         if !met_beyond {
-            solution.conflict = solver.conflict(&best, &start, &ranges);
+            [solution.conflict, solution.any_of] = solver.conflict(&best, &start, &ranges);
         }
         solution.trouble = solver.trouble.take();
     }

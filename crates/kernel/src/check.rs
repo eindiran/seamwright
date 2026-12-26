@@ -3,9 +3,11 @@
 use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
-use seamwright_model::{Code, Design, Diagnostic, EdgeName, Kind, Relation, Requirement, SeamKind};
+use seamwright_model::{
+    Code, Design, Diagnostic, EdgeName, Kind, Piece, Relation, Requirement, SeamKind,
+};
 
-use crate::cut::{Cover, CutPattern, cut_patterns, edge_covers, used_materials};
+use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, used_materials};
 use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
@@ -35,6 +37,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(meet::check(design));
     found.extend(edge_cover(design));
     found.extend(trims::check(design));
+    found.extend(narrow_pieces(design));
     found.extend(marks_outside(design, &patterns));
     found.extend(allowances(design, &patterns));
     found.extend(fabric_width(design, &patterns));
@@ -48,6 +51,17 @@ fn outlines(design: &Design) -> Vec<Diagnostic> {
     for (name, panel) in &design.panels {
         let at = design.source(Kind::Panel, name);
         let line = sewing_line(panel);
+        for edge in &panel.outline {
+            let length = EdgeShape::new(panel, &panel.edges[edge]).map_or(0.0, |s| s.length_mm);
+            if length < LENGTH_TOLERANCE_MM {
+                let message = format!("edge \"{edge}\" of panel \"{name}\" is {length:.1} mm long");
+                found.push(
+                    Diagnostic::error(Code::TooSmall, message)
+                        .with_help("leave the edge out, or check the sizes that it lies between")
+                        .at(at.clone()),
+                );
+            }
+        }
         if let Some(p) = self_crossing(&line) {
             let message = format!(
                 "panel \"{name}\" crosses its own outline near ({:.1} mm, {:.1} mm)",
@@ -96,6 +110,10 @@ fn solution(design: &Design) -> Vec<Diagnostic> {
             .map(|l| format!("\"{}\" at {}", l.unknown, l.limit))
             .collect();
         let mut message = match solution.conflict.as_slice() {
+            [] if !solution.any_of.is_empty() => format!(
+                "the solver found no values that meet every condition together. Without any one of these it does: {}",
+                solution.any_of.join(", ")
+            ),
             [] => "the solver found no values that meet every condition".to_owned(),
             [one] => format!("no value of the unknowns can meet {one}"),
             many => format!(
@@ -170,7 +188,10 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                     .at(at.clone()),
             );
         }
-        let has_none = !matches!(seam.kind, SeamKind::Bound | SeamKind::Dart);
+        let has_none = !matches!(
+            seam.kind,
+            SeamKind::Bound | SeamKind::Dart | SeamKind::Pleat
+        );
         if has_none && seam.layers.iter().any(|l| l.allowance_mm <= 0.0) {
             let message = format!(
                 "seam \"{name}\" has a layer without allowance, so it is sewn right at the cut edge"
@@ -287,6 +308,33 @@ fn allowances(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
     found
 }
 
+/// Pieces that are narrower than their own seam allowance, as with millimeters for centimeters.
+fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
+    let bodies = design
+        .pieces
+        .iter()
+        .filter(|(name, _)| !design.is_strap(name));
+    let narrow = |(name, piece): (&String, &Piece)| {
+        let panel = design.panels.get(&piece.panel)?;
+        let (low, high) = bounds(&sewing_line(panel));
+        let width = (high.x - low.x).min(high.y - low.y);
+        let covers = panel
+            .outline
+            .iter()
+            .flat_map(|e| edge_covers(design, name, e));
+        let allowance = covers.map(|c| c.2.width_mm()).fold(0.0, f64::max);
+        (width < allowance && width < 10.0).then(|| {
+            let message = format!(
+                "piece \"{name}\" is only {width:.1} mm wide between its sewing lines, and has {allowance:.0} mm of allowance"
+            );
+            Diagnostic::warning(Code::TooSmall, message)
+                .with_help("check the units of its sizes")
+                .at(design.source(Kind::Piece, name))
+        })
+    };
+    bodies.filter_map(narrow).collect()
+}
+
 fn marks_outside(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
@@ -297,6 +345,12 @@ fn marks_outside(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
             .iter()
             .for_each(|p| outline.line_to(*p));
         outline.close_path();
+        let mut sewing = BezPath::new();
+        sewing.move_to(pattern.sewing_line[0]);
+        pattern.sewing_line[1..]
+            .iter()
+            .for_each(|p| sewing.line_to(*p));
+        sewing.close_path();
         // A line may end on the outline, where rounding decides which side it is on.
         let near = |p: &Point| {
             outline
@@ -311,6 +365,19 @@ fn marks_outside(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
                 );
                 let at = design.source(Kind::Panel, &pattern.panel);
                 found.push(Diagnostic::error(Code::MarkOutside, message).at(at));
+                continue;
+            }
+            let in_allowance = |p: &&Point| {
+                let edges = || sewing.segments();
+                !sewing.contains(**p) && !edges().any(|s| s.nearest(**p, 1e-3).distance_sq < 0.25)
+            };
+            if let Some(p) = mark.iter().find(in_allowance) {
+                let message = format!(
+                    "mark \"{name}\" of panel \"{}\" lies in the seam allowance, at ({:.1} mm, {:.1} mm), so it disappears in a seam",
+                    pattern.panel, p.x, p.y
+                );
+                let at = design.source(Kind::Panel, &pattern.panel);
+                found.push(Diagnostic::warning(Code::MarkOutside, message).at(at));
             }
         }
     }

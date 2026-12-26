@@ -160,7 +160,8 @@ fill = "#abcdef"
 [materials.cotton]
 color = "#fedcba"
 [title]
-lines = ["name"]
+lines = ["name", "text"]
+text = "Fern & Thread"
 [svg]
 text = "text"
 "##,
@@ -180,6 +181,7 @@ text = "text"
         "{title}"
     );
     assert!(!svg.contains("Cut 2"), "{svg}");
+    assert!(svg.contains(">Fern &amp; Thread<"), "{svg}");
 }
 
 /// What the command prints is a style file as it stands.
@@ -327,7 +329,8 @@ steps([sew("ruffle"), sew("band")])
         text.contains("lay skirt.top under band.bottom, right sides up, overlapping by 20 mm"),
         "{text}"
     );
-    let gap = "Leave it open between the notches at 120 mm and 240 mm from the c end of skirt.top.";
+    let gap =
+        "Leave it open between the notches at 120 mm and 240 mm from the right end of skirt.top.";
     assert!(text.contains(gap), "{text}");
 }
 
@@ -347,12 +350,61 @@ steps([sew("side"), stuff(through = box.bottom, filling = fluff, volume = 10 * c
     );
     // Each cord is cut longer by the allowance of its seam.
     assert!(
-        text.contains("satin cord, 4 mm thick: 63 cm, cut into 32 cm + 32 cm"),
+        text.contains("satin cord, 4 mm thick: 64 cm, cut into 32 cm + 32 cm"),
         "{text}"
     );
-    assert!(text.contains("wool: about 90 g for 6.0 liters\n"), "{text}");
+    assert!(
+        text.contains("wool: about 90 g for 6.0 liters, at 15 g per liter\n"),
+        "{text}"
+    );
     assert!(text.contains("Binding: 70 cm"), "{text}");
     assert!(text.contains("2 x snap"), "{text}");
+}
+
+/// Bound layers take one binding, and a zip is as long as its opening.
+#[test]
+fn bindings_and_zips_are_counted_once() {
+    let text = check_rectangles(
+        r#"
+layers = [rectangle(name, 20 * cm, 20 * cm) for name in ["back", "batting", "front"]]
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("edge", around(layers[0]), layer(around(layers[1]), face = "up"), layer(around(layers[2]), face = "up"), kind = "bound", allowance = 0 * mm)
+bag = [rectangle(name, 30 * cm, 20 * cm) for name in ["one", "two"]]
+seam("top", bag[0].top, bag[1].top, allowance = 1 * cm, opening = (10 * pct, 90 * pct))
+steps([stack(layers), sew("edge"), sew("top"), insert_zip("top", what = "metal zip")])
+"#,
+    );
+    assert!(text.contains("Binding: 80 cm"), "{text}");
+    assert!(text.contains("metal zip, 24 cm long"), "{text}");
+    assert!(
+        text.contains("Bind all layers together in one go: 800 mm of binding"),
+        "{text}"
+    );
+    // All of it fits side by side on 140 cm, and the bag is 21 cm high with its allowance.
+    assert!(
+        text.contains("canvas: 25 cm of fabric that is 140 cm wide"),
+        "{text}"
+    );
+}
+
+/// A reader such as `head` closes the pipe before everything is printed.
+#[test]
+fn a_reader_that_stops_early_is_no_failure() {
+    use std::process::Stdio;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_seamwright"));
+    let command = command.arg("guide").stdout(Stdio::piped());
+    let mut child = command
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the command runs");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("the command ends");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

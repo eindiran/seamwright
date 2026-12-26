@@ -204,7 +204,7 @@ pub(crate) fn self_crossing(polygon: &[Point]) -> Option<Point> {
     None
 }
 
-fn crossing(first: (Point, Point), second: (Point, Point)) -> Option<Point> {
+pub(crate) fn crossing(first: (Point, Point), second: (Point, Point)) -> Option<Point> {
     let (along_first, along_second) = (first.1 - first.0, second.1 - second.0);
     let cross = along_first.cross(along_second);
     if cross.abs() < 1e-12 {
@@ -349,7 +349,7 @@ fn without_loop(points: Vec<Point>, tip: Point, reach: f64) -> Vec<Point> {
 /// it: where the piece narrows toward the hem, the first fold widens again. `beside` is a point on
 /// the cut line of the neighboring side, and `side` its direction toward the hem. `None` when the
 /// two meet at a right angle, or so flat that a fold cannot follow the side.
-fn hem_end(
+pub(crate) fn hem_end(
     beside: Point,
     corner: Point,
     hem: Vec2,

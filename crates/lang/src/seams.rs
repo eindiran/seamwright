@@ -1,0 +1,223 @@
+//! Seams as an author writes them. The model has every seam in the direction of its first layer's
+//! outline, and an author may list it from either end.
+
+use anyhow::{Context, bail};
+use seamwright_model::{Caught, Design, EdgeRun, Face, Layer, Seam, SeamKind};
+use starlark::values::Value;
+
+use crate::api::{edge_refs, place, wrong};
+use crate::item::{EdgePart, EdgeRef, Item, ItemValue, Place};
+use crate::number::{Dimension, Number};
+
+pub(crate) fn kind(name: &str) -> anyhow::Result<SeamKind> {
+    Ok(match name {
+        "plain" => SeamKind::Plain,
+        "french" => SeamKind::French,
+        "flat_felled" => SeamKind::FlatFelled,
+        "lapped" => SeamKind::Lapped,
+        "bound" => SeamKind::Bound,
+        other => {
+            bail!("kind is \"{other}\", but has to be plain, french, flat_felled, lapped, or bound")
+        }
+    })
+}
+
+/// What a `seam()` call is given.
+pub(crate) struct Written<'v> {
+    pub kind: SeamKind,
+    pub layers: Vec<Value<'v>>,
+    pub allowance_mm: Option<f64>,
+    pub opening: Option<(Value<'v>, Value<'v>)>,
+    pub caught: Vec<(Value<'v>, Value<'v>)>,
+}
+
+impl Written<'_> {
+    pub fn into_seam(self, design: &Design) -> anyhow::Result<Seam> {
+        let kind = self.kind;
+        let layers = self.layers.into_iter().enumerate();
+        let mut layers: Vec<WrittenLayer> = layers
+            .map(|(i, value)| WrittenLayer::new(value, i, kind, self.allowance_mm))
+            .collect::<anyhow::Result<_>>()?;
+        let total: f64 = layers
+            .first()
+            .map_or(0.0, |l| l.edges.iter().map(EdgeRef::length_mm).sum());
+        let mut opening = self
+            .opening
+            .map(|(from, to)| opening(from, to))
+            .transpose()?;
+        let caught = self
+            .caught
+            .into_iter()
+            .map(|(end, at)| caught_end(end, at, total));
+        let mut caught: Vec<Caught> = caught.collect::<anyhow::Result<_>>()?;
+
+        let joined = |backward| -> usize {
+            let layers = layers.iter().enumerate();
+            layers
+                .map(|(i, layer)| layer.joined(design, i, kind, backward))
+                .sum()
+        };
+        let is_backward = joined(true) > joined(false);
+        // Places count from the first point of the first edge. That is the end where a list
+        // starts, but a single edge can be passed from its last point.
+        let is_from_last_point = layers.first().is_some_and(|layer| {
+            let single = <&[EdgeRef; 1]>::try_from(&layer.edges[..]).ok();
+            let piece = single.and_then(|[edge]| edge.piece.as_ref());
+            piece.is_some_and(|p| kind.reverses(0, layer.face, p.mirrored) != is_backward)
+        });
+        if is_from_last_point != is_backward {
+            opening = opening.map(|(start, end)| (1.0 - end, 1.0 - start));
+            for end in &mut caught {
+                end.at = 1.0 - end.at;
+            }
+        }
+        if is_backward {
+            for layer in &mut layers {
+                layer.edges.reverse();
+            }
+        }
+        let layers = layers.into_iter().enumerate();
+        Ok(Seam {
+            kind,
+            layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
+            opening,
+            caught,
+        })
+    }
+}
+
+fn opening(from: Value<'_>, to: Value<'_>) -> anyhow::Result<(f64, f64)> {
+    let what = "an end of the opening";
+    let from = Number::expect(from, Dimension::NONE, what)?;
+    let to = Number::expect(to, Dimension::NONE, what)?;
+    if from < -1e-9 || to > 1.0 + 1e-9 || from >= to {
+        bail!(
+            "the opening goes from {:.0} to {:.0} percent of the seam, but has to lie within it. Is it longer than the seam?",
+            from * 100.0,
+            to * 100.0
+        );
+    }
+    if from <= 1e-9 && to >= 1.0 - 1e-9 {
+        bail!(
+            "the opening is the whole seam, which leaves nothing to sew. Give the edges a finish instead"
+        );
+    }
+    Ok((from.max(0.0), to.min(1.0)))
+}
+
+/// The parts of an edge in the order in which a layer of a seam passes them.
+fn runs(edge: EdgeRef, is_reversed: impl Fn(bool) -> bool) -> Vec<EdgeRun> {
+    let Some(piece) = edge.piece else {
+        return Vec::new();
+    };
+    let run = |part: EdgePart| EdgeRun {
+        piece: piece.name.clone(),
+        edge: part.edge,
+        start: part.start,
+        end: part.end,
+    };
+    let mut runs: Vec<EdgeRun> = edge.parts.into_iter().map(run).collect();
+    if is_reversed(piece.mirrored) {
+        runs.reverse();
+    }
+    runs
+}
+
+/// A layer as an author wrote it, with its edges in the order given.
+struct WrittenLayer {
+    edges: Vec<EdgeRef>,
+    face: Face,
+    ease: f64,
+    allowance_mm: f64,
+}
+
+impl WrittenLayer {
+    fn new(
+        value: Value<'_>,
+        index: usize,
+        kind: SeamKind,
+        default_allowance: Option<f64>,
+    ) -> anyhow::Result<Self> {
+        let (edges, face, ease, own_allowance) = match ItemValue::of(value).as_deref() {
+            Some(Item::Layer {
+                edges,
+                face,
+                ease,
+                allowance_mm,
+            }) => (edges.clone(), *face, *ease, *allowance_mm),
+            _ => (edge_refs(value)?, None, 0.0, None),
+        };
+        let allowance_mm = own_allowance
+            .or(default_allowance)
+            .context("give the seam an allowance, such as allowance = 10 * mm")?;
+        Ok(Self {
+            edges,
+            // Right sides together, unless the author says otherwise. A lapped seam is sewn from
+            // the right side, with every layer facing up.
+            face: face.unwrap_or(match (index, kind) {
+                (0, _) | (_, SeamKind::Lapped) => Face::Up,
+                _ => Face::Down,
+            }),
+            ease,
+            allowance_mm,
+        })
+    }
+
+    /// How many neighbors in the list share a corner where the seam goes from one to the next.
+    /// `backward` is for a seam that is listed from its other end.
+    fn joined(&self, design: &Design, index: usize, kind: SeamKind, backward: bool) -> usize {
+        let ends = |edge: &EdgeRef| -> Option<[String; 2]> {
+            let piece = edge.piece.as_ref()?;
+            let edges = &design.panels.get(&edge.panel)?.edges;
+            let (first, last) = (edge.parts.first()?, edge.parts.last()?);
+            let ends = [
+                edges.get(&first.edge)?.from.clone(),
+                edges.get(&last.edge)?.to.clone(),
+            ];
+            let is_reversed = kind.reverses(index, self.face, piece.mirrored) != backward;
+            let [from, to] = ends;
+            Some(if is_reversed { [to, from] } else { [from, to] })
+        };
+        let is_joined = |pair: &&[EdgeRef]| {
+            let piece = |edge: &EdgeRef| edge.piece.as_ref().map(|p| p.name.clone());
+            let corners = (ends(&pair[0]), ends(&pair[1]));
+            piece(&pair[0]) == piece(&pair[1])
+                && matches!(corners, (Some([_, end]), Some([start, _])) if end == start)
+        };
+        self.edges.windows(2).filter(is_joined).count()
+    }
+
+    fn into_layer(self, index: usize, kind: SeamKind) -> Layer {
+        let is_reversed = |mirrored| kind.reverses(index, self.face, mirrored);
+        Layer {
+            runs: self
+                .edges
+                .into_iter()
+                .flat_map(|e| runs(e, is_reversed))
+                .collect(),
+            face: self.face,
+            ease_ratio: 1.0 + self.ease,
+            allowance_mm: self.allowance_mm,
+        }
+    }
+}
+
+/// The end of a strap, with its middle at a place on a seam of this length.
+fn caught_end(value: Value<'_>, at: Value<'_>, seam_mm: f64) -> anyhow::Result<Caught> {
+    let item = ItemValue::of(value);
+    let Some(Item::TrimEnd { trim, end }) = item.as_deref() else {
+        return Err(wrong(
+            value,
+            "an end of a strap or cord, such as handle.start",
+        ));
+    };
+    let at = match place(at, "the place on the seam")? {
+        Place::Fraction(share) => share,
+        Place::Millimeters(mm) => mm / seam_mm.max(1e-9),
+    };
+    Ok(Caught {
+        trim: trim.clone(),
+        end: *end,
+        at,
+    })
+}

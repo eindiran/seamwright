@@ -27,6 +27,10 @@ fn the_examples_have_no_problems() {
         "cushion.star",
         "glasses_case.star",
         "top.star",
+        "skirt.star",
+        "tote.star",
+        "bunny.star",
+        "mask.star",
     ] {
         assert_eq!(problems(&example(name)), [], "{name}");
     }
@@ -39,19 +43,21 @@ fn wrong_joins_with_right_lengths_are_reported() {
         "[back.box_l_side, front.box_r_side]",
         "[front.box_r_side, back.box_l_side]",
     );
-    let codes: Vec<_> = problems(&swapped).iter().map(|d| d.code).collect();
-    assert_eq!(
-        codes,
-        [Code::LooseJoint; 2],
-        "once for the shell and once for the lining"
-    );
+    let found = problems(&swapped);
+    let loose = found.iter().filter(|d| d.code == Code::LooseJoint).count();
+    assert_eq!(loose, 2, "once for the shell and once for the lining");
+    let is_expected = |d: &Diagnostic| [Code::LooseJoint, Code::CornersApart].contains(&d.code);
+    assert!(found.iter().all(is_expected), "{found:#?}");
 
     let reversed = example("cushion.star")
         .replace("lower.left.part(both, 1)", "lower.left.part(0, 1 - both)")
         .replace("lower.left.part(0, both)", "lower.left.part(1 - both, 1)");
     let found = problems(&reversed);
     assert!(
-        !found.is_empty() && found.iter().all(|d| d.code == Code::SeamJump),
+        found.iter().any(|d| d.code == Code::SeamJump)
+            && found
+                .iter()
+                .all(|d| [Code::SeamJump, Code::CornersApart].contains(&d.code)),
         "{found:#?}"
     );
     assert!(
@@ -196,7 +202,7 @@ fn each_mistake_is_reported_as_itself() {
         (
             "base_opening = (30 * pct, 70 * pct)",
             "base_opening = (70 * pct, 30 * pct)",
-            &[Code::BadEdgeRun; 2],
+            &[Code::Evaluation],
         ),
         ("    sew(\"top_back\"),\n", "", &[Code::StepOrder]),
         ("    close(\"lining_base\"),\n", "", &[Code::StepOrder]),
@@ -218,7 +224,11 @@ fn each_mistake_is_reported_as_itself() {
         (
             "shell_back.top, lining_back.top,",
             "shell_back.top, lining_front.top,",
-            &[Code::UnfinishedEdge, Code::EdgeUsedTwice],
+            &[
+                Code::CornersApart,
+                Code::UnfinishedEdge,
+                Code::EdgeUsedTwice,
+            ],
         ),
         (
             "seam(\"top_front\", shell_front.top, lining_front.top,",

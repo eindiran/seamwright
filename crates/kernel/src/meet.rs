@@ -6,19 +6,20 @@
 use std::collections::BTreeSet;
 
 use kurbo::Point;
-use seamwright_model::{Code, Design, Diagnostic, Kind, Panel, Seam};
+use seamwright_model::{Code, Design, Diagnostic, EdgeRun, Kind, Panel, Seam};
 
 use crate::cut::bounds;
+use crate::fit;
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
 
 /// A place on an edge of a piece, as a fraction of the edge from its first point.
 #[derive(Debug, Clone)]
-struct Place<'a> {
-    piece: &'a str,
-    edge: &'a str,
+pub(crate) struct Place<'a> {
+    pub piece: &'a str,
+    pub edge: &'a str,
     at: f64,
     edge_mm: f64,
-    position: Point,
+    pub position: Point,
     is_inside_edge: bool,
 }
 
@@ -44,14 +45,14 @@ impl<'a> Place<'a> {
     }
 
     /// The name of the corner here, when this is an end of the edge.
-    fn corner(&self, design: &'a Design) -> Option<&'a str> {
+    pub fn corner(&self, design: &'a Design) -> Option<&'a str> {
         let edge = design.panel_of(self.piece)?.edges.get(self.edge)?;
         let end = if self.at < 0.5 { &edge.from } else { &edge.to };
         (!self.is_inside_edge).then_some(end)
     }
 
     /// A name for the place. Edges that share a corner give it the same name.
-    fn name(&self, design: &Design) -> String {
+    pub fn name(&self, design: &Design) -> String {
         match self.corner(design) {
             Some(corner) => format!("{}.{corner}", self.piece),
             None => format!(
@@ -65,10 +66,10 @@ impl<'a> Place<'a> {
 }
 
 /// A stretch of a seam in which every layer follows a single edge.
-struct Stretch<'a> {
-    seam: &'a str,
+pub(crate) struct Stretch<'a> {
+    pub seam: &'a str,
     /// The place of every layer at the start, and at the end.
-    ends: [Vec<Place<'a>>; 2],
+    pub ends: [Vec<Place<'a>>; 2],
 }
 
 fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<'a>> {
@@ -93,6 +94,73 @@ fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<
     stops.windows(2).map(stretch).collect()
 }
 
+/// Groups of names that belong together.
+#[derive(Default)]
+pub(crate) struct Groups(Vec<BTreeSet<String>>);
+
+impl Groups {
+    pub fn join(&mut self, names: impl IntoIterator<Item = String>) {
+        let mut joined: BTreeSet<String> = names.into_iter().collect();
+        self.0.retain(|group| {
+            let is_apart = group.is_disjoint(&joined);
+            if !is_apart {
+                joined.extend(group.iter().cloned());
+            }
+            is_apart
+        });
+        self.0.push(joined);
+    }
+
+    pub fn groups(&self) -> &[BTreeSet<String>] {
+        &self.0
+    }
+
+    pub fn has_both(&self, a: &str, b: &str) -> bool {
+        self.0
+            .iter()
+            .any(|group| group.contains(a) && group.contains(b))
+    }
+}
+
+/// What a set of seams brings together, by the names of places.
+pub(crate) fn joined_by<'a>(
+    design: &Design,
+    seams: impl IntoIterator<Item = (&'a str, &'a Seam)>,
+) -> Groups {
+    let mut groups = Groups::default();
+    for (name, seam) in seams {
+        for stretch in stretches(design, name, seam) {
+            for end in &stretch.ends {
+                groups.join(end.iter().map(|p| p.name(design)));
+            }
+        }
+    }
+    groups
+}
+
+/// The names of the places where a layer of a seam starts and ends.
+pub(crate) fn ends_of(design: &Design, path: &Path) -> Option<(String, String)> {
+    let (first, last) = (path.legs.first()?, path.legs.last()?);
+    Some((
+        Place::new(first, first.begin).name(design),
+        Place::new(last, last.end).name(design),
+    ))
+}
+
+/// Pairs of edges that a layer passes one after the other, with the names of the two places that
+/// have to be joined for that.
+pub(crate) fn joints<'a>(
+    design: &Design,
+    path: &Path<'a>,
+) -> Vec<(&'a EdgeRun, &'a EdgeRun, String, String)> {
+    let joint = |pair: &[Leg<'a>]| {
+        let end = Place::new(&pair[0], pair[0].end).name(design);
+        let start = Place::new(&pair[1], pair[1].begin).name(design);
+        (pair[0].run, pair[1].run, end, start)
+    };
+    path.legs.windows(2).map(joint).collect()
+}
+
 pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
     let all: Vec<Stretch> = design
         .seams
@@ -100,8 +168,9 @@ pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
         .flat_map(|(n, s)| stretches(design, n, s))
         .collect();
     let mut found = jumps(design, &all);
-    found.extend(loose_joints(design, &all));
+    found.extend(loose_joints(design));
     found.extend(uneven_pairs(design, &all));
+    found.extend(fit::check(design, &all));
     found
 }
 
@@ -138,6 +207,22 @@ fn jumps(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 if place.is_same_place(next) || !is_sewn(design, place, next) {
                     continue;
                 }
+                // The two ends of a strip are one place where the strip is sewn into a ring.
+                let names = [place.name(design), next.name(design)];
+                let is_ring = all
+                    .iter()
+                    .filter(|s| s.seam != *seam && s.seam != *next_seam)
+                    .any(|s| {
+                        let ends = s.ends.iter();
+                        let has = |end: &Vec<Place>, name: &String| {
+                            end.iter().any(|p| p.name(design) == *name)
+                        };
+                        ends.into_iter()
+                            .any(|end| names.iter().all(|name| has(end, name)))
+                    });
+                if is_ring {
+                    continue;
+                }
                 let (piece, name) = (place.piece, place.edge);
                 if !reported.insert((edge.piece, edge.edge, piece, name, *seam, *next_seam)) {
                     continue;
@@ -150,7 +235,7 @@ fn jumps(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                     next.at * 100.0
                 );
                 let help = format!(
-                    "check the part() of {piece}.{name} in both seams. Fractions count from the edge's first point, whichever way the seam runs"
+                    "check the part() of {piece}.{name} in both seams. Fractions count from the edge's first point, whichever way the seam runs, so part(0, 0.4) of a right edge lies on part(0.6, 1) of a left one"
                 );
                 found.push(
                     Diagnostic::error(Code::SeamJump, message)
@@ -184,44 +269,35 @@ fn is_sewn(design: &Design, a: &Place, b: &Place) -> bool {
     (high - reached) * a.edge_mm < SAME_PLACE_MM
 }
 
+const LISTING: &str = "list the edges in the order in which the seam passes them, with every layer from the same end. Right sides together, a second copy of a piece runs the other way around, so its edges are listed in reverse, unless it is cut with mirrored = True";
+
 /// Edges that follow each other in a layer have to be joined where they meet.
-fn loose_joints(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
+fn loose_joints(design: &Design) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for (name, seam) in &design.seams {
         if seam.layers.iter().all(|l| l.runs.len() < 2) {
             continue;
         }
-        // What the other seams bring together, as groups of point names.
-        let mut groups: Vec<BTreeSet<String>> = Vec::new();
-        for end in all.iter().filter(|s| s.seam != name).flat_map(|s| &s.ends) {
-            let mut joined: BTreeSet<String> = end.iter().map(|p| p.name(design)).collect();
-            groups.retain(|group| {
-                let apart = group.is_disjoint(&joined);
-                if !apart {
-                    joined.extend(group.iter().cloned());
-                }
-                apart
-            });
-            groups.push(joined);
-        }
+        let others = design.seams.iter().filter(|(n, _)| *n != name);
+        let groups = joined_by(design, others.map(|(n, s)| (n.as_str(), s)));
         for path in paths(design, seam) {
-            for pair in path.legs.windows(2) {
-                let end = Place::new(&pair[0], pair[0].end).name(design);
-                let start = Place::new(&pair[1], pair[1].begin).name(design);
-                if end == start
-                    || groups
-                        .iter()
-                        .any(|g| g.contains(&end) && g.contains(&start))
-                {
+            for (here, there, end, start) in joints(design, &path) {
+                if end == start || groups.has_both(&end, &start) {
                     continue;
                 }
                 let message = format!(
                     "seam \"{name}\" goes from {}.{} on to {}.{}, but nothing joins the two where they meet",
-                    pair[0].run.piece, pair[0].run.edge, pair[1].run.piece, pair[1].run.edge
+                    here.piece, here.edge, there.piece, there.edge
                 );
-                found.push(
+                // One piece of fabric cannot jump. Two pieces can be left open between them.
+                let problem = if here.piece == there.piece {
+                    Diagnostic::error(Code::LooseJoint, message)
+                } else {
                     Diagnostic::warning(Code::LooseJoint, message)
-                        .with_help("list the edges in the order in which the seam passes them, with every layer from the same end. If that is so already, list every layer from the other end")
+                };
+                found.push(
+                    problem
+                        .with_help(LISTING)
                         .at(design.source(Kind::Seam, name)),
                 );
             }
@@ -368,7 +444,7 @@ fn mirrored_pairs(design: &Design) -> Vec<(&str, &str)> {
 }
 
 /// True when a panel's corners are the same left and right, or top and bottom.
-fn is_symmetric(panel: &Panel) -> bool {
+pub(crate) fn is_symmetric(panel: &Panel) -> bool {
     let corners: Vec<Point> = panel
         .points
         .values()

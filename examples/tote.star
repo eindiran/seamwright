@@ -60,6 +60,7 @@ steps(handles[0].steps + handles[1].steps + tie.steps + closing_tie.steps + [
     sew("lining_base"),
     turn(through = "lining_base"),
     close("lining_base"),
+    manual("Push the lining into the outer bag"),
     topstitch("top_outer_front"),
     topstitch("top_outer_back"),
 ])

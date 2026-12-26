@@ -1,12 +1,16 @@
-//! Straps, cords, and stuffing: where they go, whether they fit, and how much is needed.
+//! Straps, cords, elastic, and stuffing: where they go, whether they fit, and how much is needed.
 
 use std::collections::BTreeMap;
 
+use kurbo::{Point, Vec2};
 use seamwright_model::{
-    Caught, Code, Design, Diagnostic, EdgeName, Finish, Kind, Made, Operation, Seam, Trim, TrimEnd,
+    Attached, BoughtKind, Caught, Code, Design, Diagnostic, EdgeName, Finish, Kind, Made,
+    Operation, Seam, Trim, TrimEnd,
 };
 
-use crate::outline::{EdgeShape, sewing_line, signed_area};
+use crate::cut::{Cover, SMOOTH_DEG, edge_covers};
+use crate::meet::{ends_of, joined_by, joints};
+use crate::outline::{EdgeShape, corner_angles, crossing, outward, sewing_line, signed_area};
 use crate::path::{edge_names, paths};
 
 /// The allowance that an end of a trim gets from the seam that it is caught in.
@@ -39,6 +43,116 @@ pub fn uncut_length_mm(design: &Design, name: &str) -> f64 {
             .sum::<f64>()
 }
 
+/// True when a seam goes all the way around, so that its end meets its start.
+fn is_ring(design: &Design, seam: &Seam) -> bool {
+    let first = paths(design, seam).into_iter().next();
+    let Some((start, end)) = first.and_then(|path| ends_of(design, &path)) else {
+        return false;
+    };
+    let others = design.seams.iter().filter(|(_, s)| !std::ptr::eq(*s, seam));
+    start == end || joined_by(design, others.map(|(n, s)| (n.as_str(), s))).has_both(&start, &end)
+}
+
+/// The part of a seam that an end of a strap takes, as fractions of its length. Where the seam is
+/// a ring, a strap over its ends takes two parts.
+pub(crate) fn spans(design: &Design, seam: &Seam, caught: &Caught) -> Vec<(f64, f64)> {
+    let total = paths(design, seam)
+        .first()
+        .map_or(0.0, |p| p.length_mm)
+        .max(1e-9);
+    let half = design
+        .trims
+        .get(&caught.trim)
+        .map_or(0.0, |t| t.width_mm / 2.0)
+        / total;
+    let (low, high) = (caught.at - half, caught.at + half);
+    let is_over = low < -1e-9 || high > 1.0 + 1e-9;
+    if !is_over || high - low >= 1.0 || !is_ring(design, seam) {
+        return vec![(low, high)];
+    }
+    if low < 0.0 {
+        vec![(low + 1.0, 1.0), (0.0, high)]
+    } else {
+        vec![(low, 1.0), (0.0, high - 1.0)]
+    }
+}
+
+/// Where an end of a strap lies on a piece.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StrapLines {
+    pub name: String,
+    /// The sides of the strap, from the sewing line into the piece.
+    pub line: Vec<Point>,
+    /// The middle of the side that is farthest from the seam, and the direction away from it.
+    pub foot: Point,
+    pub inward: Vec2,
+}
+
+/// A strap is drawn on every layer of its seam. It is drawn in parts where it lies over a joint or
+/// a dart.
+pub(crate) fn straps_on(design: &Design, piece: &str) -> Vec<StrapLines> {
+    /// Enough to see which way it lies.
+    const SHOWN_MM: f64 = 30.0;
+    let mut out: Vec<StrapLines> = Vec::new();
+    for seam in design.seams.values() {
+        for caught in &seam.caught {
+            let Some(trim) = design.trims.get(&caught.trim) else {
+                continue;
+            };
+            let all = spans(design, seam, caught);
+            for path in paths(design, seam) {
+                for (low, high) in &all {
+                    for leg in path.legs.iter().filter(|l| l.run.piece == piece) {
+                        let (from, to) = (low.max(leg.begin), high.min(leg.end));
+                        if (to - from) * path.length_mm < 0.5 {
+                            continue;
+                        }
+                        let (a, _) = leg.shape.at(leg.on_edge(from));
+                        let (b, _) = leg.shape.at(leg.on_edge(to));
+                        let (_, direction) = leg.shape.at(leg.on_edge(f64::midpoint(from, to)));
+                        let inward = -outward(direction);
+                        let room = room_ahead(design, piece, a.midpoint(b), inward);
+                        let away = inward * SHOWN_MM.min(trim.length_mm).min(0.6 * room);
+                        let mut line = vec![a + away, b + away];
+                        // No line where the strap goes on over a joint.
+                        if from <= low + 1e-9 {
+                            line.insert(0, a);
+                        }
+                        if to >= high - 1e-9 {
+                            line.push(b);
+                        }
+                        out.push(StrapLines {
+                            name: caught.trim.clone(),
+                            line,
+                            foot: a.midpoint(b) + away,
+                            inward,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // Both ends of a loop are in one place.
+    out.dedup_by(|a, b| a.name == b.name && a.foot.distance(b.foot) < 1.0);
+    out
+}
+
+/// How far a piece reaches from a place on its outline.
+fn room_ahead(design: &Design, piece: &str, from: Point, inward: Vec2) -> f64 {
+    let Some(panel) = design.panel_of(piece) else {
+        return f64::INFINITY;
+    };
+    let outline = sewing_line(panel);
+    let next = outline.iter().cycle().skip(1);
+    let far = from + inward * 1e4;
+    let hits = outline
+        .iter()
+        .zip(next)
+        .filter_map(|(a, b)| crossing((from, far), (*a, *b)));
+    let distances = hits.map(|p| p.distance(from)).filter(|d| *d > 1.0);
+    distances.fold(f64::INFINITY, f64::min)
+}
+
 /// A rough volume of a stuffed body, from the fabric around it. `None` without any fabric.
 ///
 /// No body holds more than a ball with the same surface. A square cushion holds 0.7 of that, a
@@ -48,160 +162,339 @@ pub(crate) fn volume_mm3<'a>(
     pieces: impl IntoIterator<Item = &'a str>,
 ) -> Option<f64> {
     const SHARE_OF_BALL: f64 = 0.6;
-    let outer = pieces
-        .into_iter()
-        .filter(|p| !design.trims.contains_key(*p));
+    let outer = pieces.into_iter().filter(|p| !design.is_strap(p));
     let panels = outer.filter_map(|p| design.panel_of(p));
     let surface: f64 = panels.map(|p| signed_area(&sewing_line(p))).sum();
     let ball = surface.max(0.0).powf(1.5) / (6.0 * std::f64::consts::PI.sqrt());
     (ball > 0.0).then_some(SHARE_OF_BALL * ball)
 }
 
-fn end_name(caught: &Caught) -> String {
-    format!("{}.{}", caught.trim, caught.end.edge())
+fn end_name(trim: &str, end: TrimEnd) -> String {
+    format!("{trim}.{}", end.edge())
 }
 
 pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for (name, seam) in &design.seams {
         let at = design.source(Kind::Seam, name);
-        let errors = misplaced(design, name, seam).into_iter();
-        found.extend(errors.map(|m| Diagnostic::error(Code::TrimPlace, m).at(at.clone())));
+        found.extend(
+            misplaced(design, name, seam)
+                .into_iter()
+                .map(|d| d.at(at.clone())),
+        );
     }
     for (name, trim) in &design.trims {
         let at = design.source(Kind::Trim, name);
-        for end in [TrimEnd::Start, TrimEnd::End] {
-            let seams: Vec<&str> = catching(design, name)
-                .filter(|(_, _, c)| c.end == end)
-                .map(|(s, _, _)| s)
-                .collect();
-            if let [first, second, ..] = seams[..] {
-                let message = format!(
-                    "{name}.{} is caught in seam \"{first}\" and again in seam \"{second}\"",
-                    end.edge()
-                );
-                found.push(Diagnostic::error(Code::EdgeUsedTwice, message).at(at.clone()));
-            }
-            let is_closed =
-                matches!(trim.made, Made::Fabric { closed, .. } if closed[end as usize]);
-            if is_closed && let Some(seam) = seams.first() {
-                let message = format!(
-                    "{name}.{} is sewn shut, and is caught in seam \"{seam}\" as well",
-                    end.edge()
-                );
-                found.push(
-                    Diagnostic::warning(Code::TrimPlace, message)
-                        .with_help("an end that disappears in a seam can stay \"open\"")
-                        .at(at.clone()),
-                );
-            }
-        }
+        found.extend(
+            ends_held(design, name, trim)
+                .into_iter()
+                .map(|d| d.at(at.clone())),
+        );
+        found.extend(too_short(design, name, trim).map(|d| d.at(at)));
     }
-    for (i, step) in design.steps.iter().enumerate() {
-        if let Operation::Thread { trim, through } = &step.operation {
-            let at = design.source(Kind::Step, &i.to_string());
-            let errors = threading(design, trim, &design.trims[trim], through).into_iter();
-            found.extend(errors.map(|d| d.at(at.clone())));
-        }
-    }
+    found.extend(tunnels(design));
     found
 }
 
-/// Ends that hang over their seam, lie in its opening, or lie on each other.
-fn misplaced(design: &Design, name: &str, seam: &Seam) -> Vec<String> {
+/// Ends that hang over their seam, lie in its opening or over a corner, or lie on each other.
+fn misplaced(design: &Design, name: &str, seam: &Seam) -> Vec<Diagnostic> {
     /// What nobody would see.
     const SLACK_MM: f64 = 0.5;
-    let total = paths(design, seam).first().map_or(0.0, |p| p.length_mm);
-    let span = |caught: &Caught| {
-        let (middle, half) = (caught.at * total, design.trims[&caught.trim].width_mm / 2.0);
-        (middle - half, middle + half)
+    let paths = paths(design, seam);
+    let total = paths.first().map_or(0.0, |p| p.length_mm);
+    let error = |message: String| Diagnostic::error(Code::TrimPlace, message);
+    let slack = SLACK_MM / total.max(1e-9);
+    let overlap = |a: &[(f64, f64)], b: &[(f64, f64)]| {
+        a.iter().any(|(low, high)| {
+            b.iter()
+                .any(|(from, to)| low + slack < *to && from + slack < *high)
+        })
     };
     let mut found = Vec::new();
     for (i, caught) in seam.caught.iter().enumerate() {
-        let ((low, high), end) = (span(caught), end_name(caught));
-        let width = high - low;
-        let middle = f64::midpoint(low, high);
-        if low < -SLACK_MM || high > total + SLACK_MM {
-            found.push(format!(
-                "{end} is {width:.0} mm wide, and hangs over an end of seam \"{name}\", which is {total:.0} mm long, when its middle is at {middle:.0} mm"
-            ));
-        }
-        let overlaps = |from: f64, to: f64| low + SLACK_MM < to && from + SLACK_MM < high;
-        if seam
-            .opening
-            .is_some_and(|(from, to)| overlaps(from * total, to * total))
+        let (all, end) = (
+            spans(design, seam, caught),
+            end_name(&caught.trim, caught.end),
+        );
+        let width = design.trims[&caught.trim].width_mm;
+        if all
+            .iter()
+            .any(|(low, high)| *low < -slack || *high > 1.0 + slack)
         {
-            found.push(format!(
+            found.push(error(format!(
+                "{end} is {width:.0} mm wide, and hangs over an end of seam \"{name}\", which is {total:.0} mm long, when its middle is at {:.0} mm",
+                caught.at * total
+            )));
+        }
+        if seam.opening.is_some_and(|gap| overlap(&all, &[gap])) {
+            found.push(error(format!(
                 "{end} lies in the opening of seam \"{name}\", where nothing holds it"
-            ));
+            )));
         }
         for other in &seam.caught[i + 1..] {
-            let (from, to) = span(other);
-            if overlaps(from, to) {
-                found.push(format!(
+            // A loop is a strap with both ends in one place.
+            let is_loop = other.trim == caught.trim && (other.at - caught.at).abs() * total < 1.0;
+            if !is_loop && overlap(&all, &spans(design, seam, other)) {
+                found.push(error(format!(
                     "{end} and {} lie on each other in seam \"{name}\"",
-                    end_name(other)
-                ));
+                    end_name(&other.trim, other.end)
+                )));
             }
+        }
+        let is_over_corner = paths.iter().any(|path| {
+            let corners = path.legs.windows(2).zip(joints(design, path));
+            corners
+                .into_iter()
+                .any(|(legs, (here, there, end, start))| {
+                    let is_inside = all.iter().any(|(low, high)| {
+                        *low + slack < legs[0].end && legs[0].end + slack < *high
+                    });
+                    let panel = design.panel_of(&here.piece);
+                    let point = end
+                        .strip_prefix(&format!("{}.", here.piece))
+                        .unwrap_or(&end);
+                    let mut angles = panel.map_or_default(corner_angles).into_iter();
+                    is_inside
+                        && here.piece == there.piece
+                        && end == start
+                        && angles.any(|(n, angle)| n == point && (angle - 180.0).abs() > SMOOTH_DEG)
+                })
+        });
+        if is_over_corner {
+            let message =
+                format!("{end} lies over a corner in seam \"{name}\", where it cannot lie flat");
+            found.push(Diagnostic::warning(Code::TrimPlace, message));
         }
     }
     found
 }
 
-/// The length of some edges.
+/// How a trim is used, apart from its place in seams.
+fn attached(design: &Design, name: &str) -> Vec<Option<TrimEnd>> {
+    let attached = design.steps.iter().filter_map(|s| match &s.operation {
+        Operation::Attach {
+            what: Attached::Trim { trim, end },
+            ..
+        } if trim == name => Some(*end),
+        _ => None,
+    });
+    attached.collect()
+}
+
+fn is_threaded(design: &Design, name: &str) -> bool {
+    let is_it = |o: &Operation| matches!(o, Operation::Thread { trim, .. } if trim == name);
+    design.steps.iter().any(|s| is_it(&s.operation))
+}
+
+/// Ends that are held twice or not at all.
+fn ends_held(design: &Design, name: &str, trim: &Trim) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
+    let in_bow = design.bows.values().any(|b| {
+        [Some(&b.loops), Some(&b.knot), b.tails.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|p| p == name)
+    });
+    let attached = attached(design, name);
+    let seams = |end: TrimEnd| -> Vec<&str> {
+        let caught = catching(design, name).filter(|(_, _, c)| c.end == end);
+        caught.map(|(seam, _, _)| seam).collect()
+    };
+    let is_held = |end: TrimEnd| {
+        !seams(end).is_empty() || attached.iter().any(|a| a.is_none_or(|a| a == end))
+    };
+    let ends = [TrimEnd::Start, TrimEnd::End];
+    let is_used = ends.into_iter().any(is_held) || is_threaded(design, name) || in_bow;
+    if matches!(trim.made, Made::Bought { .. }) && !is_used && !design.steps.is_empty() {
+        let message = format!("\"{name}\" is bought, but nothing holds it");
+        found.push(
+            Diagnostic::warning(Code::TrimPlace, message)
+                .with_help("catch it in a seam, or add attach() or thread() for it"),
+        );
+    }
+    for end in ends {
+        let seams = seams(end);
+        let end_name = end_name(name, end);
+        if let [first, second, ..] = seams[..] {
+            let message =
+                format!("{end_name} is caught in seam \"{first}\" and again in seam \"{second}\"");
+            found.push(Diagnostic::error(Code::EdgeUsedTwice, message));
+        }
+        let Made::Fabric { closed, .. } = &trim.made else {
+            continue;
+        };
+        if let (true, Some(seam)) = (closed[end as usize], seams.first()) {
+            let message =
+                format!("{end_name} is sewn shut, and is caught in seam \"{seam}\" as well");
+            found.push(
+                Diagnostic::warning(Code::TrimPlace, message)
+                    .with_help("an end that disappears in a seam can stay \"open\""),
+            );
+        }
+        if !closed[end as usize] && !is_held(end) && ends.into_iter().any(is_held) && !in_bow {
+            let message =
+                format!("{end_name} hangs loose with a raw edge, while the other end is held");
+            found.push(Diagnostic::warning(Code::TrimPlace, message).with_help(
+                "hold it like the other end, or give the strap ends that are sewn shut",
+            ));
+        }
+    }
+    found
+}
+
+/// A strap that is shorter than the piece between its two ends.
+fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
+    let places = |end: TrimEnd| {
+        let caught = catching(design, name).filter(move |(_, _, c)| c.end == end);
+        let on_pieces = caught.flat_map(|(_, seam, caught)| {
+            let paths = paths(design, seam);
+            let place = |path: &crate::path::Path| {
+                let leg = path.leg_at(caught.at)?;
+                Some((
+                    leg.run.piece.clone(),
+                    leg.shape.at(leg.on_edge(caught.at)).0,
+                ))
+            };
+            paths.iter().filter_map(place).collect::<Vec<_>>()
+        });
+        on_pieces.collect::<BTreeMap<String, Point>>()
+    };
+    let (start, end) = (places(TrimEnd::Start), places(TrimEnd::End));
+    let apart = start
+        .iter()
+        .filter_map(|(piece, a)| Some((piece, a.distance(*end.get(piece)?))));
+    let (piece, apart) = apart.max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (trim.length_mm + 1.0 < apart).then(|| {
+        let message = format!(
+            "\"{name}\" is {:.0} mm long, but its ends are {apart:.0} mm apart on \"{piece}\", so it pulls the piece together",
+            trim.length_mm
+        );
+        Diagnostic::warning(Code::TrimPlace, message)
+    })
+}
+
+/// The part of some edges that their finish covers. The rest is in seams.
 #[must_use]
-pub fn edges_length_mm(design: &Design, edges: &[EdgeName]) -> f64 {
+pub fn finished_length_mm(design: &Design, edges: &[EdgeName]) -> f64 {
     let length = |e: &EdgeName| {
         let panel = design.panel_of(&e.piece)?;
-        Some(EdgeShape::new(panel, panel.edges.get(&e.edge)?)?.length_mm)
+        let shape = EdgeShape::new(panel, panel.edges.get(&e.edge)?)?;
+        let covers = edge_covers(design, &e.piece, &e.edge);
+        let finished = covers.iter().filter(|c| matches!(c.2, Cover::Finish(_)));
+        Some(finished.map(|(from, to, _)| to - from).sum::<f64>() * shape.length_mm)
     };
     edges.iter().filter_map(length).sum()
 }
 
-fn threading(design: &Design, name: &str, trim: &Trim, through: &[EdgeName]) -> Vec<Diagnostic> {
+/// Whether cords and elastics fit through their hems, reach around, and can get in.
+fn tunnels(design: &Design) -> Vec<Diagnostic> {
     /// Room to pull it through.
     const EASE_MM: f64 = 3.0;
-    let is_round = matches!(trim.made, Made::Bought { is_round: true, .. });
-    // Pressed flat, a hem around a cord is half of its circumference wide.
-    let flat = trim.width_mm
-        * if is_round {
-            std::f64::consts::FRAC_PI_2
-        } else {
-            1.0
-        };
-    let needed = flat + EASE_MM;
     let mut found = Vec::new();
-    for edge in through {
-        let edges = edge_names(design, std::slice::from_ref(edge)).join("");
-        match design.pieces[&edge.piece].finishes.get(&edge.edge) {
-            Some(Finish::Hem { depth_mm, .. }) if *depth_mm + 1e-6 >= needed => {}
-            Some(Finish::Hem { depth_mm, .. }) => found.push(
-                Diagnostic::error(
-                    Code::TrimPlace,
+    let mut filled: BTreeMap<&EdgeName, f64> = BTreeMap::new();
+    for (i, step) in design.steps.iter().enumerate() {
+        let Operation::Thread {
+            trim: name,
+            through,
+        } = &step.operation
+        else {
+            continue;
+        };
+        let at = design.source(Kind::Step, &i.to_string());
+        let trim = &design.trims[name];
+        let kind = match &trim.made {
+            Made::Bought { kind, .. } => *kind,
+            Made::Fabric { .. } => BoughtKind::Flat,
+        };
+        // Pressed flat, a hem around a cord is half of its circumference wide.
+        let is_round = kind == BoughtKind::Cord;
+        let flat = trim.width_mm
+            * if is_round {
+                std::f64::consts::FRAC_PI_2
+            } else {
+                1.0
+            };
+        for edge in through {
+            let name_of_edge = edge_names(design, std::slice::from_ref(edge)).join("");
+            let taken = filled.entry(edge).or_default();
+            *taken += flat;
+            let needed = *taken + EASE_MM;
+            let (message, help) = match design.pieces[&edge.piece].finishes.get(&edge.edge) {
+                Some(Finish::Hem { depth_mm, .. }) if *depth_mm + 1e-6 >= needed => continue,
+                Some(Finish::Hem { depth_mm, .. }) => (
                     format!(
-                        "\"{name}\" needs a hem {needed:.0} mm deep to go through, but the one at {edges} is {depth_mm:.0} mm"
+                        "{} a hem {needed:.0} mm deep to go through, but the one at {name_of_edge} is {depth_mm:.0} mm",
+                        if *taken > flat + 1e-6 {
+                            format!("\"{name}\" and what is in it already need")
+                        } else {
+                            format!("\"{name}\" needs")
+                        }
                     ),
-                )
-                .with_help("make the hem deeper, or the cord thinner"),
-            ),
-            _ => found.push(
-                Diagnostic::error(
-                    Code::TrimPlace,
-                    format!("\"{name}\" goes through {edges}, which has no hem"),
-                )
-                .with_help("give the edge a hem(), which is the tunnel for the cord"),
-            ),
+                    "make the hem deeper, or the cord thinner",
+                ),
+                _ => (
+                    format!("\"{name}\" goes through {name_of_edge}, which has no hem"),
+                    "give the edge a hem(), which is the tunnel for the cord",
+                ),
+            };
+            found.push(
+                Diagnostic::error(Code::TrimPlace, message)
+                    .with_help(help)
+                    .at(at.clone()),
+            );
+        }
+        let tunnel = finished_length_mm(design, through);
+        found.extend(reaches(name, trim.length_mm, tunnel, kind).map(|d| d.at(at.clone())));
+        if step.note.is_none() && !has_way_in(design, through) {
+            let message = format!(
+                "nothing lets \"{name}\" into its hem: every end of {} is sewn shut",
+                edge_names(design, through).join(" + ")
+            );
+            found.push(
+                Diagnostic::warning(Code::TrimPlace, message)
+                    .with_help("end a side seam below the hem, or say in the step's note how it gets in, such as a gap in the hem or two eyelets")
+                    .at(at),
+            );
         }
     }
-    let tunnel = edges_length_mm(design, through);
-    if is_round && trim.length_mm < tunnel {
-        let message = format!(
-            "\"{name}\" is {:.0} mm long, but its hem is {tunnel:.0} mm around, so its ends are lost inside",
-            trim.length_mm
-        );
-        found.push(Diagnostic::warning(Code::TrimPlace, message));
-    }
     found
+}
+
+fn reaches(name: &str, length: f64, tunnel: f64, kind: BoughtKind) -> Option<Diagnostic> {
+    /// Common elastic reaches about twice its length, and holds well at 0.75 to 0.95.
+    const TIGHTEST: f64 = 0.55;
+    let message = match kind {
+        BoughtKind::Cord if length < tunnel => format!(
+            "\"{name}\" is {length:.0} mm long, but its hem is {tunnel:.0} mm around, so its ends are lost inside"
+        ),
+        BoughtKind::Elastic if length > tunnel - 1.0 => format!(
+            "\"{name}\" is {length:.0} mm long, and its hem only {tunnel:.0} mm, so it does not hold"
+        ),
+        BoughtKind::Elastic if length < TIGHTEST * tunnel => format!(
+            "\"{name}\" is {length:.0} mm long, and has to stretch to {tunnel:.0} mm to open its hem"
+        ),
+        _ => return None,
+    };
+    Some(Diagnostic::warning(Code::TrimPlace, message))
+}
+
+/// True when a tunnel has an open end: one that no seam brings to another end of the same tunnel.
+/// Around a tube, every end meets the next one, and there is no way in.
+fn has_way_in(design: &Design, through: &[EdgeName]) -> bool {
+    let all = design.seams.iter().map(|(n, s)| (n.as_str(), s));
+    let joined = joined_by(design, all);
+    let mut ends: Vec<String> = Vec::new();
+    for name in through {
+        let Some(panel) = design.panel_of(&name.piece) else {
+            continue;
+        };
+        let edge = &panel.edges[&name.edge];
+        ends.extend([&edge.from, &edge.to].map(|corner| format!("{}.{corner}", name.piece)));
+    }
+    ends.iter().enumerate().any(|(i, end)| {
+        let mut others = ends.iter().enumerate().filter(|(j, _)| i != *j);
+        !others.any(|(_, other)| end == other || joined.has_both(end, other))
+    })
 }
 
 /// Something to buy by length.
@@ -209,27 +502,31 @@ fn threading(design: &Design, name: &str, trim: &Trim, through: &[EdgeName]) -> 
 pub struct Bought {
     pub what: String,
     pub width_mm: f64,
-    pub is_round: bool,
-    /// The length of each piece, with what is caught in seams.
+    pub kind: BoughtKind,
+    /// The length of each piece, with what is caught in seams or lapped.
     pub lengths_mm: Vec<f64>,
 }
 
 /// Every bought strap and cord, with pieces of the same kind together.
 #[must_use]
 pub fn bought(design: &Design) -> Vec<Bought> {
+    /// An elastic that goes around has its ends sewn over each other.
+    const LAP_MM: f64 = 20.0;
     let mut out: BTreeMap<(String, String), Bought> = BTreeMap::new();
     for (name, trim) in &design.trims {
-        let Made::Bought { what, is_round } = &trim.made else {
+        let Made::Bought { what, kind } = &trim.made else {
             continue;
         };
         let key = (what.clone(), format!("{:.2}", trim.width_mm));
         let entry = out.entry(key).or_insert_with(|| Bought {
             what: what.clone(),
             width_mm: trim.width_mm,
-            is_round: *is_round,
+            kind: *kind,
             lengths_mm: Vec::new(),
         });
-        entry.lengths_mm.push(uncut_length_mm(design, name));
+        let is_lapped = *kind == BoughtKind::Elastic && is_threaded(design, name);
+        let lap = if is_lapped { LAP_MM } else { 0.0 };
+        entry.lengths_mm.push(uncut_length_mm(design, name) + lap);
     }
     out.into_values().collect()
 }

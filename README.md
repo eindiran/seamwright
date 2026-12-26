@@ -22,6 +22,7 @@ file with your own colors, fonts, and boxes. `seamwright style` prints every set
 | [skirt.star](examples/skirt.star) | Darts that the solver sizes, and a front that is cut on a fold |
 | [tote.star](examples/tote.star) | Handles and ties that are caught in a seam |
 | [bunny.star](examples/bunny.star) | A stuffed toy with a bow |
+| [mask.star](examples/mask.star) | Pleats across two layers, and elastic that is caught in a seam |
 
 ## Layout
 

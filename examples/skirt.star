@@ -98,33 +98,28 @@ band = piece("waistband", band_shape)
 require("front waist", front.waist.length, equals = 2 * (waist_quarter + waist_shift))
 require("back waist", right.waist.length, equals = waist_quarter - waist_shift)
 
-zip_end = zip / right.center.length
 sewn = (waist + waist_ease) / band.skirt.length
-seam("center_back", right.center.part(zip_end, 1), left.center.part(zip_end, 1), allowance = 15 * mm)
+seam("center_back", right.center, left.center, allowance = 15 * mm, opening = (0, zip / right.center.length))
 seam("side_right", [front.side_upper_l, front.side_lower_l], [right.side_upper, right.side_lower], allowance = 15 * mm)
 seam("side_left", [front.side_lower_r, front.side_upper_r], [left.side_lower, left.side_upper], allowance = 15 * mm)
 seam("waist", band.skirt.part(0, sewn), [right.waist, front.waist, left.waist], allowance = 10 * mm)
 
 hem([front.hem, right.hem, left.hem], depth = 2 * cm)
-finish([right.center, left.center], "serged", allowance = 15 * mm)
 finish([band.skirt, band.start, band.finish, band.inside], "raw", allowance = 10 * mm)
 
 steps(
     [sew(dart) for dart in front.darts + right.darts + left.darts] +
     [
-        work(right.center),
-        work(left.center),
         sew("center_back"),
-        manual("Sew an 18 cm zip into the open part of the center back"),
+        insert_zip("center_back", what = "invisible zip"),
         sew("side_right"),
         sew("side_left"),
         sew("waist"),
+        turn(through = front.hem),
         manual("Fold the waistband along its line with right sides together, sew both ends shut, and turn it"),
         manual("Fold the inner edge of the waistband under, and stitch it down along the waist"),
         manual("Sew a hook or a button and buttonhole to the 3 cm overlap"),
-        work(front.hem),
-        work(right.hem),
-        work(left.hem),
+        work([front.hem, right.hem, left.hem]),
     ],
 )
 

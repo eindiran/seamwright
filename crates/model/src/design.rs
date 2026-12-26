@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attached, Bow, Code, Diagnostic, EdgeName, EdgeRun, Filling, Material, Operation, Panel, Piece,
-    Purchase, Quantity, Seam, Solution, SourceSpan, Sourced, Step, Target, Trim, Unknown,
+    Attached, Bow, Code, Diagnostic, EdgeName, EdgeRun, Filling, Made, Material, Operation, Panel,
+    Piece, Purchase, Quantity, Seam, Solution, SourceSpan, Sourced, Step, Target, Trim, Unknown,
 };
 
 /// The version of the JSON form of [`Design`]. It changes when a reader has to change.
@@ -142,6 +142,13 @@ impl Design {
         }
     }
 
+    /// True for a piece that is the strip of a strap.
+    #[must_use]
+    pub fn is_strap(&self, piece: &str) -> bool {
+        let trim = self.trims.get(piece);
+        trim.is_some_and(|t| matches!(t.made, Made::Fabric { .. }))
+    }
+
     /// The panel that a piece is cut from, when both are defined.
     #[must_use]
     pub fn panel_of(&self, piece: &str) -> Option<&Panel> {
@@ -232,13 +239,19 @@ impl Design {
             Target::Piece { piece } => self.piece_error(piece),
         };
         match &step.operation {
-            Operation::Sew { seam } | Operation::Close { seam } => self.seam_error(seam),
+            Operation::Sew { seam } | Operation::Close { seam } | Operation::Zip { seam, .. } => {
+                self.seam_error(seam)
+            }
             Operation::Turn { through: on }
             | Operation::Press { target: on }
             | Operation::Topstitch { target: on } => target(on),
             Operation::Finish { edges } => self.edge_errors(edges),
             Operation::Fuse { piece, onto } => {
                 self.piece_error(piece).or_else(|| self.piece_error(onto))
+            }
+            Operation::Stack { pieces } => pieces.iter().find_map(|p| self.piece_error(p)),
+            Operation::Insert { piece, into } => {
+                self.piece_error(piece).or_else(|| self.piece_error(into))
             }
             Operation::Make { trim } => self.trim_error("a step", trim),
             Operation::MakeBow { bow } => self.bow_error(bow),

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use anyhow::anyhow;
-use seamwright_kernel::DartTip;
+use seamwright_kernel::{DartTip, Toward};
 use seamwright_model::{Curve, Face, Operation, Origin, Step, TrimEnd};
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
@@ -22,8 +22,8 @@ use crate::number::{Dimension, Number};
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
-pub(crate) const RESERVED_EDGE_NAMES: [&str; 7] = [
-    "name", "length", "part", "edge", "corner", "distance", "darts",
+pub(crate) const RESERVED_EDGE_NAMES: [&str; 8] = [
+    "name", "length", "part", "edge", "corner", "distance", "darts", "pleats",
 ];
 
 /// A piece that is cut from a panel.
@@ -123,6 +123,29 @@ pub(crate) struct TrimRef {
     pub steps: Vec<Step>,
 }
 
+/// What is known about a material, for a design to calculate with.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MaterialFacts {
+    /// Along the warp, and along the weft.
+    pub stretch: Option<(f64, f64)>,
+    pub shrinkage: Option<(f64, f64)>,
+    pub width_mm: Option<f64>,
+    pub thickness_mm: Option<f64>,
+}
+
+impl MaterialFacts {
+    fn get<'v>(&self, name: &str, heap: Heap<'v>) -> Option<Value<'v>> {
+        let length = |mm: f64| heap.alloc(Number::new(mm, Dimension::LENGTH));
+        match name {
+            "stretch" => self.stretch.map(|pair| heap.alloc(pair)),
+            "shrinkage" => self.shrinkage.map(|pair| heap.alloc(pair)),
+            "usable_width" => self.width_mm.map(length),
+            "thickness" => self.thickness_mm.map(length),
+            _ => None,
+        }
+    }
+}
+
 /// A place on an edge, from its first point.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Place {
@@ -138,6 +161,8 @@ pub(crate) struct Shape {
     /// Names for edges that darts or a fold have split, with their parts.
     pub chains: BTreeMap<String, Vec<String>>,
     pub darts: Vec<String>,
+    /// One name for each pleat, also when it has two ends.
+    pub pleats: Vec<String>,
     /// Point names with the angle inside the panel, in degrees.
     pub corners: Vec<(String, f64)>,
     /// Point names with x and y in millimeters.
@@ -146,7 +171,10 @@ pub(crate) struct Shape {
 
 #[derive(Debug)]
 pub(crate) enum Item {
-    Material(String),
+    Material {
+        name: String,
+        facts: MaterialFacts,
+    },
     Panel {
         name: String,
         shape: Arc<Shape>,
@@ -181,6 +209,14 @@ pub(crate) enum Item {
         at: Place,
         width_mm: f64,
         tip: DartTip,
+    },
+    /// A pleat of a panel that is being made.
+    Pleat {
+        edge: String,
+        at: Place,
+        depth_mm: f64,
+        to: Option<String>,
+        toward: Toward,
     },
     Layer {
         edges: Vec<EdgeRef>,
@@ -255,7 +291,7 @@ impl ItemValue {
 impl fmt::Display for ItemValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &*self.0 {
-            Item::Material(name) => write!(f, "material \"{name}\""),
+            Item::Material { name, .. } => write!(f, "material \"{name}\""),
             Item::Panel { name, .. } => write!(f, "panel \"{name}\""),
             Item::Piece { piece, .. } => write!(f, "piece \"{}\"", piece.name),
             Item::Edge(e) => write!(
@@ -265,6 +301,7 @@ impl fmt::Display for ItemValue {
                 e.name
             ),
             Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
+            Item::Pleat { edge, .. } => write!(f, "a pleat on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),
             Item::Trim(trim) => write!(f, "strap or cord \"{}\"", trim.name),
             Item::TrimEnd { trim, end } => write!(f, "{trim}.{}", end.edge()),
@@ -369,7 +406,7 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 Some(heap.alloc(name.as_str()))
             }
             (
-                Item::Material(name)
+                Item::Material { name, .. }
                 | Item::Panel { name, .. }
                 | Item::Piece {
                     piece: PieceRef { name, .. },
@@ -378,9 +415,15 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 | Item::Seam(name),
                 "name",
             ) => Some(heap.alloc(name.as_str())),
-            (Item::Piece { piece, shape, .. }, "darts") => {
+            (Item::Material { facts, .. }, _) if attribute != "name" => facts.get(attribute, heap),
+            (Item::Piece { piece, shape, .. }, "darts" | "pleats") => {
+                let list = if attribute == "darts" {
+                    &shape.darts
+                } else {
+                    &shape.pleats
+                };
                 let seam = |dart: &String| Self::new(Item::Seam(dart_seam(&piece.name, dart)));
-                let seams: Vec<Self> = shape.darts.iter().map(seam).collect();
+                let seams: Vec<Self> = list.iter().map(seam).collect();
                 Some(heap.alloc(seams))
             }
             (Item::Edge(edge), "length") => {
@@ -402,7 +445,10 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 .map(str::to_owned)
                 .to_vec(),
             Item::Bow { .. } => vec!["name".to_owned(), "steps".to_owned()],
-            Item::Material(_) | Item::Seam(_) => vec!["name".to_owned()],
+            Item::Material { .. } => ["name", "stretch", "shrinkage", "usable_width", "thickness"]
+                .map(str::to_owned)
+                .to_vec(),
+            Item::Seam(_) => vec!["name".to_owned()],
             _ => Vec::new(),
         }
     }

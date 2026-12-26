@@ -26,8 +26,18 @@ pub enum Made {
     },
     Bought {
         what: String,
-        is_round: bool,
+        kind: BoughtKind,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoughtKind {
+    /// Tape, webbing, or ribbon.
+    Flat,
+    Cord,
+    /// Flat, and made to be stretched.
+    Elastic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

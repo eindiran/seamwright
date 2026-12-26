@@ -8,6 +8,7 @@ mod api;
 mod draft;
 mod item;
 mod number;
+mod seams;
 mod trims;
 
 use std::cell::RefCell;
@@ -116,7 +117,14 @@ fn run(
 }
 
 fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
-    let found = Diagnostic::error(code, error.without_diagnostic().to_string());
+    // With every cause, such as the seam that a wrong opening is in.
+    let message = format!("{:#}", error.without_diagnostic());
+    let is_bare_number =
+        message.contains("not supported for types") && message.contains("quantity");
+    let mut found = Diagnostic::error(code, message);
+    if is_bare_number {
+        found = found.with_help("give the plain number a unit, such as 18 * cm");
+    }
     found.at(error.span().map(source_span))
 }
 

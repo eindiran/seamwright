@@ -47,14 +47,25 @@ pub struct Panel {
     pub chains: BTreeMap<String, Vec<String>>,
 }
 
-/// A wedge of fabric that is sewn shut and stays on the piece.
+/// Fabric that is taken up within a piece and stays on it: a wedge that is sewn shut, or a pleat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dart {
     /// The two edges that are sewn to each other, in outline order: from the outline to the tip,
     /// and back.
     pub legs: [String; 2],
-    /// The point where the legs meet.
+    /// The point where the legs meet. It lies inside for a dart, and on the edge for a pleat.
     pub tip: String,
+    /// `None` for a dart.
+    pub pleat: Option<Pleat>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pleat {
+    /// The leg, 0 or 1, whose end on the outline becomes the visible fold. It is laid onto the end
+    /// of the other leg.
+    pub over: usize,
+    /// The same pleat at the opposite edge, when its folds run across the piece.
+    pub partner: Option<String>,
 }
 
 /// How an edge that is in no seam is treated.

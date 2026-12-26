@@ -35,6 +35,9 @@ pub struct Solution {
     /// A smallest set of conditions that contradict each other. A single name is a condition that
     /// nothing can meet.
     pub conflict: Vec<String>,
+    /// Conditions of which any one can be left out to meet the rest, when no smaller set of them
+    /// is to blame.
+    pub any_of: Vec<String>,
     /// Why some values could not be tried, for a solve that did not meet its conditions.
     pub trouble: Option<String>,
 }

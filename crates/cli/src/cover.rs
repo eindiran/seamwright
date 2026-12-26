@@ -1,14 +1,15 @@
 //! The pages before the patterns: how to print, an overview, what to cut, and how to sew it.
 
 use kurbo::{Point, Vec2};
-use seamwright_kernel::CutPattern;
+use seamwright_kernel::{CutPattern, rows};
 use seamwright_model::Design;
 
-use crate::describe::{cutting_list, instructions, shopping_list};
+use crate::describe::instructions;
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
+use crate::lists::{cutting_list, fabric_list, shopping_list};
 use crate::pdf::{Paper, Plan};
 use crate::report::assumptions;
-use crate::sheet::{colors, legend, rows, text_height};
+use crate::sheet::{colors, legend, text_height};
 use crate::style::{Role, TitleLine};
 
 /// The side of the square that shows whether the printer kept the scale.
@@ -185,14 +186,12 @@ fn first_page(
     let bottom = square.y.min(y - key.height_mm);
     page.place(key, 1.0, Vec2::new(left, bottom));
 
-    let area = Vec2::new(
-        size.x - 2.0 * MARGIN_MM,
-        square.y - 2.0 * GAP_MM - MARGIN_MM,
-    );
+    let top = bottom.min(square.y);
+    let area = Vec2::new(size.x - 2.0 * MARGIN_MM, top - 2.0 * GAP_MM - MARGIN_MM);
     let overview = overview(design, patterns, look, plans, area);
     let corner = Vec2::new(
         MARGIN_MM + (area.x - overview.width_mm) / 2.0,
-        square.y - 1.5 * GAP_MM - overview.height_mm,
+        top - 1.5 * GAP_MM - overview.height_mm,
     );
     page.place(overview, 1.0, corner);
     page
@@ -274,6 +273,7 @@ pub(crate) fn pages(
             done: Vec::new(),
         };
         text.section("Cut", &cutting_list(patterns), false);
+        text.section("Fabric", &fabric_list(design, patterns), false);
         text.section("Buy, besides the fabric", &shopping_list(design), false);
         text.section(
             "Assumed, and not confirmed by anyone",

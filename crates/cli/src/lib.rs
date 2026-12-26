@@ -4,6 +4,7 @@ mod cover;
 mod describe;
 mod drawing;
 mod font;
+mod lists;
 mod pdf;
 mod report;
 mod room;
@@ -11,8 +12,9 @@ mod sheet;
 mod style;
 mod svg;
 
-pub use describe::{cutting_list, instructions, shopping_list};
+pub use describe::instructions;
 pub use drawing::{Drawing, Look};
+pub use lists::{cutting_list, fabric_list, shopping_list};
 pub use pdf::{Paper, pdf};
 pub use report::Report;
 pub use sheet::{picture, sheet};

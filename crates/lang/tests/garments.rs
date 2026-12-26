@@ -5,7 +5,7 @@ use std::path::Path;
 use kurbo::Point;
 use seamwright_kernel::{CutPattern, check, cut_patterns};
 use seamwright_lang::evaluate;
-use seamwright_model::{Code, Design};
+use seamwright_model::{Code, Design, Severity};
 
 /// A canvas and a function for rectangles, which every design here starts with.
 const RECTANGLES: &str = r#"
@@ -154,8 +154,11 @@ fn a_sleeve_that_is_set_in_upside_down_differs_from_the_other_one() {
             "[front.side_r, left.under_front], [back.side_l, left.under_back],",
             "front.side_r, back.side_l,",
         ) + "seam('sleeve_r', right.under_front, right.under_back, allowance = 10 * mm)\n"
-            + "seam('sleeve_l', left.under_front, left.under_back, allowance = 10 * mm)\n"
-            + "steps([sew('sleeve_r'), sew('sleeve_l')])\n";
+            + "seam('sleeve_l', left.under_front, left.under_back, allowance = 10 * mm)\n";
+    let closed = closed.replace(
+        "    sew(\"armhole_right\"",
+        "    sew('sleeve_r'),\n    sew('sleeve_l'),\n    sew(\"armhole_right\"",
+    );
     let codes = |source: &str| -> Vec<Code> {
         check(&evaluate("top.star", source).unwrap())
             .iter()
@@ -165,10 +168,8 @@ fn a_sleeve_that_is_set_in_upside_down_differs_from_the_other_one() {
     assert_eq!(codes(&closed), []);
     let order = "[back.armhole_r, front.armhole_l],";
     assert!(closed.contains(order));
-    assert_eq!(
-        codes(&closed.replace(order, "[front.armhole_l, back.armhole_r],")),
-        [Code::UnevenPair]
-    );
+    let wrong = codes(&closed.replace(order, "[front.armhole_l, back.armhole_r],"));
+    assert!(wrong.contains(&Code::UnevenPair), "{wrong:?}");
 }
 
 /// The unknown ends at a limit that also makes the outline cross itself. The cause comes first.
@@ -503,6 +504,11 @@ fn straps_in_the_wrong_place_or_order_are_errors() {
         ),
     ] {
         let found = check(&bag(handle, seam, steps));
+        // Some of these leave the other end loose as well, which is a warning.
+        let found: Vec<_> = found
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
         assert!(!found.is_empty(), "{seam} {steps}");
         assert!(
             found.iter().all(|d| d.code == wanted),
@@ -556,4 +562,145 @@ steps([sew("around"), {steps}])
     assert_eq!(cushion(&[turn, stuff, close].join(", ")), []);
     assert_eq!(cushion(&[stuff, turn, close].join(", ")), [Code::Stuffing]);
     assert!(cushion(&[turn, close, stuff].join(", ")).contains(&Code::NoWayToTurn));
+}
+
+/// Folded up, a hem lies on the piece itself. The dart through it is as wide as the dart under it.
+#[test]
+fn a_dart_narrows_again_in_the_hem_below_it() {
+    let skirt = design(
+        r#"
+p = panel("p", fabric = canvas,
+    points = {"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 30 * cm), "d": (0 * mm, 30 * cm)},
+    edges = {"hem": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    darts = {"x": dart("hem", at = 50 * pct, width = 3 * cm, depth = 8 * cm)})
+f = piece("f", p)
+hem(f.hem, depth = 2 * cm, folds = 2)
+plain([f.right, f.top, f.left])
+steps([sew(f.darts[0]), work(f.hem)])
+"#,
+    );
+    assert_eq!(check(&skirt), []);
+    let patterns = cut_patterns(&skirt);
+    let [first, second] = &patterns[0].dart_hems[..] else {
+        panic!("one line for each leg")
+    };
+    let widths: Vec<f64> = first
+        .iter()
+        .zip(second)
+        .map(|(a, b)| a.distance(*b))
+        .collect();
+    let mouth = widths[0];
+    assert_eq!(widths.len(), 3, "at the edge, and after each fold");
+    // 2 cm above the edge, a dart of 8 cm has a quarter less than its mouth.
+    assert!((widths[1] - 0.75 * mouth).abs() < 0.5, "{widths:?}");
+    assert!((widths[2] - mouth).abs() < 0.5, "{widths:?}");
+}
+
+#[test]
+fn darts_on_one_edge_keep_their_own_widths() {
+    let mouths = |darts: &str| -> Vec<f64> {
+        let shape = design(&format!(
+            r#"
+p = panel("p", fabric = canvas,
+    points = {{"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 30 * cm), "d": (0 * mm, 30 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}},
+    darts = {{{darts}}})
+f = piece("f", p)
+"#
+        ));
+        let darts = &cut_patterns(&shape)[0].darts;
+        let mut widths: Vec<f64> = darts.iter().map(|[a, _, b]| a.distance(*b)).collect();
+        widths.sort_by(f64::total_cmp);
+        widths
+    };
+    let straight = "'x': dart('top', at = 10 * cm, width = 3 * cm, depth = 8 * cm)";
+    let slanted = "'y': dart('top', at = 28 * cm, width = 3 * cm, tip = (17 * cm, 22 * cm))";
+    let alone = [mouths(straight)[0], mouths(slanted)[0]];
+    let together = mouths(&format!("{straight}, {slanted}"));
+    for (alone, together) in alone.iter().zip(&together) {
+        assert!((alone - together).abs() < 0.2, "{alone} and {together}");
+    }
+}
+
+/// Pleats at both sides take up their depth twice, and their folds run straight across.
+#[test]
+fn pleats_run_from_edge_to_edge() {
+    let sheet = |extra: &str, more: &str| {
+        design(&format!(
+            r#"
+p = panel("p", fabric = canvas,
+    points = {{"a": (0 * mm, 0 * mm), "b": (20 * cm, 0 * mm), "c": (20 * cm, 30 * cm), "d": (0 * mm, 30 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}},
+    pleats = {{"one": pleat("right", at = 10 * cm, depth = 15 * mm, to = "left")}}{extra})
+f = piece("f", p)
+{more}
+steps([sew(x) for x in f.pleats])
+require("bottom", f.bottom.length, equals = 20 * cm {})
+"#,
+            if extra.is_empty() { "" } else { "* 2" }
+        ))
+    };
+    let whole = sheet(
+        "",
+        "plain([f.bottom, f.right, f.top, f.left])\nrequire('left', f.left.length, equals = 27 * cm)",
+    );
+    assert_eq!(check(&whole), [], "one step folds both ends");
+    let patterns = cut_patterns(&whole);
+    let [pleat] = &patterns[0].pleats[..] else {
+        panic!("one pleat")
+    };
+    // The upper line is folded and laid onto the lower one.
+    assert!(
+        pleat.fold.iter().all(|p| (p.y - 115.0).abs() < 1e-6),
+        "{pleat:?}"
+    );
+    assert!(
+        pleat.onto.iter().all(|p| (p.y - 85.0).abs() < 1e-6),
+        "{pleat:?}"
+    );
+    // Folded flat, the allowance runs straight on past a pleat.
+    let widest = patterns[0].cut_line.iter().map(|p| p.x).fold(0.0, f64::max);
+    assert!((widest - 205.0).abs() < 1e-6);
+
+    let folded = sheet(
+        ", fold = 'left'",
+        "plain([f.bottom, f.right_r, f.right_l, f.top])",
+    );
+    assert_eq!(check(&folded), []);
+    let half = &cut_patterns(&folded)[0];
+    assert!(half.fold.is_some());
+    assert!(
+        half.pleats[0].fold.iter().all(|p| p.x >= 0.0),
+        "{:?}",
+        half.pleats
+    );
+}
+
+/// A seam can start where two edges run on into each other. Nothing shows there, so it is marked.
+#[test]
+fn a_seam_that_starts_on_a_straight_side_is_marked() {
+    let pair = design(
+        r#"
+p = panel("side", fabric = canvas,
+    points = {"a": (0 * mm, 0 * mm), "b": (30 * cm, 0 * mm), "m": (30 * cm, 20 * cm), "c": (30 * cm, 60 * cm), "d": (0 * mm, 60 * cm)},
+    edges = {"bottom": line("a", "b"), "low": line("b", "m"), "high": line("m", "c"), "top": line("c", "d"), "left": line("d", "a")})
+a = piece("a", p)
+b = piece("b", rectangle("other", 30 * cm, 60 * cm))
+seam("low", a.low, b.left.part(2 / 3, 1), allowance = 1 * cm)
+seam("high", a.high, b.left.part(0, 2 / 3), allowance = 1 * cm)
+plain([a.bottom, a.top, a.left, b.bottom, b.top, b.right])
+"#,
+    );
+    let patterns = cut_patterns(&pair);
+    let heights = |piece: &str| -> Vec<i64> {
+        let mut found: Vec<i64> = pattern(&patterns, piece)
+            .notches
+            .iter()
+            .map(|n| format!("{:.0}", n.outer.y).parse().unwrap())
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    assert_eq!(heights("a"), heights("b"));
+    assert!(heights("a").contains(&200));
 }

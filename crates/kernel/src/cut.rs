@@ -3,14 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Vec2};
-use seamwright_model::{Dart, Design, Finish, Operation, Panel, Seam, SeamKind};
+use seamwright_model::{Design, Finish, Operation, Panel, Seam};
 
-use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line, unit};
+use crate::halve::halved;
+use crate::mouth::{Mouth, PleatLines, other_end, pleats};
+use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line};
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
-use crate::trims::{catching, caught_allowance};
+use crate::trims::{StrapLines, catching, caught_allowance, spans, straps_on};
 
 /// Seams shorter than this get no notch: their ends are enough to match them by.
 const MIN_NOTCHED_SEAM_MM: f64 = 80.0;
+/// Edges that meet at this angle or closer to straight look like one edge.
+pub(crate) const SMOOTH_DEG: f64 = 15.0;
 /// Seams longer than this get three notches.
 const LONG_SEAM_MM: f64 = 300.0;
 
@@ -44,6 +48,11 @@ pub struct EdgeLabel {
 /// One shape to print. Pieces of a panel share it when their cut lines and notches agree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CutPattern {
+    /// What to call it: its piece, or its panel when several pieces share it.
+    pub title: String,
+    /// An earlier pattern with the same cut line, marks, and letters, such as the one for the
+    /// fabric that this batting goes under.
+    pub same_as: Option<String>,
     pub panel: String,
     pub material: String,
     pub pieces: Vec<String>,
@@ -58,8 +67,11 @@ pub struct CutPattern {
     /// The lines of each dart: its first end, its tip, and its second end. They are part of the
     /// sewing line too.
     pub darts: Vec<[Point; 3]>,
-    /// Where straps and cords are caught in a seam: the name of each, and three sides of it.
-    pub caught: Vec<(String, Vec<Point>)>,
+    /// Where a dart is sewn on through the hem below it.
+    pub dart_hems: Vec<Vec<Point>>,
+    pub pleats: Vec<PleatLines>,
+    /// Where straps and cords are caught in a seam.
+    pub caught: Vec<StrapLines>,
     /// True for a strip with straight ends, which is easier to measure than to cut from a
     /// pattern.
     pub is_strip: bool,
@@ -103,10 +115,20 @@ pub fn seam_letters(design: &Design) -> BTreeMap<String, String> {
         Operation::Sew { seam } => Some(seam),
         _ => None,
     });
-    let mut letters = BTreeMap::new();
-    for seam in sewn.chain(design.seams.keys()) {
-        let next = letters.len();
-        letters.entry(seam.clone()).or_insert_with(|| letter(next));
+    let mut letters: BTreeMap<String, String> = BTreeMap::new();
+    let mut count = 0;
+    for name in sewn.chain(design.seams.keys()) {
+        if letters.contains_key(name) {
+            continue;
+        }
+        let other = design
+            .seams
+            .get(name)
+            .and_then(|seam| other_end(design, seam));
+        for name in std::iter::once(name.as_str()).chain(other) {
+            letters.insert(name.to_owned(), letter(count));
+        }
+        count += 1;
     }
     letters
 }
@@ -126,8 +148,6 @@ fn letter(mut index: usize) -> String {
 /// Joints of a layer that show on the fabric without a mark: another seam ends there, or the edge
 /// has a corner. As fractions of the layer's length.
 fn visible_joints(design: &Design, path: &Path) -> Vec<f64> {
-    /// Edges that meet at this angle or closer to straight look like one edge.
-    const SMOOTH_DEG: f64 = 15.0;
     let is_visible = |pair: &[Leg]| {
         let (first, second) = (pair[0].run, pair[1].run);
         let panel = design.panel_of(&first.piece);
@@ -157,7 +177,7 @@ fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>
     /// A mark this close to a crossing seam or to an opening would be taken for it.
     const CLEAR_MM: f64 = 15.0;
     // The legs of a dart are marked at their ends.
-    if seam.kind == SeamKind::Dart {
+    if seam.kind.is_within_piece() {
         return vec![Vec::new(); paths.len()];
     }
     let length = paths.first().map_or(0.0, |p| p.length_mm);
@@ -171,11 +191,13 @@ fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>
         .map_or(Vec::new(), |(start, end)| vec![start, end]);
     // On both sides of a strap that is caught in the seam.
     for caught in &seam.caught {
-        let half = design
-            .trims
-            .get(&caught.trim)
-            .map_or(0.0, |t| t.width_mm / 2.0);
-        wanted.extend([-1.0, 1.0].map(|side| (caught.at + side * half / length).clamp(0.0, 1.0)));
+        let spans = spans(design, seam, caught);
+        let sides = spans
+            .first()
+            .map(|s| s.0)
+            .into_iter()
+            .chain(spans.last().map(|s| s.1));
+        wanted.extend(sides);
     }
     let even: &[f64] = match length {
         l if l >= LONG_SEAM_MM => &[0.25, 0.5, 0.75],
@@ -277,89 +299,6 @@ pub(crate) fn edge_covers(design: &Design, piece: &str, edge: &str) -> Vec<(f64,
     stops.windows(2).map(cover).collect()
 }
 
-/// Where a dart opens on the outline, with the edges on both sides of it.
-struct Mouth<'a> {
-    names: [&'a str; 2],
-    /// The edge that arrives at the dart, and the one that leaves it.
-    shapes: [EdgeShape; 2],
-    ends: [Point; 2],
-    tip: Point,
-}
-
-fn mirrored(p: Point, on: Point, along: Vec2) -> Point {
-    on + along * (2.0 * (p - on).dot(along)) - (p - on)
-}
-
-impl<'a> Mouth<'a> {
-    fn new(panel: &'a Panel, dart: &Dart) -> Option<Self> {
-        let n = panel.outline.len();
-        let at = panel.outline.iter().position(|e| *e == dart.legs[0])?;
-        let names = [at + n - 1, at + 2].map(|i| panel.outline[i % n].as_str());
-        let shape = |edge: &str| EdgeShape::new(panel, panel.edges.get(edge)?);
-        let shapes = [shape(names[0])?, shape(names[1])?];
-        Some(Self {
-            names,
-            ends: [*shapes[0].points.last()?, *shapes[1].points.first()?],
-            tip: shape(&dart.legs[0])?.points[1],
-            shapes,
-        })
-    }
-
-    /// What the fabric beside each end of the mouth is for.
-    fn covers(&self, design: &Design, piece: &str) -> [Cover; 2] {
-        let before = edge_covers(design, piece, self.names[0]).pop();
-        let after = edge_covers(design, piece, self.names[1]).into_iter().next();
-        [before, after].map(|c| c.map_or(Cover::Nothing, |c| c.2))
-    }
-
-    /// The sewing line across the mouth, as the points from the first end to the dart's own fold
-    /// line, and those from there to just before the second end.
-    ///
-    /// Sewn shut, the dart is folded and lies on the piece beside it, on the lower side. Its
-    /// fabric has to end where the piece under it ends, so the line across the mouth is the image
-    /// of the edge there: mirrored at the leg, and again at the dart's fold line.
-    fn crossing(&self) -> [Vec<Point>; 2] {
-        let [a, b] = self.ends;
-        let is_first_lower = a.y <= b.y;
-        let mut under = self.shapes[usize::from(!is_first_lower)].points.clone();
-        if is_first_lower {
-            under.reverse();
-        }
-        let leg = unit(under[0] - self.tip);
-        let fold = unit(unit(a - self.tip) + unit(b - self.tip));
-        let image = under.iter().map(|p| mirrored(*p, self.tip, leg));
-        let past = |p: Point| fold.cross(p - self.tip);
-        let mut near: Vec<Point> = Vec::new();
-        let mut peak = a.midpoint(b);
-        for p in image {
-            if let Some(last) = near.last().copied()
-                && past(last) * past(p) <= 0.0
-            {
-                peak = last.lerp(p, past(last) / (past(last) - past(p)));
-                break;
-            }
-            near.push(p);
-        }
-        let far = near
-            .iter()
-            .skip(1)
-            .rev()
-            .map(|p| mirrored(*p, self.tip, fold));
-        let far: Vec<Point> = std::iter::once(peak).chain(far).collect();
-        if is_first_lower {
-            return [near, far];
-        }
-        // Seen from the second end, so it is put the other way around.
-        let first = std::iter::once(a)
-            .chain(far.into_iter().skip(1).rev())
-            .collect();
-        let second = std::iter::once(peak)
-            .chain(near.into_iter().skip(1).rev())
-            .collect();
-        [first, second]
-    }
-}
-
 /// The cut line of one piece.
 pub(crate) fn cut_line(design: &Design, piece: &str, panel: &Panel) -> Vec<Point> {
     let fold = |cover: Cover| match cover {
@@ -371,8 +310,9 @@ pub(crate) fn cut_line(design: &Design, piece: &str, panel: &Panel) -> Vec<Point
         if let Some(dart) = panel.darts.values().find(|d| d.legs.contains(name)) {
             // The legs lie inside. The cut line crosses the mouth.
             if let Some(mouth) = Mouth::new(panel, dart).filter(|_| dart.legs[0] == *name) {
-                let halves = mouth.crossing().into_iter();
-                for (points, cover) in halves.zip(mouth.covers(design, piece)) {
+                let covers = mouth.covers(design, piece);
+                let halves = mouth.crossing(&covers).into_iter();
+                for (points, cover) in halves.zip(covers) {
                     sides.extend(points.into_iter().map(|from| Side {
                         from,
                         width: cover.width_mm(),
@@ -398,7 +338,7 @@ pub(crate) fn cut_line(design: &Design, piece: &str, panel: &Panel) -> Vec<Point
     offset(&sides)
 }
 
-fn notch(on_line: Point, out_of_piece: Vec2, width: f64) -> Notch {
+pub(crate) fn notch(on_line: Point, out_of_piece: Vec2, width: f64) -> Notch {
     /// Long enough to see, and short enough to stay clear of the stitching.
     const DEPTH_MM: f64 = 4.0;
     Notch {
@@ -407,15 +347,33 @@ fn notch(on_line: Point, out_of_piece: Vec2, width: f64) -> Notch {
     }
 }
 
+/// True when an end of a seam does not show on the fabric: it is inside an edge, or where two
+/// edges run on into each other.
+fn runs_on(design: &Design, leg: &Leg, end: f64) -> bool {
+    let at = leg.on_edge(end);
+    if leg.shape.is_inside(at, SAME_PLACE_MM) {
+        return true;
+    }
+    let Some(panel) = design.panel_of(&leg.run.piece) else {
+        return false;
+    };
+    let edge = &panel.edges[&leg.run.edge];
+    let corner = if at < 0.5 { &edge.from } else { &edge.to };
+    let is_smooth = |angle: f64| (angle - 180.0).abs() < SMOOTH_DEG;
+    corner_angles(panel)
+        .iter()
+        .any(|(name, angle)| name == corner && is_smooth(*angle))
+}
+
 fn notches(design: &Design, piece: &str) -> Vec<Notch> {
     let mut out = Vec::new();
     for seam in design.seams.values() {
         let paths = paths(design, seam);
         for (path, mut fractions) in paths.iter().zip(notch_fractions(design, seam, &paths)) {
-            // Where the seam starts or stops in the middle of an edge, that is marked too.
+            // Where the seam starts or stops along a line that runs on, that is marked too.
             fractions.extend([0.0, 1.0].into_iter().filter(|end| {
-                let leg = path.leg_at(*end);
-                leg.is_some_and(|leg| leg.shape.is_inside(leg.on_edge(*end), SAME_PLACE_MM))
+                path.leg_at(*end)
+                    .is_some_and(|leg| runs_on(design, leg, *end))
             }));
             for fraction in fractions {
                 let Some(leg) = path.leg_at(fraction).filter(|leg| leg.run.piece == piece) else {
@@ -434,15 +392,7 @@ fn notches(design: &Design, piece: &str) -> Vec<Notch> {
     }
     if let Some(panel) = design.panel_of(piece) {
         for mouth in panel.darts.values().filter_map(|d| Mouth::new(panel, d)) {
-            let [arriving, leaving] = &mouth.shapes;
-            let directions = [arriving.end_directions[1], leaving.end_directions[0]];
-            let sides = directions.into_iter().zip(mouth.covers(design, piece));
-            for (end, (direction, cover)) in mouth.ends.into_iter().zip(sides) {
-                let leg = unit(end - mouth.tip);
-                // Along the leg, the cut line is farther away where the leg is not square to it.
-                let square = leg.cross(direction).abs().max(0.3);
-                out.push(notch(end, leg, cover.width_mm() / square));
-            }
+            out.extend(mouth.notches(&mouth.covers(design, piece)));
         }
     }
     out.sort_by(|a, b| {
@@ -483,7 +433,7 @@ fn labels(
     let plain = design
         .seams
         .iter()
-        .filter(|(_, s)| s.kind != SeamKind::Dart);
+        .filter(|(_, s)| !s.kind.is_within_piece());
     for (name, seam) in plain {
         for run in seam
             .layers
@@ -521,7 +471,7 @@ fn labels(
     for (name, seam) in design
         .seams
         .iter()
-        .filter(|(_, s)| s.kind == SeamKind::Dart)
+        .filter(|(_, s)| s.kind.is_within_piece())
     {
         let leg = &seam.layers[0].runs[0];
         let mut darts = panel.darts.values().filter(|_| leg.piece == piece);
@@ -530,7 +480,7 @@ fn labels(
             out.push(EdgeLabel {
                 kind: LabelKind::Seam,
                 at: mouth.tip,
-                inward: unit(mouth.tip - mouth.ends[0].midpoint(mouth.ends[1])),
+                inward: mouth.ahead(),
                 texts: vec![letters.get(name).cloned().unwrap_or_default()],
             });
         }
@@ -551,37 +501,17 @@ fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
         .collect()
 }
 
-/// A strap is drawn on every layer of its seam, from the sewing line into the piece.
-fn places_of_straps(design: &Design, piece: &str) -> Vec<(String, Vec<Point>)> {
-    /// Enough to see which way it lies.
-    const SHOWN_MM: f64 = 30.0;
-    let mut out = Vec::new();
-    for seam in design.seams.values().filter(|s| !s.caught.is_empty()) {
-        for path in paths(design, seam) {
-            for caught in &seam.caught {
-                let leg = path.leg_at(caught.at).filter(|leg| leg.run.piece == piece);
-                let (Some(leg), Some(trim)) = (leg, design.trims.get(&caught.trim)) else {
-                    continue;
-                };
-                let (middle, direction) = leg.shape.at(leg.on_edge(caught.at));
-                let half = direction * (trim.width_mm / 2.0);
-                let inward = -outward(direction) * SHOWN_MM.min(trim.length_mm);
-                let line = [
-                    middle - half,
-                    middle - half + inward,
-                    middle + half + inward,
-                    middle + half,
-                ];
-                out.push((caught.trim.clone(), line.to_vec()));
-            }
-        }
-    }
-    out
+fn darts(panel: &Panel) -> Vec<[Point; 3]> {
+    let wedges = panel.darts.values().filter(|d| d.pleat.is_none());
+    let lines = wedges.filter_map(|d| Mouth::new(panel, d));
+    lines.map(|m| [m.ends[0], m.tip, m.ends[1]]).collect()
 }
 
-fn darts(panel: &Panel) -> Vec<[Point; 3]> {
-    let lines = panel.darts.values().filter_map(|d| Mouth::new(panel, d));
-    lines.map(|m| [m.ends[0], m.tip, m.ends[1]]).collect()
+fn dart_hems(design: &Design, piece: &str, panel: &Panel) -> Vec<Vec<Point>> {
+    let mouths = panel.darts.values().filter_map(|d| Mouth::new(panel, d));
+    mouths
+        .flat_map(|m| m.hem_lines(&m.covers(design, piece)))
+        .collect()
 }
 
 /// The shapes to print, one for each group of pieces that can share a pattern.
@@ -595,6 +525,8 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             continue;
         };
         let whole = CutPattern {
+            title: String::new(),
+            same_as: None,
             panel: piece.panel.clone(),
             material: panel.material.clone(),
             pieces: vec![name.clone()],
@@ -605,13 +537,15 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             labels: labels(design, &letters, name, panel),
             marks: marks(panel),
             darts: darts(panel),
-            caught: places_of_straps(design, name),
-            is_strip: design.trims.contains_key(name) && panel.outline.len() == 4,
+            dart_hems: dart_hems(design, name, panel),
+            pleats: pleats(panel),
+            caught: straps_on(design, name),
+            is_strip: design.is_strap(name) && panel.outline.len() == 4,
             fold: None,
             is_uneven: panel.fold_x_mm.is_some(),
         };
         let pattern = halved(&whole, panel).unwrap_or(whole);
-        let is_trim = |p: &CutPattern| p.pieces.iter().all(|n| design.trims.contains_key(n));
+        let is_trim = |p: &CutPattern| p.pieces.iter().all(|n| design.is_strap(n));
         let same = |p: &&mut CutPattern| {
             // Straps have a panel each, and are often made in pairs.
             let is_pair = p.material == pattern.material && is_trim(p) && is_trim(&pattern);
@@ -627,19 +561,54 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
                 all.texts.extend(mine.texts);
             }
             // The straps of two bodies are two straps in the same place.
-            for ((names, _), (mine, _)) in shared.caught.iter_mut().zip(pattern.caught) {
-                if !names.split(" / ").any(|name| name == mine) {
-                    *names = format!("{names} / {mine}");
+            for mine in pattern.caught {
+                // The two layers of a seam run along it in opposite directions.
+                let backward: Vec<Point> = mine.line.iter().rev().copied().collect();
+                let is_there = |other: &&mut StrapLines| {
+                    close(&other.line, &mine.line) || close(&other.line, &backward)
+                };
+                match shared.caught.iter_mut().find(is_there) {
+                    Some(strap) if strap.name.split(" / ").any(|name| name == mine.name) => {}
+                    Some(strap) => strap.name = format!("{} / {}", strap.name, mine.name),
+                    None => shared.caught.push(mine),
                 }
             }
         } else {
             out.push(pattern);
         }
     }
+    let titles: Vec<String> = out.iter().map(|p| title(p, &out)).collect();
+    for (pattern, title) in out.iter_mut().zip(titles) {
+        pattern.title = title;
+    }
+    for i in 1..out.len() {
+        let is_same = |p: &&CutPattern| {
+            p.fold.is_some() == out[i].fold.is_some()
+                && !out[i].is_strip
+                && close(&p.cut_line, &out[i].cut_line)
+                && close(&outer_ends(&p.notches), &outer_ends(&out[i].notches))
+                && p.marks == out[i].marks
+                && letters_on(p) == letters_on(&out[i])
+        };
+        out[i].same_as = out[..i].iter().find(is_same).map(|p| p.title.clone());
+    }
     out
 }
 
-fn outer_ends(notches: &[Notch]) -> Vec<Point> {
+fn letters_on(pattern: &CutPattern) -> Vec<&Vec<String>> {
+    let seams = pattern.labels.iter().filter(|l| l.kind == LabelKind::Seam);
+    seams.map(|l| &l.texts).collect()
+}
+
+fn title(pattern: &CutPattern, all: &[CutPattern]) -> String {
+    match &pattern.pieces[..] {
+        [only] => only.clone(),
+        _ if all.iter().filter(|p| p.panel == pattern.panel).count() == 1 => pattern.panel.clone(),
+        pieces => pieces.join(" + "),
+    }
+}
+
+pub(crate) fn outer_ends(notches: &[Notch]) -> Vec<Point> {
     notches.iter().map(|n| n.outer).collect()
 }
 
@@ -649,128 +618,6 @@ fn places(labels: &[EdgeLabel]) -> Vec<Point> {
 
 fn close(a: &[Point], b: &[Point]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.distance(*b) < 1e-6)
-}
-
-/// The half of a pattern that its author drew, to cut on a fold. `None` for a panel that was
-/// drawn whole, and when the two halves are not cut and marked alike.
-fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
-    let axis = panel.fold_x_mm?;
-    let drawn = panel.edges.get(panel.outline.first()?)?;
-    let ends = [&drawn.from, &drawn.to].map(|p| panel.points.get(p).map_or(axis, |p| p.x_mm));
-    let side = if ends[0] + ends[1] > 2.0 * axis {
-        1.0
-    } else {
-        -1.0
-    };
-    let is_here = |p: Point| (p.x - axis) * side > -SAME_PLACE_MM;
-    let image = |p: Point| Point::new(2.0 * axis - p.x, p.y);
-    let is_alike = |a: Point, b: Point| a.distance(b) < SAME_PLACE_MM / 2.0;
-    let is_even = |points: &[Point]| {
-        points
-            .iter()
-            .all(|p| points.iter().any(|q| is_alike(image(*p), *q)))
-    };
-    let cut_line = half_of(&whole.cut_line, axis, side)?;
-    let other_half = half_of(&whole.cut_line, axis, -side)?;
-    if !same_course(&cut_line, &other_half, image) || !is_even(&outer_ends(&whole.notches)) {
-        return None;
-    }
-    let mut labels = Vec::new();
-    for label in whole.labels.iter().filter(|l| is_here(l.at)) {
-        let other = whole
-            .labels
-            .iter()
-            .find(|l| is_alike(l.at, image(label.at)))?;
-        let mut label = label.clone();
-        if label.texts != other.texts {
-            label.texts[0] = format!("{}, {}", label.texts[0], other.texts[0]);
-        }
-        labels.push(label);
-    }
-    // A mark and its image were given two names, which end in the side.
-    let single = |(name, mark): &(String, Vec<Point>)| {
-        let is_crossing = mark.iter().all(|p| (p.x - axis).abs() < SAME_PLACE_MM);
-        let short = name
-            .get(..name.len().saturating_sub(2))
-            .filter(|_| !is_crossing);
-        (short.unwrap_or(name).to_owned(), mark.clone())
-    };
-    let is_mark_here = |mark: &&(String, Vec<Point>)| mark.1.iter().all(|p| is_here(*p));
-    Some(CutPattern {
-        fold: Some([*cut_line.last()?, *cut_line.first()?]),
-        is_uneven: false,
-        sewing_line: half_of(&whole.sewing_line, axis, side)?,
-        notches: whole
-            .notches
-            .iter()
-            .filter(|n| is_here(n.outer))
-            .copied()
-            .collect(),
-        caught: whole
-            .caught
-            .iter()
-            .filter(|(_, line)| line.iter().all(|p| is_here(*p)))
-            .cloned()
-            .collect(),
-        darts: whole
-            .darts
-            .iter()
-            .filter(|d| is_here(d[1]))
-            .copied()
-            .collect(),
-        marks: whole
-            .marks
-            .iter()
-            .filter(is_mark_here)
-            .map(single)
-            .collect(),
-        cut_line,
-        labels,
-        ..whole.clone()
-    })
-}
-
-/// The part of a closed polygon on one side of an upright line, from the line and back to it.
-/// `None` when the polygon does not cross the line exactly twice.
-fn half_of(polygon: &[Point], axis: f64, side: f64) -> Option<Vec<Point>> {
-    /// A point this close to the line is on it.
-    const ON_LINE_MM: f64 = 1e-6;
-    let reach = |p: Point| (p.x - axis) * side;
-    let n = polygon.len();
-    let mut kept: Vec<Point> = Vec::new();
-    for i in 0..n {
-        let (p, q) = (polygon[i], polygon[(i + 1) % n]);
-        if reach(p) > ON_LINE_MM {
-            kept.push(p);
-        } else if reach(p) > -ON_LINE_MM {
-            kept.push(Point::new(axis, p.y));
-        }
-        if reach(p).min(reach(q)) < -ON_LINE_MM && reach(p).max(reach(q)) > ON_LINE_MM {
-            let on_line = p.lerp(q, (axis - p.x) / (q.x - p.x));
-            kept.push(Point::new(axis, on_line.y));
-        }
-    }
-    kept.dedup_by(|a, b| a.distance(*b) < ON_LINE_MM);
-    let is_on = |p: &Point| reach(*p).abs() <= ON_LINE_MM;
-    if kept.iter().filter(|p| is_on(p)).count() != 2 {
-        return None;
-    }
-    let first =
-        (0..kept.len()).find(|i| is_on(&kept[*i]) && !is_on(&kept[(i + 1) % kept.len()]))?;
-    kept.rotate_left(first);
-    Some(kept)
-}
-
-/// True when two lines from the fold are mirror images, however many points each has.
-fn same_course(line: &[Point], other: &[Point], image: impl Fn(Point) -> Point) -> bool {
-    let near = |p: Point, line: &[Point]| {
-        line.windows(2).any(|w| {
-            let along = w[1] - w[0];
-            let share = ((p - w[0]).dot(along) / along.hypot2().max(1e-12)).clamp(0.0, 1.0);
-            p.distance(w[0] + along * share) < 0.1
-        })
-    };
-    line.iter().all(|p| near(image(*p), other)) && other.iter().all(|p| near(image(*p), line))
 }
 
 /// The materials that the design's pieces are cut from.

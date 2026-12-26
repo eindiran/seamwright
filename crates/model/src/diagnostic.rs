@@ -37,6 +37,8 @@ pub enum Code {
     SeamJump,
     /// Two edges follow each other in a seam, but are not joined where they meet.
     LooseJoint,
+    /// Pieces that are sewn to each other cannot lie on each other.
+    CornersApart,
     /// The left and right piece of a pair are sewn in differently.
     UnevenPair,
     /// Part of an edge is in no seam and has no finish.
@@ -61,6 +63,10 @@ pub enum Code {
     NoWayToTurn,
     /// An opening is narrower than a hand. The limit is a rule of thumb.
     SmallOpening,
+    /// The design ends as several things that nothing holds together.
+    SeparateParts,
+    /// A piece or an edge is too small to be meant.
+    TooSmall,
     /// A strap or cord does not lie on its seam, or does not fit through its hem.
     TrimPlace,
     /// Work is stuffed at the wrong time, or through nothing.

@@ -132,8 +132,7 @@ finish([front.neck, back.neck], "bound")
 steps([
     sew("shoulder_right"),
     sew("shoulder_left"),
-    work(front.neck),
-    work(back.neck),
+    work([front.neck, back.neck]),
     sew("armhole_right", note = "ease the sleeve in between the notches"),
     sew("armhole_left", note = "ease the sleeve in between the notches"),
     sew("side_right"),
@@ -141,8 +140,7 @@ steps([
     turn(through = front.hem),
     work(right.cuff),
     work(left.cuff),
-    work(front.hem),
-    work(back.hem),
+    work([front.hem, back.hem]),
 ])
 
 require("chest", 2 * total_length([front.hem]), equals = chest + chest_ease)

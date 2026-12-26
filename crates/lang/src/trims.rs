@@ -6,16 +6,20 @@ use std::collections::BTreeMap;
 
 use anyhow::{anyhow, bail};
 use seamwright_model::{
-    Attached, Bow, Curve, Design, Edge, Filling, Finish, Kind, Made, Operation, Panel, Piece,
-    Point, Purchase, SourceSpan, Step, StripFold, Trim,
+    Attached, BoughtKind, Bow, Curve, Design, Edge, Filling, Finish, Kind, Made, Operation, Panel,
+    Piece, Point, Purchase, SourceSpan, Step, StripFold, Trim,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::Value;
+use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::none::NoneType;
 
-use crate::api::{allowance, edit, insert, length, one_or_many, target, whole_edges, wrong};
+use crate::api::{
+    allowance, edges_or_target, edit, insert as add_named, length, one_or_many, seam_name,
+    whole_edges, wrong,
+};
 use crate::item::{Item, ItemValue, TrimRef};
 use crate::number::{Dimension, Number};
 
@@ -52,6 +56,8 @@ struct Strip {
     length_mm: f64,
     ends: [EndShape; 2],
     allowance_mm: f64,
+    /// Cut with its length across the fabric, from selvage to selvage.
+    is_across: bool,
 }
 
 impl Strip {
@@ -149,6 +155,16 @@ impl Strip {
             });
             panel.marks.insert((*name).to_owned(), ends.to_vec());
         }
+        if self.is_across {
+            // A quarter turn, which keeps the outline counterclockwise.
+            let points = panel.points.values_mut();
+            for p in points.chain(panel.marks.values_mut().flatten()) {
+                *p = Point {
+                    x_mm: self.length_mm - p.y_mm,
+                    y_mm: p.x_mm,
+                };
+            }
+        }
         Ok(panel)
     }
 
@@ -181,6 +197,7 @@ impl Strip {
         name: &str,
         at: Option<&SourceSpan>,
     ) -> anyhow::Result<TrimRef> {
+        refuse_piece(design, name)?;
         let panel = self.panel()?;
         let finishes = self.finishes(&panel);
         let trim = Trim {
@@ -192,14 +209,14 @@ impl Strip {
             width_mm: self.width_mm,
             length_mm: self.length_mm,
         };
-        insert(&mut design.trims, "strap or cord", name, trim)?;
-        insert(&mut design.panels, "panel", name, panel)?;
+        add_named(&mut design.trims, "strap or cord", name, trim)?;
+        add_named(&mut design.panels, "panel", name, panel)?;
         let piece = Piece {
             panel: name.to_owned(),
             mirrored: false,
             finishes,
         };
-        insert(&mut design.pieces, "piece", name, piece)?;
+        add_named(&mut design.pieces, "piece", name, piece)?;
         for kind in [Kind::Trim, Kind::Panel, Kind::Piece] {
             design.set_source(kind, name, at.cloned());
         }
@@ -215,6 +232,14 @@ impl Strip {
     }
 }
 
+/// A strap and a piece of the same name could not be told apart in a report.
+fn refuse_piece(design: &Design, name: &str) -> anyhow::Result<()> {
+    if design.pieces.contains_key(name) {
+        bail!("there already is a piece named \"{name}\"");
+    }
+    Ok(())
+}
+
 fn step(operation: Operation, note: Option<String>) -> Step {
     Step { operation, note }
 }
@@ -228,7 +253,7 @@ fn positive(value: Value<'_>, what: &str) -> anyhow::Result<f64> {
 
 fn material_name(value: Value<'_>) -> anyhow::Result<String> {
     match ItemValue::of(value).as_deref() {
-        Some(Item::Material(name)) => Ok(name.clone()),
+        Some(Item::Material { name, .. }) => Ok(name.clone()),
         _ => Err(wrong(value, "a material() as the fabric")),
     }
 }
@@ -237,6 +262,13 @@ fn trim_name(value: Value<'_>) -> anyhow::Result<String> {
     match ItemValue::of(value).as_deref() {
         Some(Item::Trim(trim)) => Ok(trim.name.clone()),
         _ => Err(wrong(value, "a strap() or cord()")),
+    }
+}
+
+fn piece_name(value: Value<'_>) -> anyhow::Result<String> {
+    match ItemValue::of(value).as_deref() {
+        Some(Item::Piece { piece, .. }) => Ok(piece.name.clone()),
+        _ => Err(wrong(value, "a piece()")),
     }
 }
 
@@ -260,18 +292,19 @@ fn add_bought(
     name: &str,
     what: &str,
     (width_mm, length_mm): (f64, f64),
-    is_round: bool,
+    kind: BoughtKind,
 ) -> anyhow::Result<ItemValue> {
     let trim = Trim {
         made: Made::Bought {
             what: what.to_owned(),
-            is_round,
+            kind,
         },
         width_mm,
         length_mm,
     };
     edit(eval, |design, at| {
-        insert(&mut design.trims, "strap or cord", name, trim)?;
+        refuse_piece(design, name)?;
+        add_named(&mut design.trims, "strap or cord", name, trim)?;
         design.set_source(Kind::Trim, name, at);
         Ok(ItemValue::new(Item::Trim(TrimRef {
             name: name.to_owned(),
@@ -294,6 +327,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] fold: Option<&str>,
         #[starlark(require = named)] ends: Option<Value<'v>>,
         #[starlark(require = named)] allowance: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] across: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let size = (
@@ -303,7 +337,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         let fabric = match (fabric, bought) {
             (Some(fabric), None) => material_name(fabric)?,
             (None, Some(what)) if fold.is_none() && ends.is_none() => {
-                return add_bought(eval, name, what, size, false);
+                return add_bought(eval, name, what, size, BoughtKind::Flat);
             }
             (None, Some(_)) => bail!("a bought strap has no fold and no ends to make"),
             _ => bail!("give a strap either a fabric, or what is bought for it"),
@@ -322,6 +356,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             length_mm: size.1,
             ends,
             allowance_mm: allowance.map_or(Ok(10.0), self::allowance)?,
+            is_across: across,
         };
         edit(eval, |design, at| {
             Ok(ItemValue::new(Item::Trim(strip.add(
@@ -344,7 +379,22 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             positive(diameter, "the diameter")?,
             positive(length, "the length")?,
         );
-        add_bought(eval, name, bought, size, true)
+        add_bought(eval, name, bought, size, BoughtKind::Cord)
+    }
+
+    /// A bought elastic, for a hem that it gathers.
+    fn elastic<'v>(
+        name: &str,
+        #[starlark(default = "flat elastic")] bought: &str,
+        #[starlark(require = named)] width: Value<'v>,
+        #[starlark(require = named)] length: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let size = (
+            positive(width, "the width")?,
+            positive(length, "the length")?,
+        );
+        add_bought(eval, name, bought, size, BoughtKind::Elastic)
     }
 
     /// A bow that is made up from a loop, a knot, and tails. Sizes are finished ones.
@@ -378,6 +428,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             length_mm,
             ends: [end; 2],
             allowance_mm,
+            is_across: false,
         };
         // Gathered, the middle is about a third as high, and the knot goes around it once.
         let around = 0.8 * height_mm + OVERLAP_MM;
@@ -420,7 +471,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 width_mm,
                 height_mm,
             };
-            insert(&mut design.bows, "bow", name, bow)?;
+            add_named(&mut design.bows, "bow", name, bow)?;
             design.set_source(Kind::Trim, name, at);
             let make = Operation::MakeBow {
                 bow: name.to_owned(),
@@ -463,7 +514,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         };
         edit(eval, |design, _| {
             let filling = Filling { grams_per_liter };
-            insert(&mut design.fillings, "filling", name, filling)?;
+            add_named(&mut design.fillings, "filling", name, filling)?;
             Ok(ItemValue::new(Item::Filling(name.to_owned())))
         })
     }
@@ -486,6 +537,46 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             });
             Ok(NoneType)
         })
+    }
+
+    /// Lays pieces on each other, the first at the bottom, and bastes or quilts them together.
+    fn stack<'v>(
+        pieces: UnpackListOrTuple<Value<'v>>,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let names = pieces.items.into_iter().map(piece_name);
+        let pieces: Vec<String> = names.collect::<anyhow::Result<_>>()?;
+        if pieces.len() < 2 {
+            bail!("stack() needs at least two pieces");
+        }
+        Ok(ItemValue::step(Operation::Stack { pieces }, note))
+    }
+
+    /// Puts finished work into other work, by one piece of each: a lining into its shell, or a
+    /// pad into its cover.
+    fn insert<'v>(
+        piece: Value<'v>,
+        #[starlark(require = named)] into: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let operation = Operation::Insert {
+            piece: piece_name(piece)?,
+            into: piece_name(into)?,
+        };
+        Ok(ItemValue::step(operation, note))
+    }
+
+    /// Sews a zip into the opening of a seam. The zip goes on the shopping list.
+    fn insert_zip<'v>(
+        seam: Value<'v>,
+        #[starlark(require = named, default = "zip")] what: &str,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let operation = Operation::Zip {
+            seam: seam_name(seam)?,
+            what: what.to_owned(),
+        };
+        Ok(ItemValue::step(operation, note))
     }
 
     /// Folds, sews, and turns a strap of fabric.
@@ -516,13 +607,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             Some(Item::Bow { name, .. }) => Attached::Bow { bow: name.clone() },
             _ => return Err(wrong(what, "a strap, an end of one, or a bow")),
         };
-        let item = ItemValue::of(to);
-        let Some(Item::Piece { piece, .. }) = item.as_deref() else {
-            return Err(wrong(to, "a piece()"));
-        };
         let operation = Operation::Attach {
             what: attached,
-            piece: piece.name.clone(),
+            piece: piece_name(to)?,
             mark: at,
         };
         Ok(ItemValue::step(operation, note))
@@ -557,7 +644,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         };
         let volume_mm3 = volume.map(more_than_0).transpose()?;
         let operation = Operation::Stuff {
-            through: target(through)?,
+            through: edges_or_target(through)?,
             filling: filling.clone(),
             volume_mm3,
         };

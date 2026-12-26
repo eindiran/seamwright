@@ -82,8 +82,11 @@ sees it, so checks and the solver have no rules of their own for either.
 - A dart is two more edges of the outline, its legs, with a seam between them. The edge it sits on
   is split. `Panel::chains` keeps the author's name for the parts, and messages use it
 - The cut line across a dart is the image of the edge beside it, mirrored at the leg and at the
-  dart's fold line. That is where the fabric ends when the dart is sewn and pressed to its lower
-  side, or toward the center
+  dart's fold line. `Mouth` in `crates/kernel` decides which way the dart is pressed, for the cut
+  line and for the instructions: down at a side, and otherwise toward the center
+- In a hem, the legs are folded back and forth like the hem, so that it lies flat on the piece
+- A pleat is a dart whose tip lies on the edge. One that runs across the piece has two ends, and a
+  step folds both
 - A half on a fold is unfolded. It is halved again for printing, when both halves are cut and
   marked alike
 
@@ -124,7 +127,8 @@ geometry is needed.
 - Directions with no effect on any condition or preference give the unknowns that nothing decides
 - A failed solve keeps the best attempt. It is solved again without the limits, to name one that is
   in the way. If that does not help, conditions are left out in turn until a smallest set remains
-  that contradicts itself
+  that contradicts itself. The set is tried once more from many starts, and when it can be met after
+  all, the report names the conditions of which any one can go
 - A run that fails, or that changes the list of conditions, counts as a step in a wrong direction
 
 ## Checks
@@ -135,22 +139,24 @@ suggested change where one is known.
 | Group | Checks |
 | --- | --- |
 | Structure | Undefined names, open, clockwise, or self-crossing outlines, bad edge runs |
-| Seams | Layer lengths against ease, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
-| Cutting | Allowances that overlap, marks outside their panel, pieces wider than the fabric |
-| Straps and stuffing | Straps that hang over a seam, lie in its opening or on each other, tunnels that are too narrow for their cord, straps used before they are made, work stuffed before it is turned |
-| Order | Seams never sewn or sewn twice, work before its seam, turning with no way out or through a narrow gap, work closed without being turned |
+| Seams | Layer lengths against ease, pieces of one shape that do not lie on each other, corners that seams tear apart, twisted boxes, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
+| Cutting | Edges without length, pieces narrower than their allowance, allowances that overlap, marks outside their panel, pieces wider than the fabric |
+| Straps and stuffing | Straps that hang over a seam, lie in its opening, over a corner, or on each other, or are held at one end only, tunnels that are too narrow or have no way in, elastic that does not hold, straps used before they are made, work stuffed before it is turned or with an open edge |
+| Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out or through a narrow gap, work that ends inside out or in several parts |
 | Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
 
-The order checks play the steps through on a record of what is sewn, closed, and joined. They
-do not know whether a seam can still be reached under a presser foot.
+The order checks play the steps through on a record of what is sewn, closed, joined, and still has
+its right sides inside. Two pieces make a pocket when their seams go around more than 135 degrees.
+A piece that every seam holds between two others is a flap, and does not count as an opening. The
+checks do not know whether a seam can still be reached under a presser foot.
 
 ## Planned
 
 | Next | Work |
 | --- | --- |
 | 1 | Sizes: a table of measurements, solved row by row, each from its neighbor's answer, and `load()` from a built-in library and the project folder |
-| 2 | Pictures in the instructions, fabric layout and yardage, shrinkage |
+| 2 | Pictures in the instructions, a printed fabric layout, quilting lines |
 | 3 | Sewing the design in Blender |
 | 4 | DXF for pattern software |
 
@@ -182,7 +188,7 @@ do not know whether a seam can still be reached under a presser foot.
 
 ## Open questions
 
-- How a zip is modeled. Today it is a `buy()`, a `manual()` step, and finished edges
+- Whether a zip needs a pattern mark and a tape of its own. Today it fills the opening of a seam
 - How a piece that covers only part of a seam is written, such as a pocket. Today the seam is split
   into parts
 - Whether stretch fabrics need negative ease in the solver or only in the inputs

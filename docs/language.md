@@ -2,8 +2,7 @@
 
 A design file says what the pieces of a sewn product are, how they join, in which order, and
 what has to be true of the result. It is Starlark: Python syntax without `import`, `while`,
-classes, `try`, or file access. Type annotations and format specs such as `{x:.1f}` do not
-work either. Use `fmt(x, "cm", 1)`.
+classes, `try`, file access, type annotations, or format specs. Use `fmt(x, "cm", 1)`.
 
 Work in this loop:
 
@@ -15,8 +14,8 @@ Work in this loop:
    customer in North America, and `--style own.toml` for other colors, fonts, or boxes. Start that
    file from what `seamwright style` prints
 
-Errors stop an export. Warnings do not, but often point at a real mistake. A passing check does
-not prove that a design can be sewn: walk through the printed instructions.
+Errors stop an export. Warnings do not, but nearly always point at a real mistake. A passing check
+does not prove that a design can be sewn: walk through the printed instructions.
 
 ## Numbers
 
@@ -24,13 +23,13 @@ Every length needs a unit: `10 * mm`, `2.5 * cm`, `1.2 * m`, `0.5 * inch`. Angle
 weights use `gsm`, and `4 * pct` is the plain number 0.04. `sum`, `min`, `max`, `sqrt`, `hypot`,
 `sin`, `cos`, `tan`, and `atan2` work on them.
 
+Each of these returns its value, and the report lists the `assumed` ones:
+
 ```python
 width = given("finished width", 22 * cm, source = "user message")
 strap = measured("strap width", 38 * mm, source = "photo, scaled by the coin")
 depth = assumed("base depth", 6 * cm, reason = "no depth was given")
 ```
-
-Each returns its value. The report lists every `assumed` number.
 
 ## Materials
 
@@ -42,13 +41,13 @@ canvas = material(
     usable_width = sourced(145 * cm, given_by("shop listing")),
     mass = 340 * gsm,
     thickness = 0.6 * mm,
-    shrinkage = (3 * pct, 2 * pct),     # warp, weft
+    shrinkage = (3 * pct, 2 * pct),     # along the grain, across it
+    stretch = (0 * pct, 5 * pct),       # the same way
 )
 ```
 
 `origin` applies to each property that is not wrapped in `sourced()`. The third kind of origin
-is `measured_from()`. `stretch` and `one_way = True` are optional too. Leave out what is not
-known.
+is `measured_from()`. Leave out what is not known.
 
 ## Panels and pieces
 
@@ -89,14 +88,11 @@ inner = piece("flap_inner", flap, mirrored = True)
 A piece is one cut copy. Make one for every copy that is cut, and `mirrored = True` for the
 other half of a left and right pair. Seams and steps use the edges of pieces:
 
-| On a piece | Is |
-| --- | --- |
-| `outer.right`, `outer.edge(name)` | An edge |
-| `outer.right.length` | Its length |
-| `outer.right.part(0, 0.5)` | Its first half, from the edge's own first point, whichever way a seam runs |
-| `outer.distance("top_l", "bottom_r")` | The straight distance between two points |
-
-These words, `corner`, and `darts` cannot be names of edges.
+- `outer.right` or `outer.edge(name)` is an edge, and `outer.right.length` its length
+- `outer.right.part(0, 0.5)` is its first half, from the edge's own first point, whichever way a
+  seam runs
+- `outer.distance("top_l", "bottom_r")` is the straight distance between two points or marks
+- These words, `corner`, `darts`, and `pleats` cannot be names of edges
 
 ### Darts
 
@@ -105,22 +101,26 @@ front_shape = panel(..., darts = {
     "waist_dart": dart("waist", at = 45 * pct, width = 25 * mm, depth = 9 * cm),
     "bust": dart("side", at = 14 * cm, width = 3 * cm, tip = (12 * cm, 22 * cm)),
 })
-steps([sew(d) for d in front.darts])     # front = piece("front", front_shape)
 ```
 
 - Draw the edge as one line, as if there were no dart. `at` is the dart's middle on it, as a
   length or a fraction from the edge's first point. `depth` goes square into the panel
 - Sewn, the dart makes the edge shorter by `width`. `front.waist` is the sewn edge without the
   dart: its `length`, `part()`, seams, and finishes leave the dart out
-- The legs are made equally long, the edge is bent to run on smoothly over the sewn dart, and the
-  cut line gets the peak that the folded dart needs
-- Each piece gets a seam for each dart, `"front.waist_dart"`. Only the step is yours to write
+- The legs, the cut line, and the edge on both sides are trued for the sewn dart. The steps are yours
+  to write: `[sew(d) for d in front.darts]`
 - A dart has one tip. For a dart with two, split the panel at its widest place
+
+### Pleats
+
+`pleats = {"p1": pleat("right", at = 4 * cm, depth = 12 * mm, to = "left", toward = "down")}` works
+like `darts`. `depth` is from the visible fold to the hidden one, so the edge gets shorter by twice
+as much: draw the panel at its flat size. `toward` is where the visible fold points, as drawn. With
+`to`, the folds run across to that edge. `[sew(p) for p in front.pleats]` are its steps.
 
 ### Cutting on a fold
 
-Draw one half, and name its center edge, which has to be straight along y:
-`panel("front", ..., fold = "center")`.
+Draw one half, and name its center edge, which has to be straight along y: `fold = "center"`.
 
 - The piece is the whole, unfolded shape. Names get `_r` at larger x and `_l` at smaller x:
   `front.side_r`, `front.waist_dart_l`, `front.corner("tip_r")`. Points on the fold keep theirs.
@@ -138,7 +138,8 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
 ```
 
 - A seam has two or more layers, stacked in the order in which they are listed, the first at the
-  bottom. A strap or zip tape caught in a seam is a third layer
+  bottom. A flap or piping caught in a seam is a third layer. After turning, the two layers whose
+  right sides lay on each other are outside
 - A layer is an edge, or a list of edges that follow each other along the seam. List every
   layer **from the same end** of the seam: the first edges of all layers meet
 - A seam that crosses other seams passes through several pieces. For an armhole, start at the
@@ -146,14 +147,16 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
   and `[sleeve.cap_back, sleeve.cap_front]` over the peak. The other armhole then starts with
   the front, because its sleeve is mirrored
 - The first layer lies right side up, and the others right side down: right sides together. The
-  right edge of one piece then meets the left edge of another copy that is not mirrored. Say
-  `layer(edge, face = "up")` for a layer that lies the other way
+  right edge of one piece then meets the left edge of another copy that is not mirrored, and the
+  other half of a shape that is not symmetric has to be mirrored. Say `layer(edge, face = "up")`
+  for a layer that lies the other way, such as a flap that is turned already
 - Layers have to be equally long. `ease = 4 * pct` makes a layer 4 percent longer than the first
 - An edge that meets different pieces along its length needs a seam for each `part()`
-- `opening` is the part left unsewn for turning, as fractions of the whole seam
+- `opening` is the part left unsewn, for turning or for a zip, as fractions of the whole seam. They
+  count from the first point of the first edge that you list, or from where a list of edges starts
 - `kind` is `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`, and changes the
-  instructions. Layers of a lapped seam all lie right side up unless you say otherwise. Binding
-  is not added to the cutting list
+  instructions. Layers of a lapped seam all lie right side up unless you say otherwise. For a
+  quilt or a pot holder, make every layer a layer of one `"bound"` seam with `allowance = 0 * mm`
 - Notches are added by themselves: along long seams, at the ends of an opening, where a seam
   starts or stops inside an edge, and where a crossing seam meets a smooth edge, such as the peak
   of a sleeve
@@ -173,19 +176,24 @@ with `allowance = 0 * mm` for interfacing.
 
 ```python
 steps([
+    stack([back, batting, front], note = "quilt in lines 3 cm apart"),
     sew("side"),
     sew("base"),
     turn(through = "base"),              # or an edge that is still open
     close("base"),
-    work(front.top),                     # sews the hem or finish of an edge
+    insert_zip("side"),                  # into an opening, instead of close()
+    work([front.top, back.top]),         # sews the hem or finish of edges in one go
     press("side", note = "toward the back"),
     topstitch("side"),
     fuse(interfacing, onto = flap_outer),
+    insert(lining, into = front),        # by one piece of each. The lining stays inside out
     manual("Attach the snap 2 cm below the rim"),
 ])
 ```
 
-`steps()` may be called more than once. Work that ends up with nothing open has to be turned first.
+`steps()` may be called more than once. A seam comes after the seams that it crosses. Work that is
+sewn right sides together has to be turned, and everything has to end as one thing: one file is one
+product.
 
 ## Requirements
 
@@ -196,7 +204,7 @@ require("finished height", front.right.length, equals = height)
 require("room for a hand", total_length([front.top, back.top]), at_least = 20 * cm)
 ```
 
-`within` is the allowed miss. It starts at 0.5 mm, 0.5 degrees, or 0.001 for a plain number.
+`within` is the allowed miss: 0.5 mm, 0.5 degrees, or 0.001 for a plain number by default.
 
 ## Numbers to solve for
 
@@ -212,36 +220,31 @@ require("peak at the shoulder", sleeve.cap_back.length, equals = back.armhole.le
 prefer("an easy sleeve", cap, equals = 14 * cm)
 ```
 
-- Every `require()` and the layer lengths of every seam are conditions. Do not repeat a seam's
-  lengths in a `require()`
-- `prefer()` takes the same arguments. It decides what the conditions leave open and never
-  overrides one
+- Every `require()` and the layer lengths of every seam are conditions. `prefer()` takes the same
+  arguments, decides what the conditions leave open, and never overrides one
 - Give each unknown a condition or a preference that decides it. An `at_least` or `at_most` that
-  is already met decides nothing. The report warns about an unknown that is left open
+  is already met decides nothing
 - Among several answers, the solver takes one near the `start`
 - The file is run many times with trial values. Do not add or drop a seam or a requirement
   depending on an unknown
-
-When a solve fails, the report names the limit or the conditions in the way. `render` draws the
-best attempt.
+- When a solve fails, the report names the limit or the conditions in the way, and `render` draws
+  the best attempt
 
 ### Smooth lines across a seam
 
 `front.corner("tip")` is the angle inside a panel at one of its points. Two panels make a smooth
-line across the seam between them when their corners add up to 180 degrees:
-
-```python
-require("smooth at the shoulder", front.corner("tip") + back.corner("tip"), equals = 180 * deg)
-```
-
-To get there, put the first control point of each curve square to the seam.
+line across the seam between them when their corners add up to 180 degrees: require
+`front.corner("tip") + back.corner("tip")` to equal `180 * deg`, and put the first control point of
+each curve square to the seam.
 
 ## What the checks do not know
 
 - Whether a seam can be reached under the presser foot at that point
-- How thick layers add up, and how fabric drapes or stretches
-- Shrinkage, which is recorded but not added. Wash the fabric before cutting
+- How thick layers add up, and how fabric drapes. Whether a stretch garment fits is for you to
+  state: `require("goes over the hip", waist * (1 + knit.stretch[1]), at_least = hip)`. A
+  `material()` has `stretch` and `shrinkage`, each (along, across), `usable_width`, and `thickness`
 - Anything written in `manual()`, and whether it agrees with the other steps
-- Snaps, zips, and buckles. Put them on the shopping list with `buy("zip, 40 cm", count = 1)`
+- Snaps and buckles. Put them on the shopping list with `buy("snap", count = 1)`, and check with
+  `front.distance("snap", "top_l")` that both halves meet
 
 `seamwright guide trims` is about straps, belts, cords, elastic, bows, and stuffing.
