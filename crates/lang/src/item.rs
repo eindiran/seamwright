@@ -11,7 +11,7 @@ use std::sync::Arc;
 use allocative::Allocative;
 use anyhow::anyhow;
 use seamwright_kernel::DartTip;
-use seamwright_model::{Curve, Face, Operation, Origin, Step};
+use seamwright_model::{Curve, Face, Operation, Origin, Step, TrimEnd};
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
 use starlark::starlark_module;
@@ -114,6 +114,15 @@ pub(crate) enum PathShape {
     },
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct TrimRef {
+    pub name: String,
+    pub width_mm: f64,
+    pub length_mm: f64,
+    /// What it takes to make it. Nothing for a bought one.
+    pub steps: Vec<Step>,
+}
+
 /// A place on an edge, from its first point.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Place {
@@ -149,6 +158,17 @@ pub(crate) enum Item {
     },
     Edge(EdgeRef),
     Seam(String),
+    /// A strap or cord.
+    Trim(TrimRef),
+    TrimEnd {
+        trim: String,
+        end: TrimEnd,
+    },
+    Bow {
+        name: String,
+        steps: Vec<Step>,
+    },
+    Filling(String),
     /// A line or curve between two named points of a panel that is being made.
     Path {
         from: String,
@@ -246,6 +266,10 @@ impl fmt::Display for ItemValue {
             ),
             Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),
+            Item::Trim(trim) => write!(f, "strap or cord \"{}\"", trim.name),
+            Item::TrimEnd { trim, end } => write!(f, "{trim}.{}", end.edge()),
+            Item::Bow { name, .. } => write!(f, "bow \"{name}\""),
+            Item::Filling(name) => write!(f, "filling \"{name}\""),
             Item::Path { from, to, .. } => write!(f, "line from \"{from}\" to \"{to}\""),
             Item::Layer { .. } => write!(f, "a seam layer"),
             Item::Step(_) => write!(f, "a step"),
@@ -320,7 +344,30 @@ impl<'v> StarlarkValue<'v> for ItemValue {
     }
 
     fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
+        let steps = |steps: &[Step]| {
+            let steps = steps.iter().map(|s| Self::new(Item::Step(s.clone())));
+            heap.alloc(steps.collect::<Vec<Self>>())
+        };
+        let length = |mm| Some(heap.alloc(Number::new(mm, Dimension::LENGTH)));
         match (&*self.0, attribute) {
+            (Item::Trim(trim), "name") => Some(heap.alloc(trim.name.as_str())),
+            (Item::Trim(trim), "width") => length(trim.width_mm),
+            (Item::Trim(trim), "length") => length(trim.length_mm),
+            (Item::Trim(TrimRef { name, .. }), "start" | "end") => {
+                let end = if attribute == "start" {
+                    TrimEnd::Start
+                } else {
+                    TrimEnd::End
+                };
+                let trim = name.clone();
+                Some(heap.alloc(Self::new(Item::TrimEnd { trim, end })))
+            }
+            (Item::Trim(TrimRef { steps: list, .. }) | Item::Bow { steps: list, .. }, "steps") => {
+                Some(steps(list))
+            }
+            (Item::Bow { name, .. } | Item::Filling(name), "name") => {
+                Some(heap.alloc(name.as_str()))
+            }
             (
                 Item::Material(name)
                 | Item::Panel { name, .. }
@@ -351,6 +398,10 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 names.chain(["name".to_owned()]).collect()
             }
             Item::Edge(_) => vec!["length".to_owned()],
+            Item::Trim(_) => ["name", "width", "length", "start", "end", "steps"]
+                .map(str::to_owned)
+                .to_vec(),
+            Item::Bow { .. } => vec!["name".to_owned(), "steps".to_owned()],
             Item::Material(_) | Item::Seam(_) => vec!["name".to_owned()],
             _ => Vec::new(),
         }

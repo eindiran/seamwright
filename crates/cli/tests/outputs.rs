@@ -332,6 +332,30 @@ steps([sew("ruffle"), sew("band")])
 }
 
 #[test]
+fn the_shopping_list_adds_up() {
+    let text = check_rectangles(
+        r#"
+box = rectangle("box", 40 * cm, 30 * cm)
+lid = rectangle("lid", 40 * cm, 30 * cm)
+ties = [cord("tie_%s" % i, "satin cord", diameter = 4 * mm, length = 30 * cm) for i in range(2)]
+seam("side", box.right, lid.left, allowance = 15 * mm, caught = [(tie.start, (i + 1) * 10 * cm) for i, tie in enumerate(ties)])
+finish([box.top, box.left], "bound")
+fluff = filling("wool", firmness = "soft")
+buy("snap", count = 2)
+steps([sew("side"), stuff(through = box.bottom, filling = fluff, volume = 10 * cm * 20 * cm * 30 * cm)])
+"#,
+    );
+    // Each cord is cut longer by the allowance of its seam.
+    assert!(
+        text.contains("satin cord, 4 mm thick: 63 cm, cut into 32 cm + 32 cm"),
+        "{text}"
+    );
+    assert!(text.contains("wool: about 90 g for 6.0 liters\n"), "{text}");
+    assert!(text.contains("Binding: 70 cm"), "{text}");
+    assert!(text.contains("2 x snap"), "{text}");
+}
+
+#[test]
 fn accents_survive_in_the_pdf() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("bag.star");

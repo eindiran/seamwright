@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{Context, anyhow, bail};
 use seamwright_kernel::{DartPlan, DartTip, EdgeShape, corner_angles, insert_darts, unfold};
 use seamwright_model::{
-    Construction, Curve, Dart, Design, Edge, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
+    Caught, Construction, Curve, Dart, Design, Edge, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
     Material, Operation, Origin, Panel, Piece, Point, Quantity, Relation, Requirement, Seam,
     SeamKind, SourceSpan, Sourced, Target, Unknown, WarpWeft,
 };
@@ -35,7 +35,7 @@ use crate::source_span;
 type Pair<'v> = (Value<'v>, Value<'v>);
 
 /// Changes the design under construction, with the position of the call being evaluated.
-fn edit<T>(
+pub(crate) fn edit<T>(
     eval: &Evaluator<'_, '_, '_>,
     change: impl FnOnce(&mut Design, Option<SourceSpan>) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
@@ -47,7 +47,7 @@ fn edit<T>(
     change(&mut draft.design.borrow_mut(), at)
 }
 
-fn insert<T>(
+pub(crate) fn insert<T>(
     map: &mut BTreeMap<String, T>,
     kind: &str,
     name: &str,
@@ -63,11 +63,11 @@ fn insert<T>(
     Ok(())
 }
 
-fn length(value: Value<'_>, what: &str) -> anyhow::Result<f64> {
+pub(crate) fn length(value: Value<'_>, what: &str) -> anyhow::Result<f64> {
     Number::expect(value, Dimension::LENGTH, what)
 }
 
-fn allowance(value: Value<'_>) -> anyhow::Result<f64> {
+pub(crate) fn allowance(value: Value<'_>) -> anyhow::Result<f64> {
     let width = length(value, "an allowance")?;
     if width < 0.0 {
         bail!("an allowance cannot be negative");
@@ -75,19 +75,19 @@ fn allowance(value: Value<'_>) -> anyhow::Result<f64> {
     Ok(width)
 }
 
-fn point(value: Pair<'_>, what: &str) -> anyhow::Result<Point> {
+pub(crate) fn point(value: Pair<'_>, what: &str) -> anyhow::Result<Point> {
     Ok(Point {
         x_mm: length(value.0, &format!("x of {what}"))?,
         y_mm: length(value.1, &format!("y of {what}"))?,
     })
 }
 
-fn wrong(value: Value<'_>, wanted: &str) -> anyhow::Error {
+pub(crate) fn wrong(value: Value<'_>, wanted: &str) -> anyhow::Error {
     anyhow!("expected {wanted}, but got {value}")
 }
 
 /// One value, or the values of a list or tuple.
-fn one_or_many(value: Value<'_>) -> Vec<Value<'_>> {
+pub(crate) fn one_or_many(value: Value<'_>) -> Vec<Value<'_>> {
     UnpackListOrTuple::<Value>::unpack_value(value)
         .ok()
         .flatten()
@@ -119,7 +119,20 @@ fn edge_refs(value: Value<'_>) -> anyhow::Result<Vec<EdgeRef>> {
 }
 
 /// Every part of some edges, by name.
-fn whole_edges(value: Value<'_>) -> anyhow::Result<Vec<EdgeName>> {
+pub(crate) fn whole_edges(value: Value<'_>) -> anyhow::Result<Vec<EdgeName>> {
+    let ends: Option<Vec<EdgeName>> = one_or_many(value)
+        .into_iter()
+        .map(|value| match ItemValue::of(value).as_deref() {
+            Some(Item::TrimEnd { trim, end }) => Some(EdgeName {
+                piece: trim.clone(),
+                edge: end.edge().to_owned(),
+            }),
+            _ => None,
+        })
+        .collect();
+    if let Some(ends) = ends.filter(|e| !e.is_empty()) {
+        return Ok(ends);
+    }
     let names = |(piece, edge): (PieceRef, EdgeRef)| {
         let name = move |part: EdgePart| EdgeName {
             piece: piece.name.clone(),
@@ -130,7 +143,7 @@ fn whole_edges(value: Value<'_>) -> anyhow::Result<Vec<EdgeName>> {
     Ok(piece_edges(value)?.into_iter().flat_map(names).collect())
 }
 
-fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
+pub(crate) fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
     if let Some(name) = value.unpack_str() {
         return Ok(name.to_owned());
     }
@@ -140,7 +153,7 @@ fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
     }
 }
 
-fn target(value: Value<'_>) -> anyhow::Result<Target> {
+pub(crate) fn target(value: Value<'_>) -> anyhow::Result<Target> {
     if let Some(item) = ItemValue::of(value) {
         match &*item {
             Item::Piece { piece, .. } => {
@@ -148,7 +161,7 @@ fn target(value: Value<'_>) -> anyhow::Result<Target> {
                     piece: piece.name.clone(),
                 });
             }
-            Item::Edge(_) => {
+            Item::Edge(_) | Item::TrimEnd { .. } => {
                 return Ok(Target::Edges {
                     edges: whole_edges(value)?,
                 });
@@ -488,6 +501,39 @@ fn dart_plan(panel: &Panel, name: String, value: Value<'_>) -> anyhow::Result<Da
     })
 }
 
+/// A place as a length or as a fraction.
+pub(crate) fn place(value: Value<'_>, what: &str) -> anyhow::Result<Place> {
+    let number = Number::read(value)?;
+    if number.dimension == Dimension::LENGTH {
+        return Ok(Place::Millimeters(number.value));
+    }
+    Ok(Place::Fraction(Number::expect(
+        value,
+        Dimension::NONE,
+        what,
+    )?))
+}
+
+/// The end of a strap, with its middle at a place on a seam of this length.
+fn caught_end(value: Value<'_>, at: Value<'_>, seam_mm: f64) -> anyhow::Result<Caught> {
+    let item = ItemValue::of(value);
+    let Some(Item::TrimEnd { trim, end }) = item.as_deref() else {
+        return Err(wrong(
+            value,
+            "an end of a strap or cord, such as handle.start",
+        ));
+    };
+    let at = match place(at, "the place on the seam")? {
+        Place::Fraction(share) => share,
+        Place::Millimeters(mm) => mm / seam_mm.max(1e-9),
+    };
+    Ok(Caught {
+        trim: trim.clone(),
+        end: *end,
+        at,
+    })
+}
+
 /// The seam between the legs of a dart. The fabric outside the legs is folded and stays, so there
 /// is no allowance.
 fn sewn_shut(piece: &str, legs: &[String; 2]) -> Seam {
@@ -501,6 +547,7 @@ fn sewn_shut(piece: &str, legs: &[String; 2]) -> Seam {
         kind: SeamKind::Dart,
         layers: vec![layer(&legs[0], Face::Up), layer(&legs[1], Face::Down)],
         opening: None,
+        caught: Vec::new(),
     }
 }
 
@@ -512,6 +559,7 @@ fn sin_cos_input(angle: Value<'_>) -> anyhow::Result<f64> {
 pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     const mm: Number = Number::new(1.0, Dimension::LENGTH);
     const cm: Number = Number::new(10.0, Dimension::LENGTH);
+    const m: Number = Number::new(1000.0, Dimension::LENGTH);
     const inch: Number = Number::new(25.4, Dimension::LENGTH);
     const deg: Number = Number::new(1.0, Dimension::ANGLE);
     /// Grams per square meter, held as grams per square millimeter.
@@ -663,10 +711,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             mm if mm > 0.0 => Ok(mm),
             mm => bail!("{what} is {mm} mm, but has to be more than 0"),
         };
-        let at = match Number::read(at)? {
-            n if n.dimension == Dimension::LENGTH => Place::Millimeters(n.value),
-            _ => Place::Fraction(Number::expect(at, Dimension::NONE, "at")?),
-        };
+        let at = place(at, "at")?;
         let tip = match (depth.filter(|v| !v.is_none()), tip.into_option()) {
             (Some(depth), None) => DartTip::Deep(positive(depth, "the depth of a dart")?),
             (None, Some(tip)) => DartTip::At(point(tip, "the tip of a dart")?),
@@ -855,6 +900,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] allowance: Option<Value<'v>>,
         #[starlark(require = named, default = "plain")] kind: &str,
         #[starlark(require = named, default = NoneOr::None)] opening: NoneOr<Pair<'v>>,
+        #[starlark(require = named, default = UnpackListOrTuple::default())]
+        caught: UnpackListOrTuple<Pair<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let default_allowance = allowance.map(self::allowance).transpose()?;
@@ -885,6 +932,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 "the opening of seam \"{name}\" is the whole seam, which leaves nothing to sew. Give the edges a finish instead"
             );
         }
+        let total: f64 = written
+            .first()
+            .map_or(0.0, |l| l.edges.iter().map(EdgeRef::length_mm).sum());
+        let mut caught: Vec<Caught> = caught
+            .items
+            .into_iter()
+            .map(|(end, at)| caught_end(end, at, total))
+            .collect::<anyhow::Result<_>>()
+            .with_context(|| format!("in seam \"{name}\""))?;
         edit(eval, |design, _| {
             // A seam is the same from either end. The model has it in the direction of the first
             // layer's outline.
@@ -899,6 +955,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                     layer.edges.reverse();
                 }
                 opening = opening.map(|(start, end)| (1.0 - end, 1.0 - start));
+                for end in &mut caught {
+                    end.at = 1.0 - end.at;
+                }
             }
             Ok(())
         })?;
@@ -907,6 +966,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             kind,
             layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
             opening,
+            caught,
         };
         edit(eval, |design, at| {
             insert(&mut design.seams, "seam", name, seam)?;

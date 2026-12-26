@@ -20,7 +20,7 @@ not prove that a design can be sewn: walk through the printed instructions.
 
 ## Numbers
 
-Every length needs a unit: `10 * mm`, `2.5 * cm`, `0.5 * inch`. Angles use `deg`, fabric
+Every length needs a unit: `10 * mm`, `2.5 * cm`, `1.2 * m`, `0.5 * inch`. Angles use `deg`, fabric
 weights use `gsm`, and `4 * pct` is the plain number 0.04. `sum`, `min`, `max`, `sqrt`, `hypot`,
 `sin`, `cos`, `tan`, and `atan2` work on them.
 
@@ -83,11 +83,8 @@ inner = piece("flap_inner", flap, mirrored = True)
 | `arc(from, to, radius = 3 * cm)` | Part of a circle, up to a quarter. It bulges outward, or inward with a negative radius |
 | `curve(from, (x, y), (x, y), to)` | A cubic Bezier with two control points |
 
-`marks` prints places and lines inside the shape, for snaps, pockets, straps, and folds:
-
-```python
-panel(..., marks = {"snap": (11 * cm, 10 * cm), "strap": [(4 * cm, 12 * cm), (7 * cm, 12 * cm)]})
-```
+`marks` prints places and lines inside the shape, for snaps, pockets, and folds:
+`marks = {"snap": (11 * cm, 10 * cm), "pocket": [(4 * cm, 12 * cm), (7 * cm, 12 * cm)]}`.
 
 A piece is one cut copy. Make one for every copy that is cut, and `mirrored = True` for the
 other half of a left and right pair. Seams and steps use the edges of pieces:
@@ -170,8 +167,7 @@ finish(strap.end, "raw", allowance = 5 * mm)      # or "serged", "bound"
 
 A hem adds `depth * folds` of fabric outside the drawn edge, which is where the last fold ends
 up. Each hem, serged, or bound edge needs a `work()` step. A raw edge does not, so use `"raw"`
-with `allowance = 0 * mm` for interfacing, and for a strap that is folded into itself: draw it
-unfolded, mark the fold lines, and describe the folding in a `manual()` step.
+with `allowance = 0 * mm` for interfacing.
 
 ## Steps
 
@@ -246,4 +242,6 @@ To get there, put the first control point of each curve square to the seam.
 - How thick layers add up, and how fabric drapes or stretches
 - Shrinkage, which is recorded but not added. Wash the fabric before cutting
 - Anything written in `manual()`, and whether it agrees with the other steps
-- Straps, snaps, zips, and binding that are not pieces. List what to buy for the user
+- Snaps, zips, and buckles. Put them on the shopping list with `buy("zip, 40 cm", count = 1)`
+
+`seamwright guide trims` is about straps, belts, cords, elastic, bows, and stuffing.

@@ -8,6 +8,7 @@ mod api;
 mod draft;
 mod item;
 mod number;
+mod trims;
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -40,6 +41,7 @@ fn globals() -> Globals {
     let extensions = [LibraryExtension::StructType, LibraryExtension::Print];
     GlobalsBuilder::extended_by(&extensions)
         .with(api::functions)
+        .with(trims::functions)
         .build()
 }
 

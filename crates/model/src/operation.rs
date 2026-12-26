@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::TrimEnd;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeName {
     pub piece: String,
@@ -18,6 +20,19 @@ pub enum Target {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Attached {
+    /// `end` is `None` for a trim that is stitched on along its length.
+    Trim {
+        trim: String,
+        end: Option<TrimEnd>,
+    },
+    Bow {
+        bow: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Operation {
@@ -48,11 +63,36 @@ pub enum Operation {
         piece: String,
         onto: String,
     },
+    /// Fold, sew, and turn a strip of fabric into a strap.
+    Make {
+        trim: String,
+    },
+    /// Put a bow together from its finished parts.
+    MakeBow {
+        bow: String,
+    },
+    /// Stitch something onto a marked place of a piece.
+    Attach {
+        what: Attached,
+        piece: String,
+        mark: String,
+    },
+    /// Pull a cord or a tape through a hem.
+    Thread {
+        trim: String,
+        through: Vec<EdgeName>,
+    },
+    Stuff {
+        through: Target,
+        filling: String,
+        /// `None` when the volume is to be estimated from the pieces.
+        volume_mm3: Option<f64>,
+    },
     /// Work that the model does not describe. The step's note says what to do.
     Manual,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub operation: Operation,
     /// Text for the person sewing, when the operation alone does not say enough.

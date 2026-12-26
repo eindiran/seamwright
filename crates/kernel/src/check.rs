@@ -10,6 +10,7 @@ use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
 use crate::path::{LayerLength, edge_names, layer_lengths, run_names};
+use crate::trims;
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
 pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
@@ -33,6 +34,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(seam_lengths(design));
     found.extend(meet::check(design));
     found.extend(edge_cover(design));
+    found.extend(trims::check(design));
     found.extend(marks_outside(design, &patterns));
     found.extend(allowances(design, &patterns));
     found.extend(fabric_width(design, &patterns));

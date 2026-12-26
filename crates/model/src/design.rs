@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Code, Diagnostic, EdgeName, EdgeRun, Material, Operation, Panel, Piece, Quantity, Seam,
-    Solution, SourceSpan, Sourced, Step, Target, Unknown,
+    Attached, Bow, Code, Diagnostic, EdgeName, EdgeRun, Filling, Material, Operation, Panel, Piece,
+    Purchase, Quantity, Seam, Solution, SourceSpan, Sourced, Step, Target, Trim, Unknown,
 };
 
 /// The version of the JSON form of [`Design`]. It changes when a reader has to change.
@@ -57,6 +57,7 @@ pub enum Kind {
     Panel,
     Piece,
     Seam,
+    Trim,
     Requirement,
     Preference,
     Unknown,
@@ -71,6 +72,7 @@ impl Kind {
             Self::Panel => "panel",
             Self::Piece => "piece",
             Self::Seam => "seam",
+            Self::Trim => "trim",
             Self::Requirement => "requirement",
             Self::Preference => "preference",
             Self::Unknown => "unknown",
@@ -89,6 +91,10 @@ pub struct Design {
     pub panels: BTreeMap<String, Panel>,
     pub pieces: BTreeMap<String, Piece>,
     pub seams: BTreeMap<String, Seam>,
+    pub trims: BTreeMap<String, Trim>,
+    pub bows: BTreeMap<String, Bow>,
+    pub fillings: BTreeMap<String, Filling>,
+    pub purchases: Vec<Purchase>,
     pub steps: Vec<Step>,
     pub requirements: Vec<Requirement>,
     /// Met as closely as the requirements allow.
@@ -110,6 +116,10 @@ impl Default for Design {
             panels: BTreeMap::new(),
             pieces: BTreeMap::new(),
             seams: BTreeMap::new(),
+            trims: BTreeMap::new(),
+            bows: BTreeMap::new(),
+            fillings: BTreeMap::new(),
+            purchases: Vec::new(),
             steps: Vec::new(),
             requirements: Vec::new(),
             preferences: Vec::new(),
@@ -196,6 +206,15 @@ impl Design {
             found.extend(self.edge_error(&user, &run.piece, &run.edge));
             found.extend(run_error(&user, run));
         }
+        for caught in &seam.caught {
+            found.extend(self.trim_error(&user, &caught.trim));
+            if !(0.0..=1.0).contains(&caught.at) {
+                found.push(Diagnostic::error(
+                    Code::TrimPlace,
+                    format!("{user} catches \"{}\" past one of its ends", caught.trim),
+                ));
+            }
+        }
         if let Some((start, end)) = seam.opening
             && !(0.0 <= start && start < end && end <= 1.0)
         {
@@ -221,6 +240,30 @@ impl Design {
             Operation::Fuse { piece, onto } => {
                 self.piece_error(piece).or_else(|| self.piece_error(onto))
             }
+            Operation::Make { trim } => self.trim_error("a step", trim),
+            Operation::MakeBow { bow } => self.bow_error(bow),
+            Operation::Attach { what, piece, mark } => {
+                let what = match what {
+                    Attached::Trim { trim, .. } => self.trim_error("a step", trim),
+                    Attached::Bow { bow } => self.bow_error(bow),
+                };
+                let has_mark = |panel: &Panel| panel.marks.contains_key(mark);
+                let mark = || {
+                    let panel = self.panel_of(piece).filter(|p| !has_mark(p));
+                    panel.map(|_| unknown("a step", "mark", &format!("{piece}.{mark}")))
+                };
+                what.or_else(|| self.piece_error(piece)).or_else(mark)
+            }
+            Operation::Thread { trim, through } => self
+                .trim_error("a step", trim)
+                .or_else(|| self.edge_errors(through)),
+            Operation::Stuff {
+                through, filling, ..
+            } => {
+                let is_known = self.fillings.contains_key(filling);
+                let filling = (!is_known).then(|| unknown("a step", "filling", filling));
+                filling.or_else(|| target(through))
+            }
             Operation::Manual => None,
         }
     }
@@ -233,6 +276,14 @@ impl Design {
 
     fn seam_error(&self, seam: &str) -> Option<Diagnostic> {
         (!self.seams.contains_key(seam)).then(|| unknown("a step", "seam", seam))
+    }
+
+    fn trim_error(&self, user: &str, trim: &str) -> Option<Diagnostic> {
+        (!self.trims.contains_key(trim)).then(|| unknown(user, "strap or cord", trim))
+    }
+
+    fn bow_error(&self, bow: &str) -> Option<Diagnostic> {
+        (!self.bows.contains_key(bow)).then(|| unknown("a step", "bow", bow))
     }
 
     fn piece_error(&self, piece: &str) -> Option<Diagnostic> {
@@ -397,6 +448,7 @@ mod tests {
                 layer("back", "base", Face::Down),
             ],
             opening: None,
+            caught: Vec::new(),
         };
         let sew = Step {
             operation: Operation::Sew {
@@ -511,6 +563,7 @@ mod tests {
             kind,
             layers,
             opening: None,
+            caught: Vec::new(),
         };
         seam.is_reversed(0, false) == seam.is_reversed(1, second_mirrored)
     }

@@ -11,7 +11,7 @@ mod sheet;
 mod style;
 mod svg;
 
-pub use describe::{cutting_list, instructions};
+pub use describe::{cutting_list, instructions, shopping_list};
 pub use drawing::{Drawing, Look};
 pub use pdf::{Paper, pdf};
 pub use report::Report;

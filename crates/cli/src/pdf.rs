@@ -427,7 +427,14 @@ pub fn pdf(
         }
         drawings.push(drawn);
     }
-    let plans: Vec<Plan> = drawings.iter().map(|d| Plan::new(d, paper)).collect();
+    let plan = |(shape, drawn): (&CutPattern, &Drawing)| {
+        let mut plan = Plan::new(drawn, paper);
+        if shape.is_strip {
+            plan.used.clear();
+        }
+        plan
+    };
+    let plans: Vec<Plan> = patterns.iter().zip(&drawings).map(plan).collect();
 
     let cover = cover::pages(design, patterns, &on_paper, &plans, paper).into_iter();
     let cover = cover.map(|page| Page {

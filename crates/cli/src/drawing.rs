@@ -446,7 +446,7 @@ impl Sketch<'_> {
     fn marks(&mut self, pattern: &CutPattern) {
         let line = &self.look.style.lines.mark;
         let arm = self.look.style.text.note.size;
-        for (_, mark) in &pattern.marks {
+        for (_, mark) in pattern.marks.iter().chain(&pattern.caught) {
             if let [place] = mark[..] {
                 let solid = Line {
                     dash: Vec::new(),
@@ -467,6 +467,15 @@ impl Sketch<'_> {
 
     fn mark_names(&mut self, pattern: &CutPattern) {
         let arm = self.look.style.text.note.size;
+        for (name, line) in &pattern.caught {
+            // Across from the seam, at the end that is drawn.
+            if let [_, second, third, _] = line[..] {
+                let side = -unit(third - second).turn_90();
+                let away = second - line[0];
+                let side = if side.dot(away) < 0.0 { -side } else { side };
+                self.beside(second.midpoint(third), side, Role::Note, name);
+            }
+        }
         for (name, mark) in &pattern.marks {
             if let [place] = mark[..] {
                 let below = Vec2::new(0.0, -1.0);
@@ -791,7 +800,8 @@ pub(crate) fn pattern(pattern: &CutPattern, look: &Look, color: Paint, design: &
 fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
     let mut out = pattern.clone();
     let lines = out.cut_line.iter_mut().chain(&mut out.sewing_line);
-    let marks = out.marks.iter_mut().flat_map(|(_, mark)| mark);
+    let marks = out.marks.iter_mut().chain(&mut out.caught);
+    let marks = marks.flat_map(|(_, mark)| mark);
     let darts = out.darts.iter_mut().flatten();
     let fold = out.fold.iter_mut().flatten();
     let notches = out

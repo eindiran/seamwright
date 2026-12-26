@@ -4,7 +4,7 @@ use kurbo::{Point, Vec2};
 use seamwright_kernel::CutPattern;
 use seamwright_model::Design;
 
-use crate::describe::{cutting_list, instructions};
+use crate::describe::{cutting_list, instructions, shopping_list};
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
 use crate::pdf::{Paper, Plan};
 use crate::report::assumptions;
@@ -238,7 +238,9 @@ fn overview(
     };
     for ((shape, plan), corner) in patterns.iter().zip(plans).zip(layout.corners) {
         let mut drawn = pattern(shape, &small, colors[&shape.material], &design.name);
-        plan.draw_grid(&small, &mut drawn);
+        if plan.pages() > 0 {
+            plan.draw_grid(&small, &mut drawn);
+        }
         let height = plan.size().y * scale;
         out.place(
             drawn,
@@ -272,6 +274,7 @@ pub(crate) fn pages(
             done: Vec::new(),
         };
         text.section("Cut", &cutting_list(patterns), false);
+        text.section("Buy, besides the fabric", &shopping_list(design), false);
         text.section(
             "Assumed, and not confirmed by anyone",
             &assumptions(design),

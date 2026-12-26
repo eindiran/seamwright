@@ -12,6 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Caught;
+
 /// Part of one edge of one piece, as fractions of the edge's length from its `from` point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EdgeRun {
@@ -73,6 +75,8 @@ pub struct Layer {
 pub struct Seam {
     pub kind: SeamKind,
     pub layers: Vec<Layer>,
+    /// Ends of straps and cords that lie between the first layer and the next.
+    pub caught: Vec<Caught>,
     /// Fractions of the seam left unsewn, for turning the work right side out.
     pub opening: Option<(f64, f64)>,
 }

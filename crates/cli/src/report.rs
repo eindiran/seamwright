@@ -8,7 +8,7 @@ use seamwright_model::{
 };
 use serde::Serialize;
 
-use crate::describe::{cutting_list, instructions};
+use crate::describe::{cutting_list, instructions, shopping_list};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -25,6 +25,8 @@ pub struct Report {
     /// Numbers that nobody confirmed. An agent puts these to the user.
     pub assumptions: Vec<String>,
     pub cutting_list: Vec<String>,
+    /// What to buy besides the fabric.
+    pub shopping_list: Vec<String>,
     pub instructions: Vec<String>,
 }
 
@@ -99,6 +101,11 @@ impl Report {
             unknowns: design.unknowns.clone(),
             assumptions: assumptions(design),
             cutting_list: cutting_list(&patterns),
+            shopping_list: if drawable {
+                shopping_list(design)
+            } else {
+                Vec::new()
+            },
             instructions: if drawable {
                 instructions(design)
             } else {
@@ -122,6 +129,7 @@ impl Report {
             unknowns: Vec::new(),
             assumptions: Vec::new(),
             cutting_list: Vec::new(),
+            shopping_list: Vec::new(),
             instructions: Vec::new(),
         }
     }
@@ -161,6 +169,7 @@ impl fmt::Display for Report {
                 &missed.collect(),
             ),
             ("Assumed, so ask the user:", &self.assumptions),
+            ("Buy, besides the fabric:", &self.shopping_list),
             ("Cut:", &self.cutting_list),
             ("Sew:", &self.instructions),
         ] {

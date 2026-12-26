@@ -47,7 +47,10 @@ impl StyleChoice {
 #[derive(Subcommand)]
 enum Command {
     /// Print how to write a design file
-    Guide,
+    Guide {
+        #[arg(value_enum, default_value_t = Page::Design)]
+        page: Page,
+    },
     /// Print a style with every color, font, and box that it sets, to start a style file from
     Style {
         #[arg(default_value = "studio")]
@@ -80,6 +83,14 @@ enum Command {
         #[arg(long, value_enum, default_value_t = PaperSize::A4)]
         paper: PaperSize,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Page {
+    /// How to write a design file
+    Design,
+    /// Straps, belts, cords, elastic, bows, stuffing, and things to buy
+    Trims,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -127,7 +138,11 @@ fn print(report: &Report, json: bool) -> anyhow::Result<()> {
 /// True when the design has no errors.
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
-        Command::Guide => {
+        Command::Guide { page: Page::Trims } => {
+            print!("{}", include_str!("../../../docs/trims.md"));
+            Ok(true)
+        }
+        Command::Guide { page: Page::Design } => {
             println!("{}", include_str!("../../../docs/language.md"));
             println!("## A whole design\n\n```python");
             println!("{}```", include_str!("../../../examples/pouch.star"));

@@ -7,6 +7,7 @@ use seamwright_model::{Dart, Design, Finish, Operation, Panel, Seam, SeamKind};
 
 use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line, unit};
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
+use crate::trims::{catching, caught_allowance};
 
 /// Seams shorter than this get no notch: their ends are enough to match them by.
 const MIN_NOTCHED_SEAM_MM: f64 = 80.0;
@@ -57,6 +58,11 @@ pub struct CutPattern {
     /// The lines of each dart: its first end, its tip, and its second end. They are part of the
     /// sewing line too.
     pub darts: Vec<[Point; 3]>,
+    /// Where straps and cords are caught in a seam: the name of each, and three sides of it.
+    pub caught: Vec<(String, Vec<Point>)>,
+    /// True for a strip with straight ends, which is easier to measure than to cut from a
+    /// pattern.
+    pub is_strip: bool,
     /// The ends of the edge to lay on a fold of the fabric. The shape is then one half of the
     /// piece, and its lines start and end there.
     pub fold: Option<[Point; 2]>,
@@ -163,6 +169,14 @@ fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>
     let mut wanted: Vec<f64> = seam
         .opening
         .map_or(Vec::new(), |(start, end)| vec![start, end]);
+    // On both sides of a strap that is caught in the seam.
+    for caught in &seam.caught {
+        let half = design
+            .trims
+            .get(&caught.trim)
+            .map_or(0.0, |t| t.width_mm / 2.0);
+        wanted.extend([-1.0, 1.0].map(|side| (caught.at + side * half / length).clamp(0.0, 1.0)));
+    }
     let even: &[f64] = match length {
         l if l >= LONG_SEAM_MM => &[0.25, 0.5, 0.75],
         l if l >= MIN_NOTCHED_SEAM_MM => &[0.5],
@@ -174,7 +188,11 @@ fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>
         let in_opening = seam
             .opening
             .is_some_and(|(s, e)| s - clear < *f && *f < e + clear);
-        !in_opening && all.iter().flatten().all(|j| (j - f).abs() > clear)
+        let is_near_strap = seam.caught.iter().any(|c| {
+            let half = design.trims.get(&c.trim).map_or(0.0, |t| t.width_mm / 2.0);
+            (c.at - f).abs() < half / length + clear
+        });
+        !in_opening && !is_near_strap && all.iter().flatten().all(|j| (j - f).abs() > clear)
     };
     wanted.extend(even.iter().filter(|f| is_clear(f)));
     // A joint is marked on the layers where it does not show. Where every layer has a joint and
@@ -228,6 +246,11 @@ pub(crate) fn edge_covers(design: &Design, piece: &str, edge: &str) -> Vec<(f64,
             .filter(|r| r.piece == piece && r.edge == edge)
         {
             sewn.push((run.start, run.end, layer.allowance_mm));
+        }
+    }
+    for (_, seam, caught) in catching(design, piece) {
+        if caught.end.edge() == edge {
+            sewn.push((0.0, 1.0, caught_allowance(seam)));
         }
     }
     let finish = design.pieces.get(piece).and_then(|p| p.finishes.get(edge));
@@ -476,6 +499,10 @@ fn labels(
             );
         }
     }
+    for (name, _, caught) in catching(design, piece) {
+        let letter = letters.get(name).cloned().unwrap_or_default();
+        add(LabelKind::Seam, caught.end.edge(), 0.5, letter);
+    }
     for edge in &panel.outline {
         for (start, end, cover) in edge_covers(design, piece, edge) {
             let Cover::Finish(finish) = cover else {
@@ -485,7 +512,7 @@ fn labels(
                 Finish::Hem { depth_mm, folds } => format!("hem {folds} x {depth_mm} mm"),
                 Finish::Serged { .. } => "serge".into(),
                 Finish::Bound => "bind".into(),
-                // A raw edge needs no work, and no label.
+                // A raw edge needs no work, and no label. Neither does one that ends up inside.
                 _ => continue,
             };
             add(LabelKind::Finish, edge, place(edge, start, end), text);
@@ -524,6 +551,34 @@ fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
         .collect()
 }
 
+/// A strap is drawn on every layer of its seam, from the sewing line into the piece.
+fn places_of_straps(design: &Design, piece: &str) -> Vec<(String, Vec<Point>)> {
+    /// Enough to see which way it lies.
+    const SHOWN_MM: f64 = 30.0;
+    let mut out = Vec::new();
+    for seam in design.seams.values().filter(|s| !s.caught.is_empty()) {
+        for path in paths(design, seam) {
+            for caught in &seam.caught {
+                let leg = path.leg_at(caught.at).filter(|leg| leg.run.piece == piece);
+                let (Some(leg), Some(trim)) = (leg, design.trims.get(&caught.trim)) else {
+                    continue;
+                };
+                let (middle, direction) = leg.shape.at(leg.on_edge(caught.at));
+                let half = direction * (trim.width_mm / 2.0);
+                let inward = -outward(direction) * SHOWN_MM.min(trim.length_mm);
+                let line = [
+                    middle - half,
+                    middle - half + inward,
+                    middle + half + inward,
+                    middle + half,
+                ];
+                out.push((caught.trim.clone(), line.to_vec()));
+            }
+        }
+    }
+    out
+}
+
 fn darts(panel: &Panel) -> Vec<[Point; 3]> {
     let lines = panel.darts.values().filter_map(|d| Mouth::new(panel, d));
     lines.map(|m| [m.ends[0], m.tip, m.ends[1]]).collect()
@@ -550,12 +605,17 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             labels: labels(design, &letters, name, panel),
             marks: marks(panel),
             darts: darts(panel),
+            caught: places_of_straps(design, name),
+            is_strip: design.trims.contains_key(name) && panel.outline.len() == 4,
             fold: None,
             is_uneven: panel.fold_x_mm.is_some(),
         };
         let pattern = halved(&whole, panel).unwrap_or(whole);
+        let is_trim = |p: &CutPattern| p.pieces.iter().all(|n| design.trims.contains_key(n));
         let same = |p: &&mut CutPattern| {
-            p.panel == pattern.panel
+            // Straps have a panel each, and are often made in pairs.
+            let is_pair = p.material == pattern.material && is_trim(p) && is_trim(&pattern);
+            (p.panel == pattern.panel || is_pair)
                 && close(&p.cut_line, &pattern.cut_line)
                 && close(&outer_ends(&p.notches), &outer_ends(&pattern.notches))
                 && close(&places(&p.labels), &places(&pattern.labels))
@@ -565,6 +625,12 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             shared.mirrored += pattern.mirrored;
             for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
                 all.texts.extend(mine.texts);
+            }
+            // The straps of two bodies are two straps in the same place.
+            for ((names, _), (mine, _)) in shared.caught.iter_mut().zip(pattern.caught) {
+                if !names.split(" / ").any(|name| name == mine) {
+                    *names = format!("{names} / {mine}");
+                }
             }
         } else {
             out.push(pattern);
@@ -639,6 +705,12 @@ fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
             .iter()
             .filter(|n| is_here(n.outer))
             .copied()
+            .collect(),
+        caught: whole
+            .caught
+            .iter()
+            .filter(|(_, line)| line.iter().all(|p| is_here(*p)))
+            .cloned()
             .collect(),
         darts: whole
             .darts

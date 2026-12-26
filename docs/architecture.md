@@ -18,6 +18,7 @@ Out of scope: a graphical editor, and predicting how a fabric drapes.
 | Piece | One cut copy of a panel, possibly mirrored | Part instance |
 | Seam | Two or more layers of edges sewn along one line | Mate and weld symbol |
 | Finish | What happens to an edge that is in no seam: hem, raw, serged, bound | Edge break callout |
+| Trim | A strap, belt, tie, or cord, sewn from a strip or bought | Hardware, bar stock |
 | Unknown | A number that the solver finds | Undriven sketch dimension |
 | Requirement | A condition on the finished product | Driving dimension, inspection dimension |
 | Step | One operation in the order of work | Routing sheet line |
@@ -86,6 +87,16 @@ sees it, so checks and the solver have no rules of their own for either.
 - A half on a fold is unfolded. It is halved again for printing, when both halves are cut and
   marked alike
 
+## Straps, cords, and stuffing
+
+- A trim has finished sizes. One of fabric is also a piece, with a panel that `lang` works out from
+  the width, the fold, and the ends. Its long edges have the finish `Inside`, which needs no work
+- A seam holds the ends of trims that it catches, each at a fraction of its length. The end gets the
+  seam's allowance, and every layer gets the marks. The layers do not have to be split for it
+- A bow is three trims and a step that joins them
+- The weight of stuffing rests on a guess of the volume: 0.6 of a ball with the same surface
+- Bought trims, stuffing, binding, and `buy()` make up the shopping list
+
 ## Style
 
 - `crates/cli/styles/studio.toml` is the default look and the list of every setting, with its
@@ -126,6 +137,7 @@ suggested change where one is known.
 | Structure | Undefined names, open, clockwise, or self-crossing outlines, bad edge runs |
 | Seams | Layer lengths against ease, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
 | Cutting | Allowances that overlap, marks outside their panel, pieces wider than the fabric |
+| Straps and stuffing | Straps that hang over a seam, lie in its opening or on each other, tunnels that are too narrow for their cord, straps used before they are made, work stuffed before it is turned |
 | Order | Seams never sewn or sewn twice, work before its seam, turning with no way out or through a narrow gap, work closed without being turned |
 | Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
@@ -170,11 +182,9 @@ do not know whether a seam can still be reached under a presser foot.
 
 ## Open questions
 
-- How a closure (zip, snap, drawstring) is modeled: as a material, a piece, or its own type
-- How a layer that covers only part of a seam is written, such as a strap caught in a top edge.
-  Today the seam is split into parts
-- How a strap or facing that is folded into itself is modeled, so that its finished width can
-  be required
+- How a zip is modeled. Today it is a `buy()`, a `manual()` step, and finished edges
+- How a piece that covers only part of a seam is written, such as a pocket. Today the seam is split
+  into parts
 - Whether stretch fabrics need negative ease in the solver or only in the inputs
 - How ease is spread along a seam. Today it is even, and a set-in sleeve wants it near the peak
 - The license. A Blender script uses Blender's GPL API and has to stay a separate file

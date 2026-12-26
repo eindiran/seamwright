@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 
 use seamwright_kernel::{
-    CutPattern, EdgeShape, LayerLength, edge_names, layer_lengths, run_names, seam_letters,
-    seam_start,
+    CutPattern, EdgeShape, LayerLength, bought, edge_names, edges_length_mm, layer_lengths,
+    run_names, seam_letters, seam_start, stuffed_volume_mm3,
 };
 use seamwright_model::{
-    Design, EdgeName, Face, Finish, Operation, Quantity, Seam, SeamKind, Target,
+    Attached, Bow, Design, EdgeName, Face, Finish, Made, Operation, Quantity, Seam, SeamKind, Step,
+    StripFold, Target, Trim,
 };
 
 fn length(value: f64) -> String {
@@ -28,7 +29,9 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
             0 => String::new(),
             m => format!(", {m} with the pattern turned over"),
         };
-        let whole = if p.is_uneven {
+        let whole = if p.is_strip {
+            ". Measure this strip on the fabric. The PDF has no pages for it"
+        } else if p.is_uneven {
             ". It is printed whole, because its two sides differ in allowance or notches"
         } else {
             ""
@@ -154,15 +157,23 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
             rounded(first_mm)
         ));
     }
+    let total = layer_lengths(design, seam)
+        .first()
+        .map_or(0.0, |l| l.first_mm);
+    let origin = match seam_start(design, seam) {
+        Some((edge, point)) => format!(" from the {point} end of {edge}"),
+        None => " from the start of the seam".to_owned(),
+    };
+    for caught in &seam.caught {
+        sentences.push(format!(
+            "Catch the {} of {} between the layers, with its middle {}{origin}",
+            caught.end.edge(),
+            caught.trim,
+            rounded(caught.at * total)
+        ));
+    }
     if let Some((start, end)) = seam.opening {
-        let total = layer_lengths(design, seam)
-            .first()
-            .map_or(0.0, |l| l.first_mm);
         let (from, to) = (rounded(start * total), rounded(end * total));
-        let origin = match seam_start(design, seam) {
-            Some((edge, point)) => format!(" from the {point} end of {edge}"),
-            None => " from the start of the seam".to_owned(),
-        };
         sentences.push(format!(
             "Leave it open between the notches at {from} and {to}{origin}"
         ));
@@ -183,11 +194,210 @@ fn target(design: &Design, letters: &BTreeMap<String, String>, on: &Target) -> S
     }
 }
 
+/// How a strap is made of its strip.
+fn make(trim: &Trim, name: &str) -> String {
+    let Made::Fabric {
+        fold,
+        closed,
+        allowance_mm,
+    } = &trim.made
+    else {
+        return format!("Take {name}");
+    };
+    let width = length(trim.width_mm);
+    if *fold == StripFold::InFour {
+        let ends = match closed {
+            [true, true] => "fold 10 mm in at both ends, ",
+            [true, false] => "fold 10 mm in at the start, ",
+            [false, true] => "fold 10 mm in at the end, ",
+            [false, false] => "",
+        };
+        return format!(
+            "Make {name}: {ends}press both long edges to the middle with wrong sides together, fold the strip in half along the middle, and stitch along both long sides. It is {width} wide then"
+        );
+    }
+    let (ends, gap) = match closed {
+        [true, true] => (
+            " and both ends",
+            ". Leave a gap of 80 mm in the long side to turn it through, and sew the gap shut afterward",
+        ),
+        [false, false] => ("", ""),
+        _ => (" and the closed end", ""),
+    };
+    format!(
+        "Make {name}: fold the strip in half along its length with right sides together, and sew the long side{ends} with {} allowance{gap}. Trim the corners, turn it right side out, and press. It is {width} wide then",
+        length(*allowance_mm)
+    )
+}
+
+fn make_bow(name: &str, bow: &Bow) -> String {
+    let Bow { loops, knot, .. } = bow;
+    let tails = bow.tails.as_ref().map_or(String::new(), |tails| {
+        format!("Fold {tails} at its middle and lay it behind the loops. ")
+    });
+    format!(
+        "Make {name}: bring the ends of {loops} to its middle, one 20 mm over the other, and stitch through all layers there. Gather the middle by hand to about a third of its height. {tails}Wrap {knot} around the middle, and sew its ends together at the back. The bow is {} wide and {} high then",
+        length(bow.width_mm),
+        length(bow.height_mm)
+    )
+}
+
+/// What a step stuffs in, as a weight in grams and a volume in liters.
+fn stuffing(design: &Design, step: usize) -> Option<(&str, f64, f64)> {
+    let Operation::Stuff {
+        filling,
+        volume_mm3,
+        ..
+    } = &design.steps[step].operation
+    else {
+        return None;
+    };
+    let liters = volume_mm3.or_else(|| stuffed_volume_mm3(design, step))? / 1e6;
+    Some((
+        filling,
+        design.fillings[filling].grams_per_liter * liters,
+        liters,
+    ))
+}
+
+/// Two digits are more than a rough volume deserves.
+fn about(value: f64) -> String {
+    let step = 10_f64.powf((value.max(1e-9).log10().floor() - 1.0).max(-1.0));
+    let rounded = (value / step).round() * step;
+    if step < 1.0 {
+        format!("{rounded:.1}")
+    } else {
+        format!("{rounded:.0}")
+    }
+}
+
+fn centimeters(mm: f64) -> String {
+    // Rounding up, but not for the last bit of a length that was added up.
+    format!("{:.0} cm", (mm / 10.0 - 1e-6).ceil())
+}
+
+/// What to buy besides fabric. The design must have no structure errors.
+#[must_use]
+pub fn shopping_list(design: &Design) -> Vec<String> {
+    let mut out = Vec::new();
+    for strip in bought(design) {
+        let total: f64 = strip.lengths_mm.iter().sum();
+        let thick = if strip.is_round { "thick" } else { "wide" };
+        let pieces: Vec<String> = strip.lengths_mm.iter().map(|l| centimeters(*l)).collect();
+        let cut = if pieces.len() > 1 {
+            format!(", cut into {}", pieces.join(" + "))
+        } else {
+            String::new()
+        };
+        out.push(format!(
+            "{}, {} {thick}: {}{cut}",
+            strip.what,
+            length(strip.width_mm),
+            centimeters(total)
+        ));
+    }
+    let mut fillings: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    for step in 0..design.steps.len() {
+        if let Some((name, grams, liters)) = stuffing(design, step) {
+            let sum = fillings.entry(name).or_default();
+            *sum = (sum.0 + grams, sum.1 + liters);
+        }
+    }
+    let is_guess = design.steps.iter().any(|s| {
+        matches!(
+            s.operation,
+            Operation::Stuff {
+                volume_mm3: None,
+                ..
+            }
+        )
+    });
+    for (name, (grams, liters)) in fillings {
+        let guess = if is_guess {
+            ". A rough guess from the size of the pieces"
+        } else {
+            ""
+        };
+        out.push(format!(
+            "{name}: about {} g for {} liters{guess}",
+            about(grams),
+            about(liters)
+        ));
+    }
+    let mut binding = 0.0;
+    for (name, piece) in &design.pieces {
+        let bound = piece.finishes.iter().filter(|(_, f)| **f == Finish::Bound);
+        let edges: Vec<EdgeName> = bound
+            .map(|(edge, _)| EdgeName {
+                piece: name.clone(),
+                edge: edge.clone(),
+            })
+            .collect();
+        binding += edges_length_mm(design, &edges);
+    }
+    let seams = design.seams.values().filter(|s| s.kind == SeamKind::Bound);
+    let seams = seams.filter_map(|s| layer_lengths(design, s).first().map(|l| l.first_mm));
+    binding += seams.sum::<f64>();
+    if binding > 0.0 {
+        out.push(format!(
+            "Binding: {} of edges to bind, and some more for the joins",
+            centimeters(binding)
+        ));
+    }
+    for item in &design.purchases {
+        let count = item.count.map_or(String::new(), |n| format!("{n} x "));
+        let long = item
+            .length_mm
+            .map_or(String::new(), |mm| format!(", {}", centimeters(mm)));
+        out.push(format!("{count}{}{long}", item.what));
+    }
+    out
+}
+
 /// One sentence for each step. The design must have no structure errors.
 #[must_use]
 pub fn instructions(design: &Design) -> Vec<String> {
     let letters = seam_letters(design);
-    let describe = |operation: &Operation| match operation {
+    let describe = |(i, operation): (usize, &Operation)| match operation {
+        Operation::Make { trim } => make(&design.trims[trim], trim),
+        Operation::MakeBow { bow } => make_bow(bow, &design.bows[bow]),
+        Operation::Attach { what, piece, mark } => {
+            let what = match what {
+                Attached::Trim { trim, end: None } => trim.clone(),
+                Attached::Trim {
+                    trim,
+                    end: Some(end),
+                } => format!("the {} of {trim}", end.edge()),
+                Attached::Bow { bow } => bow.clone(),
+            };
+            format!("Stitch {what} onto {piece} at the mark \"{mark}\"")
+        }
+        Operation::Thread { trim, through } => {
+            let name = edge_names(design, through).join(" + ");
+            let (tunnel, trim_mm) = (
+                edges_length_mm(design, through),
+                design.trims[trim].length_mm,
+            );
+            let gathers = if trim_mm < tunnel {
+                format!(
+                    ", which gathers {} to {}",
+                    rounded(tunnel),
+                    rounded(trim_mm)
+                )
+            } else {
+                String::new()
+            };
+            format!("Pull {trim} through the hem of {name}{gathers}")
+        }
+        Operation::Stuff { through, .. } => {
+            let how_much = stuffing(design, i).map_or(String::new(), |(name, grams, _)| {
+                format!(" with {name}, about {} g", about(grams))
+            });
+            format!(
+                "Stuff the work through {}{how_much}",
+                target(design, &letters, through)
+            )
+        }
         Operation::Sew { seam } => sew(design, seam, &letters[seam], &design.seams[seam]),
         Operation::Close { seam } => {
             format!("Sew the opening of seam {} ({seam}) shut", letters[seam])
@@ -225,17 +435,13 @@ pub fn instructions(design: &Design) -> Vec<String> {
         }
         _ => String::new(),
     };
-    let line = |(operation, note): (&Operation, &Option<String>)| {
-        let text = describe(operation);
+    let line = |(i, step): (usize, &Step)| {
+        let (text, note) = (describe((i, &step.operation)), &step.note);
         match note {
             Some(note) if text.is_empty() => format!("{note}."),
             Some(note) => format!("{text}: {note}."),
             None => format!("{text}."),
         }
     };
-    design
-        .steps
-        .iter()
-        .map(|s| line((&s.operation, &s.note)))
-        .collect()
+    design.steps.iter().enumerate().map(line).collect()
 }

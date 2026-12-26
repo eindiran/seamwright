@@ -61,6 +61,10 @@ pub enum Code {
     NoWayToTurn,
     /// An opening is narrower than a hand. The limit is a rule of thumb.
     SmallOpening,
+    /// A strap or cord does not lie on its seam, or does not fit through its hem.
+    TrimPlace,
+    /// Work is stuffed at the wrong time, or through nothing.
+    Stuffing,
     /// The solver found no values that meet every condition.
     Unsolved,
     /// Nothing decides the value of an unknown.

@@ -76,6 +76,10 @@ pub enum Finish {
     },
     /// Covered by a binding that ends at the sewing line.
     Bound,
+    /// Ends up inside when a strap is made. It needs no work of its own.
+    Inside {
+        allowance_mm: f64,
+    },
 }
 
 impl Finish {
@@ -84,7 +88,9 @@ impl Finish {
     pub fn allowance_mm(&self) -> f64 {
         match self {
             Self::Hem { depth_mm, folds } => depth_mm * f64::from(*folds),
-            Self::Raw { allowance_mm } | Self::Serged { allowance_mm } => *allowance_mm,
+            Self::Raw { allowance_mm }
+            | Self::Serged { allowance_mm }
+            | Self::Inside { allowance_mm } => *allowance_mm,
             Self::Bound => 0.0,
         }
     }
@@ -92,7 +98,7 @@ impl Finish {
     /// True when the finish takes no work.
     #[must_use]
     pub fn is_left_alone(&self) -> bool {
-        matches!(self, Self::Raw { .. })
+        matches!(self, Self::Raw { .. } | Self::Inside { .. })
     }
 }
 

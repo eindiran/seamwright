@@ -426,3 +426,134 @@ plain([front.hem, back.hem, front.waist, back.waist])
     let (start, end) = from_hem.seams["right"].opening.unwrap();
     assert!((start - 0.6).abs() < 1e-9 && (end - 0.9).abs() < 1e-9);
 }
+
+/// Two squares, joined on three sides, with straps caught in the fourth seam.
+fn bag(straps: &str, seam: &str, steps: &str) -> Design {
+    design(&format!(
+        r#"
+front = piece("front", rectangle("front", 40 * cm, 30 * cm))
+back = piece("back", rectangle("back", 40 * cm, 30 * cm))
+{straps}
+seam("top", front.top, back.top, allowance = 1 * cm, {seam})
+plain([front.left, front.right, front.bottom, back.left, back.right, back.bottom])
+steps([{steps}])
+"#
+    ))
+}
+
+#[test]
+fn a_strap_is_cut_for_its_folds_and_its_seams() {
+    let handle = "handle = strap('handle', fabric = canvas, width = 3 * cm, length = 50 * cm)";
+    let caught = "caught = [(handle.start, 10 * cm), (handle.end, 75 * pct)]";
+    let good = bag(handle, caught, "make(handle), sew('top')");
+    assert_eq!(check(&good), []);
+    let patterns = cut_patterns(&good);
+    let strip = pattern(&patterns, "handle");
+    let (width, length) = strip.size_mm();
+    // Four layers of 3 cm, and a centimeter at both ends for the seam.
+    assert!(
+        (width - 120.0).abs() < 1e-6 && (length - 520.0).abs() < 1e-6,
+        "{width} {length}"
+    );
+    assert!(strip.is_strip);
+    // The seam runs from the right end of the front, and 3 cm are marked for each end.
+    assert_eq!(
+        notches_at(pattern(&patterns, "front"), 310.0),
+        ["85", "115", "200", "285", "315"]
+    );
+
+    let belt = design(
+        "belt = strap('belt', fabric = canvas, width = 4 * cm, length = 90 * cm, ends = ('square', 'pointed'))\nsteps(belt.steps)\n",
+    );
+    assert_eq!(check(&belt), []);
+    let (width, length) = pattern(&cut_patterns(&belt), "belt").size_mm();
+    assert!(
+        (width - 100.0).abs() < 1e-6,
+        "two layers and two allowances: {width}"
+    );
+    // The points are cut a little higher than a straight end.
+    assert!((length - 924.14).abs() < 0.01, "{length}");
+}
+
+#[test]
+fn straps_in_the_wrong_place_or_order_are_errors() {
+    let handle = "handle = strap('handle', fabric = canvas, width = 3 * cm, length = 50 * cm)\nraw = finish(handle.end, 'raw')";
+    let make = "make(handle), sew('top')";
+    for (seam, steps, wanted) in [
+        ("caught = [(handle.start, 1 * cm)]", make, Code::TrimPlace),
+        (
+            "caught = [(handle.start, 20 * cm)], opening = (45 * pct, 70 * pct)",
+            "make(handle), sew('top'), close('top')",
+            Code::TrimPlace,
+        ),
+        (
+            "caught = [(handle.start, 20 * cm)]",
+            "sew('top'), make(handle)",
+            Code::StepOrder,
+        ),
+        (
+            "caught = [(handle.start, 20 * cm)]",
+            "sew('top')",
+            Code::StepOrder,
+        ),
+        (
+            "caught = [(handle.start, 20 * cm), (handle.start, 30 * cm)]",
+            make,
+            Code::EdgeUsedTwice,
+        ),
+    ] {
+        let found = check(&bag(handle, seam, steps));
+        assert!(!found.is_empty(), "{seam} {steps}");
+        assert!(
+            found.iter().all(|d| d.code == wanted),
+            "{seam} {steps}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cord_needs_a_hem_that_it_fits_through() {
+    let tunnel = |depth: &str, diameter: &str, steps: &str| {
+        let bag = design(&format!(
+            r#"
+sheet = piece("sheet", rectangle("sheet", 40 * cm, 30 * cm))
+string = cord("string", "cotton cord", diameter = {diameter}, length = 60 * cm)
+hem(sheet.top, depth = {depth})
+plain([sheet.left, sheet.right, sheet.bottom])
+steps([{steps}])
+"#
+        ));
+        check(&bag).iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    let in_order = "work(sheet.top), thread(string, through = sheet.top)";
+    assert_eq!(tunnel("15 * mm", "5 * mm", in_order), []);
+    assert_eq!(tunnel("15 * mm", "9 * mm", in_order), [Code::TrimPlace]);
+    let too_early = "thread(string, through = sheet.top), work(sheet.top)";
+    assert_eq!(tunnel("15 * mm", "5 * mm", too_early), [Code::StepOrder]);
+    let no_hem = "work(sheet.top), thread(string, through = sheet.left)";
+    assert!(tunnel("15 * mm", "5 * mm", no_hem).contains(&Code::TrimPlace));
+}
+
+#[test]
+fn work_is_turned_before_it_is_stuffed() {
+    let cushion = |steps: &str| {
+        let cushion = design(&format!(
+            r#"
+a = piece("a", rectangle("a", 40 * cm, 40 * cm))
+b = piece("b", rectangle("b", 40 * cm, 40 * cm))
+seam("around", [a.bottom, a.right, a.top, a.left], [b.bottom, b.left, b.top, b.right], allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+fluff = filling("fluff")
+steps([sew("around"), {steps}])
+"#
+        ));
+        check(&cushion).iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    let (turn, stuff, close) = (
+        "turn(through = 'around')",
+        "stuff(through = 'around', filling = fluff)",
+        "close('around')",
+    );
+    assert_eq!(cushion(&[turn, stuff, close].join(", ")), []);
+    assert_eq!(cushion(&[stuff, turn, close].join(", ")), [Code::Stuffing]);
+    assert!(cushion(&[turn, close, stuff].join(", ")).contains(&Code::NoWayToTurn));
+}
