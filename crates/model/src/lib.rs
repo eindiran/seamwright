@@ -16,7 +16,7 @@ mod size;
 mod trim;
 mod unknown;
 
-pub use design::{Design, Kind, Relation, Requirement, SCHEMA};
+pub use design::{Design, Kind, Relation, Requirement, SCHEMA, nearest};
 pub use diagnostic::{Code, Diagnostic, Severity, SourceSpan};
 pub use machine::{Ease, Machine, Obstacle};
 pub use material::{Construction, Material, WarpWeft};

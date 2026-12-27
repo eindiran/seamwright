@@ -194,9 +194,10 @@ steps([
 ])
 ```
 
-A seam comes after the seams that it crosses. Work that is sewn right sides together has to be turned.
-A limb, collar, or flap between two other layers is not turned with them: `turn()` it before that
-seam. Everything has to end as one thing: one file is one product.
+`at` is where (0, 0) of the patch's panel lies on the other panel as it is drawn, or a mark there:
+`at = "pocket"`. A seam comes after the seams that it crosses. Work that is sewn right sides together
+has to be turned. A limb, collar, or flap between two other layers is not turned with them: `turn()`
+it before that seam. Everything has to end as one thing: one file is one product.
 
 ## Requirements
 
@@ -240,9 +241,8 @@ put the first control point of each curve square to the seam.
 
 ## What the checks do not know
 
-- How thick layers add up, and how fabric drapes. Whether a stretch garment fits is for you to
-  state: `require("goes over the hip", waist * (1 + knit.stretch[1]), at_least = hip)`. A
-  `material()` has `stretch` and `shrinkage`, each (along, across), `usable_width`, and `thickness`
+- How fabric drapes, and whether a stretch garment fits. State that yourself:
+  `require("goes over the hip", waist * (1 + knit.stretch[1]), at_least = hip)`
 - Anything written in `manual()`, and whether it agrees with the other steps
 - Snaps and buckles. Put them on the shopping list with `buy("snap", count = 1)`, and check with
   `front.distance("snap", "top_l")` that both halves meet

@@ -301,6 +301,31 @@ fn a_pocket_is_sewn_on_at_the_right_place_and_time() {
 
 /// The pattern shows where a pocket goes: on a half for a pair of them, and on the whole for one.
 #[test]
+fn a_patch_can_lie_at_a_mark() {
+    let sewn = |at: &str| {
+        let source = format!(
+            r#"load("@blocks/shapes.star", "circle", "rectangle")
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, origin = assumed_from("a test"))
+face = piece("face", rectangle("face", felt, 20 * cm, 20 * cm, marks = {{"eye": (7 * cm, 12 * cm), "smile": [(5 * cm, 5 * cm), (9 * cm, 5 * cm)]}}))
+eye = piece("eye", circle("eye", felt, 2 * cm))
+steps([sew_on(eye, onto = face, at = {at}, edges = [eye.ne, eye.nw, eye.sw, eye.se])])
+"#
+        );
+        in_folder(&source, &[]).map(|design| design.steps)
+    };
+    let steps = sewn("\"eye\"").expect("a mark is a place");
+    assert_eq!(steps, sewn("(7 * cm, 12 * cm)").expect("a place"));
+    for (at, why) in [
+        ("\"eey\"", "face has no mark \"eey\", did you mean \"eye\"?"),
+        ("\"smile\"", "is a line"),
+        ("7 * cm", "a place (x, y), or the name of a mark"),
+    ] {
+        let found = sewn(at).expect_err("a wrong place").message;
+        assert!(found.contains(why), "{found}");
+    }
+}
+
+#[test]
 fn pockets_are_marked_on_the_pattern() {
     let front = |pockets: &str| {
         let source = r#"

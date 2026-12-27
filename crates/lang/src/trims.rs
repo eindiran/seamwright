@@ -7,22 +7,22 @@ use std::collections::BTreeMap;
 use anyhow::{anyhow, bail};
 use seamwright_model::{
     Attached, BoughtKind, Bow, Curve, Design, Edge, Filling, Finish, Kind, Made, Operation, Panel,
-    Piece, Point, Purchase, SourceSpan, Step, StripFold, Trim, Zipper,
+    Piece, Point, Purchase, SourceSpan, Step, StripFold, Trim, Zipper, nearest,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
-use starlark::values::Value;
 use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::none::NoneType;
+use starlark::values::{UnpackValue, Value};
 
 use crate::api::{
-    allowance, edges_or_target, edit, insert as add_named, length, one_or_many, seam_name,
+    allowance, edges_or_target, edit, insert as add_named, length, one_or_many, point, seam_name,
     whole_edges, wrong,
 };
 use crate::item::{Item, ItemValue, TrimRef};
 use crate::number::{Dimension, Number};
-use crate::scope::named;
+use crate::scope::{draft, named};
 
 /// How far each closed end of a strap in four layers is turned in.
 const TURNED_IN_MM: f64 = 10.0;
@@ -270,6 +270,23 @@ fn piece_name(value: Value<'_>) -> anyhow::Result<String> {
     match ItemValue::of(value).as_deref() {
         Some(Item::Piece { piece, .. }) => Ok(piece.name.clone()),
         _ => Err(wrong(value, "a piece()")),
+    }
+}
+
+/// A marked place of a piece, on its panel.
+fn marked(design: &Design, piece: &str, mark: &str) -> anyhow::Result<Point> {
+    let panel = design.pieces.get(piece);
+    let panel = panel.and_then(|p| design.panels.get(&p.panel));
+    let marks = &panel
+        .ok_or_else(|| anyhow!("there is no piece \"{piece}\""))?
+        .marks;
+    match marks.get(mark).map(Vec::as_slice) {
+        Some([place]) => Ok(*place),
+        Some(_) => bail!("the mark \"{mark}\" of {piece} is a line. Give a place on it as (x, y)"),
+        None => match nearest(mark, marks.keys()) {
+            Some(near) => bail!("{piece} has no mark \"{mark}\", did you mean \"{near}\"?"),
+            None => bail!("{piece} has no mark \"{mark}\""),
+        },
     }
 }
 
@@ -549,9 +566,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn sew_on<'v>(
         piece: Value<'v>,
         #[starlark(require = named)] onto: Value<'v>,
-        #[starlark(require = named)] at: (Value<'v>, Value<'v>),
+        #[starlark(require = named)] at: Value<'v>,
         #[starlark(require = named)] edges: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let (piece, onto) = (piece_name(piece)?, piece_name(onto)?);
         let edges = whole_edges(edges)?;
@@ -562,9 +580,12 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 other.edge
             );
         }
-        let at = Point {
-            x_mm: Number::expect(at.0, Dimension::LENGTH, "x of the place")?,
-            y_mm: Number::expect(at.1, Dimension::LENGTH, "y of the place")?,
+        let at = if let Some(mark) = at.unpack_str() {
+            marked(&draft(eval).design.borrow(), &onto, mark)?
+        } else {
+            let pair = <(Value, Value)>::unpack_value(at).ok().flatten();
+            let pair = pair.ok_or_else(|| wrong(at, "a place (x, y), or the name of a mark"))?;
+            point(pair, "the place")?
         };
         let operation = Operation::SewOn {
             piece,

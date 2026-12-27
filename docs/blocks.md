@@ -31,8 +31,8 @@ one. To change more than its arguments allow, save it beside the design and load
 `sew_on()` stitches a finished piece flat onto a panel: a pocket, a flap, a label. The blocks in
 `@blocks/pocket.star` use it.
 
-- `at` is where the point (0, 0) of the piece's panel lies on the other panel. The pattern shows the
-  piece there
+- `at` is where the point (0, 0) of the piece's panel lies on the other panel, or the name of a mark
+  there. The pattern shows the piece there
 - `edges` are stitched down. The others stay open, such as the mouth of a pocket
 - Hem the piece and sew its own seams first. Sew it on while the panel is a single layer
 - A panel that is cut on a fold is printed whole when only one side has a patch
