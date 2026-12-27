@@ -11,6 +11,7 @@ use seamwright_model::{
     Attached, Design, EdgeName, Face, Finish, Operation, Seam, SeamKind, Target,
 };
 
+use crate::describe::is_on_line;
 use crate::drawing::{Drawing, Look};
 use crate::ink::{Page, Part, Sides, WHITE, ZIP};
 use crate::lay::{Flat, Join, Table};
@@ -89,7 +90,10 @@ impl<'a> Figures<'a> {
                 self.through(&Target::Seam { seam: seam.clone() }, None, true)
             }
             Operation::Stack { .. } | Operation::Fuse { .. } => self.pile(step),
-            Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
+            Operation::Attach { what, piece, mark } => {
+                let is_on_line = is_on_line(self.table.design, operation);
+                self.attach(what, piece, mark, is_on_line)
+            }
             Operation::Embroider { piece, at, .. } => {
                 self.dotted(piece, Point::new(at.x_mm, at.y_mm))
             }
@@ -853,25 +857,51 @@ impl<'a> Figures<'a> {
         Some(out)
     }
 
-    fn attach(&self, what: &Attached, piece: &str, mark: &str) -> Option<Vec<Part>> {
+    fn attach(
+        &self,
+        what: &Attached,
+        piece: &str,
+        mark: &str,
+        is_on_line: bool,
+    ) -> Option<Vec<Part>> {
         let number = self.table.number(piece)?;
         let design = self.table.design;
         let is_mirrored = design.pieces[piece].mirrored;
-        let place = design.panel_of(piece)?.marks.get(mark)?.first()?;
-        let x = if is_mirrored { -place.x_mm } else { place.x_mm };
-        let at = Point::new(x, place.y_mm);
+        let seen = |p: &seamwright_model::Point| {
+            Point::new(if is_mirrored { -p.x_mm } else { p.x_mm }, p.y_mm)
+        };
+        let mark = design.panel_of(piece)?.marks.get(mark)?;
+        let mut line: Vec<Point> = mark.iter().map(seen).collect();
+        let at = *line.first()?;
         let name = match what {
             Attached::Trim { trim: name, .. }
             | Attached::Bow { bow: name }
             | Attached::Form { piece: name, .. } => name,
         };
         let mut out = Vec::new();
-        self.lay(
-            &Flat::from([(number, Affine::IDENTITY)]),
-            None,
-            None,
-            &mut out,
-        );
+        let mut flat = Flat::from([(number, Affine::IDENTITY)]);
+        if is_on_line {
+            let turn = self.turn([&flat]);
+            flat.insert(number, turn);
+            for p in &mut line {
+                *p = turn * *p;
+            }
+        }
+        self.lay(&flat, None, None, &mut out);
+        if let (true, Some(strap)) = (is_on_line, design.trims.get(name)) {
+            let side = |way: f64| shifted(&line, way, strap.width_mm / 2.0);
+            let points = side(1.0).into_iter().chain(side(-1.0).into_iter().rev());
+            out.push(Part::Band {
+                points: points.collect(),
+                color: ZIP,
+            });
+            out.push(Part::Letter {
+                at: line[line.len() / 2],
+                out: unit(line[line.len() - 1] - line[0]).turn_90(),
+                text: name.clone(),
+            });
+            return Some(out);
+        }
         out.push(Part::Dot(at));
         out.push(Part::Letter {
             at,

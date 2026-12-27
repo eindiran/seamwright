@@ -15,7 +15,7 @@ from cloth import Cloth, neighbors
 from form import volume
 from play import Play
 from poses import carry, closed, fit, fit_space, fold_between, through, wrapped
-from steps import Steps
+from steps import Steps, along
 from work import MM, Work
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
@@ -321,6 +321,18 @@ def test_embroidery_stays_on_its_piece() -> None:
     # The film shows the step for about as long as it takes to read it.
     shown = sum(1 + played.holds.get(i, 0) for i, f in enumerate(played.frames) if f.step == 0)
     assert 6 * 24 < shown < 7 * 24
+
+
+def test_a_strap_follows_the_line_that_it_is_stitched_onto() -> None:
+    """
+    Up along a line, and around the corner of another one. What is too long goes straight on.
+    """
+    rest = np.array([(x, y) for x in (0.0, 1.0, 2.0) for y in (-0.1, 0.1)])
+    up = along(np.array([(5.0, 0.0), (5.0, 2.0)]), rest)
+    assert np.allclose(up, [(5.0 - y, x) for x, y in rest])
+    bent = along(np.array([(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)]), rest)
+    assert np.allclose(bent[2], (0.75, -0.1))
+    assert np.allclose(bent[4], (1.1, 0.75))
 
 
 def test_a_step_whose_cloth_has_no_place_is_undone_and_reported() -> None:

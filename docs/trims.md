@@ -24,7 +24,7 @@ Names are shared with pieces, so a strap needs a name of its own.
 A fabric strap that is not caught needs closed ends, or a `finish()` of `belt.start` and
 `belt.end`. Put `handle.steps` where the strap is made, before it is used.
 
-There are three ways to use one:
+There are four ways to use one:
 
 ```python
 # An end, or both, between the layers of a seam. Places are the middle of the strap, from the first
@@ -35,6 +35,10 @@ seam("top", front.top, lining.top, allowance = 10 * mm,
 
 # Stitched onto a mark of a panel
 attach(webbing.start, to = front, at = "strap")
+
+# All of it along a mark that is a line, such as hook and loop tape
+hook = strap("hook", bought = "hook tape", width = 20 * mm, length = 84 * cm)
+attach(hook, to = flap_lining, at = "closing")
 
 # On its own, such as a belt
 steps(belt.steps)

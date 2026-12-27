@@ -800,7 +800,8 @@ class Steps(Bodies):
         work, what = self.work, operation["what"]
         host = work.number[operation["piece"]]
         mark = work.scene["pieces"][host]["marks"][operation["mark"]]
-        place = np.array([(p["x_mm"], p["y_mm"]) for p in mark]).mean(axis=0) * MM
+        line = np.array([(p["x_mm"], p["y_mm"]) for p in mark]) * MM
+        place = line.mean(axis=0)
         if what["what"] == "form":
             limb = work.group(work.number[what["piece"]])
             self.enter([work.group(host), limb])
@@ -812,19 +813,13 @@ class Steps(Bodies):
         self.enter([work.group(host)])
         spot = work.on(host, place[None])
         if what["what"] == "bow" or what.get("end") is None:
-            shape = work.bows.get(
-                what.get("bow", ""),
-                np.column_stack(
-                    [work.rest[work.parts[ribbon].points], np.zeros(len(work.parts[ribbon].points))]
-                ),
-            )
-            self._ride(
-                ribbon,
-                host,
-                spot,
-                place + shape[:, :2] - (0 if "bow" in what else shape[:, :2].mean(axis=0)),
-                shape[:, 2],
-            )
+            if "bow" in what:
+                shape = work.bows[what["bow"]]
+                self._ride(ribbon, host, spot, place + shape[:, :2], shape[:, 2])
+                return
+            rest = work.rest[work.parts[ribbon].points]
+            places = along(line, rest) if len(line) > 1 else place + rest - rest.mean(axis=0)
+            self._ride(ribbon, host, work.on(host, places), places, np.zeros(len(rest)))
             return
         here = spot.place(work.at)[0]
         self.face(spot.corners[0])
@@ -844,21 +839,19 @@ class Steps(Bodies):
 
     def _ride(self, part: int, host: int, spot: Rider, places: Points, above: Points) -> None:
         """
-        Bring a part to its host, and fasten it flat there, all from one place.
+        Bring a part to its host, and fasten it there: all from one place, or each of its points.
         """
         work = self.work
-        a, b, c = (work.rest[spot.corners[0, i]] for i in range(3))
-        shares = np.linalg.solve(
-            np.array([[*a, 1.0], [*b, 1.0], [*c, 1.0]]).T,
-            np.column_stack([places, np.ones(len(places))]).T,
-        ).T
         points = work.parts[part].points
-        rider = Rider(
-            points,
-            np.repeat(spot.corners, len(points), axis=0),
-            shares,
-            above[:, None] + self.gap(),
-        )
+        corners, shares = spot.corners, spot.shares
+        if len(corners) == 1:
+            a, b, c = (work.rest[corners[0, i]] for i in range(3))
+            shares = np.linalg.solve(
+                np.array([[*a, 1.0], [*b, 1.0], [*c, 1.0]]).T,
+                np.column_stack([places, np.ones(len(places))]).T,
+            ).T
+            corners = np.repeat(corners, len(points), axis=0)
+        rider = Rider(points, corners, shares, above[:, None] + self.gap())
         self.face(spot.corners[0])
         goal = rider.place(work.at)
         normal = goal.mean(axis=0) - work.at[spot.corners[0]].mean(axis=0)
@@ -1442,6 +1435,21 @@ def _linked(pairs: Indices, owner: Indices, part: int) -> set[int]:
         if not more:
             return found
         found |= more
+
+
+def along(line: Points, rest: Points) -> Points:
+    """
+    A strap on a line of a panel, with its middle on the middle of the line.
+    """
+    steps = np.linalg.norm(np.diff(line, axis=0), axis=1)
+    at = np.concatenate([[0.0], np.cumsum(steps)])
+    ways = np.diff(line, axis=0) / np.maximum(steps, 1e-12)[:, None]
+    along = rest[:, 0] + (at[-1] - rest[:, 0].max()) / 2
+    side = np.clip(np.searchsorted(at, along, side="right") - 1, 0, len(steps) - 1)
+    way = ways[side]
+    # What is longer than the line goes straight on.
+    middle = line[side] + (along - at[side])[:, None] * way
+    return middle + rest[:, 1:2] * way[:, ::-1] * (-1.0, 1.0)
 
 
 def _held(points: Indices, held: Indices) -> list[Indices]:
