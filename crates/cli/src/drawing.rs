@@ -1,6 +1,8 @@
 //! Shapes and text in millimeters, which the SVG and PDF writers both draw from.
 
-use kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Vec2};
+use kurbo::{
+    Affine, BezPath, Circle, ParamCurve, ParamCurveNearest, Point, Rect, RoundedRect, Shape, Vec2,
+};
 use seamwright_kernel::{CutPattern, LabelKind, PleatLines};
 
 use crate::describe::capitalized;
@@ -514,7 +516,8 @@ impl Sketch<'_> {
 
     pub fn notches(&mut self, pattern: &CutPattern) {
         let style = &self.look.style;
-        for notch in &pattern.notches {
+        let own = pattern.own_notches.iter().map(|(_, notch)| notch);
+        for notch in pattern.notches.iter().chain(own) {
             let deepest = notch.outer.distance(notch.inner);
             let inward = unit(notch.inner - notch.outer);
             if deepest < 1e-6 {
@@ -531,6 +534,23 @@ impl Sketch<'_> {
             let half = inward.turn_90() * (0.45 * depth);
             let corners = vec![notch.outer - half, tip, notch.outer + half];
             self.out.area(corners, "notch", style.lines.notch.color);
+        }
+    }
+
+    /// The seam that has a notch, where the other piece of a pair has none in its place.
+    pub fn notch_owners(&mut self, pattern: &CutPattern) {
+        for (letter, notch) in &pattern.own_notches {
+            let inward = unit(notch.inner - notch.outer);
+            let line = &pattern.sewing_line;
+            let sides = (0..line.len()).map(|i| (line[i], line[(i + 1) % line.len()]));
+            let near = sides.map(|(a, b)| {
+                let side = kurbo::Line::new(a, b);
+                let nearest = side.nearest(notch.outer, 1e-6);
+                (nearest.distance_sq, side.eval(nearest.t))
+            });
+            let near = near.min_by(|a, b| a.0.total_cmp(&b.0));
+            let on_line = near.map_or(notch.inner, |(_, place)| place);
+            self.beside(on_line, inward, Role::Note, &format!("{letter} only"));
         }
     }
 
@@ -982,6 +1002,7 @@ pub(crate) fn pattern_across(
         sketch.marks(&pattern);
     }
     sketch.labels(&pattern);
+    sketch.notch_owners(&pattern);
     if style.show.marks && style.show.notes {
         sketch.mark_names(&pattern);
     }
@@ -1011,6 +1032,7 @@ pub(crate) fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
     let notches = out
         .notches
         .iter_mut()
+        .chain(out.own_notches.iter_mut().map(|(_, notch)| notch))
         .flat_map(|n| [&mut n.outer, &mut n.inner]);
     let labels = out.labels.iter_mut().map(|l| &mut l.at);
     for p in lines

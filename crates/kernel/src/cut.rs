@@ -63,6 +63,9 @@ pub struct CutPattern {
     pub cut_line: Vec<Point>,
     pub sewing_line: Vec<Point>,
     pub notches: Vec<Notch>,
+    /// Notches that only one piece of a mirrored pair has, such as at the gap to turn it through, with the
+    /// letter of its seam.
+    pub own_notches: Vec<(String, Notch)>,
     /// On the sewing line, where a seam has to start or stop.
     pub dots: Vec<Point>,
     pub labels: Vec<EdgeLabel>,
@@ -373,9 +376,15 @@ fn runs_on(design: &Design, leg: &Leg, end: f64) -> bool {
         .any(|(name, angle)| name == corner && is_smooth(*angle))
 }
 
-fn notches(design: &Design, piece: &str) -> Vec<Notch> {
-    let mut out = Vec::new();
-    for seam in design.seams.values() {
+/// The notches of a piece, each with the letter of its seam.
+fn notches(
+    design: &Design,
+    piece: &str,
+    letters: &BTreeMap<String, String>,
+) -> Vec<(String, Notch)> {
+    let mut out: Vec<(String, Notch)> = Vec::new();
+    for (name, seam) in &design.seams {
+        let letter = letters.get(name).cloned().unwrap_or_default();
         let paths = paths(design, seam);
         for (path, mut fractions) in paths.iter().zip(notch_fractions(design, seam, &paths)) {
             // Where the seam starts or stops along a line that runs on, that is marked too.
@@ -402,22 +411,24 @@ fn notches(design: &Design, piece: &str) -> Vec<Notch> {
                     let touching = covers.filter(|c| c.0 - 1e-9 <= at && at <= c.1 + 1e-9);
                     width = touching.map(|c| c.2.width_mm()).fold(width, f64::max);
                 }
-                out.push(notch(on_line, across / across.hypot().max(1e-9), width));
+                let mark = notch(on_line, across / across.hypot().max(1e-9), width);
+                out.push((letter.clone(), mark));
             }
         }
     }
     if let Some(panel) = design.panel_of(piece) {
         for mouth in panel.darts.values().filter_map(|d| Mouth::new(panel, d)) {
-            out.extend(mouth.notches(&mouth.covers(design, piece)));
+            let marks = mouth.notches(&mouth.covers(design, piece)).into_iter();
+            out.extend(marks.map(|mark| (String::new(), mark)));
         }
     }
-    out.sort_by(|a, b| {
+    out.sort_by(|(_, a), (_, b)| {
         (a.outer.x, a.outer.y)
             .partial_cmp(&(b.outer.x, b.outer.y))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     // Two seams that meet in the middle of an edge both mark the place.
-    out.dedup_by(|a, b| a.outer.distance(b.outer) < SAME_PLACE_MM);
+    out.dedup_by(|(_, a), (_, b)| a.outer.distance(b.outer) < SAME_PLACE_MM);
     out
 }
 
@@ -575,7 +586,11 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             mirrored: usize::from(piece.mirrored),
             cut_line: cut_line(design, name, panel),
             sewing_line: sewing_line(panel),
-            notches: notches(design, name),
+            notches: notches(design, name, &letters)
+                .into_iter()
+                .map(|n| n.1)
+                .collect(),
+            own_notches: Vec::new(),
             dots: dots(design, name),
             labels: labels(design, &letters, name, panel),
             marks: marks(panel)
@@ -595,47 +610,16 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         let same = |p: &&mut CutPattern| {
             // Straps have a panel each, and are often made in pairs.
             let is_pair = p.material == pattern.material && is_trim(p) && is_trim(&pattern);
+            let is_left_and_right = p.pieces.len() == 1 && p.mirrored != pattern.mirrored;
             (p.panel == pattern.panel || is_pair)
                 && close(&p.cut_line, &pattern.cut_line)
-                && close(&outer_ends(&p.notches), &outer_ends(&pattern.notches))
+                && (is_left_and_right
+                    || close(&outer_ends(&p.notches), &outer_ends(&pattern.notches)))
                 && close(&places(&p.labels), &places(&pattern.labels))
         };
         if let Some(shared) = out.iter_mut().find(same) {
-            let own = pattern.pieces.join(" and ");
-            for dot in pattern.dots {
-                if shared
-                    .dots
-                    .iter()
-                    .all(|known| known.distance(dot) > SAME_PLACE_MM)
-                {
-                    shared.dots.push(dot);
-                }
-            }
-            shared.pieces.extend(pattern.pieces);
-            shared.mirrored += pattern.mirrored;
-            for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
-                all.texts.extend(mine.texts);
-            }
-            // A patch can be on one of the pieces only.
-            for (name, line) in pattern.marks {
-                if shared.marks.iter().all(|(known, _)| *known != name) {
-                    let only = format!("{name}, on {own} only");
-                    shared.marks.push((only, line));
-                }
-            }
-            // The straps of two bodies are two straps in the same place.
-            for mine in pattern.caught {
-                // The two layers of a seam run along it in opposite directions.
-                let backward: Vec<Point> = mine.line.iter().rev().copied().collect();
-                let is_there = |other: &&mut StrapLines| {
-                    close(&other.line, &mine.line) || close(&other.line, &backward)
-                };
-                match shared.caught.iter_mut().find(is_there) {
-                    Some(strap) if strap.name.split(" / ").any(|name| name == mine.name) => {}
-                    Some(strap) => strap.name = format!("{} / {}", strap.name, mine.name),
-                    None => shared.caught.push(mine),
-                }
-            }
+            let letters_of = |piece: &str| notches(design, piece, &letters);
+            share(shared, pattern, &letters_of);
         } else {
             out.push(pattern);
         }
@@ -650,12 +634,82 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
                 && !out[i].is_strip
                 && close(&p.cut_line, &out[i].cut_line)
                 && close(&outer_ends(&p.notches), &outer_ends(&out[i].notches))
+                && p.own_notches.is_empty()
+                && out[i].own_notches.is_empty()
                 && p.marks == out[i].marks
                 && letters_on(p) == letters_on(&out[i])
         };
         out[i].same_as = out[..i].iter().find(is_same).map(|p| p.title.clone());
     }
     out
+}
+
+/// Adds the pieces of a pattern to an earlier one with the same cut line. `notches_of` has the notches of
+/// a piece, with the letter of the seam that each belongs to.
+fn share(
+    shared: &mut CutPattern,
+    pattern: CutPattern,
+    notches_of: &dyn Fn(&str) -> Vec<(String, Notch)>,
+) {
+    let own = pattern.pieces.join(" and ");
+    for dot in pattern.dots {
+        if shared
+            .dots
+            .iter()
+            .all(|known| known.distance(dot) > SAME_PLACE_MM)
+        {
+            shared.dots.push(dot);
+        }
+    }
+    let has = |notches: &[Notch], notch: &Notch| {
+        let mut all = notches.iter();
+        all.any(|n| n.outer.distance(notch.outer) < SAME_PLACE_MM)
+    };
+    let (first, other) = (&shared.notches, &pattern.notches);
+    if first.len() != other.len() || first.iter().any(|n| !has(other, n)) {
+        let alone = |piece: &str, others: &[Notch]| {
+            let mut all = notches_of(piece);
+            all.retain(|(_, notch)| !has(others, notch));
+            all
+        };
+        let mut alone_there = alone(&shared.pieces[0], other);
+        alone_there.extend(alone(&pattern.pieces[0], first));
+        shared.own_notches = alone_there;
+        shared.notches.retain(|notch| has(other, notch));
+    }
+    shared.pieces.extend(pattern.pieces);
+    shared.mirrored += pattern.mirrored;
+    for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
+        all.texts.extend(mine.texts);
+    }
+    for (name, line) in pattern.marks {
+        match shared
+            .marks
+            .iter_mut()
+            .find(|(_, known)| close(known, &line))
+        {
+            // Each side of a toy has an eye in the same place.
+            Some((known, _)) if known.split(" / ").all(|k| *k != name) => {
+                *known = format!("{known} / {name}");
+            }
+            Some(_) => {}
+            // A patch can be on one of the pieces only.
+            None => shared.marks.push((format!("{name}, on {own} only"), line)),
+        }
+    }
+    // The straps of two bodies are two straps in the same place.
+    for mine in pattern.caught {
+        // The two layers of a seam run along it in opposite directions.
+        let backward: Vec<Point> = mine.line.iter().rev().copied().collect();
+        let is_there = |other: &&mut StrapLines| {
+            close(&other.line, &mine.line) || close(&other.line, &backward)
+        };
+        match shared.caught.iter_mut().find(is_there) {
+            Some(strap) if strap.name.split(" / ").any(|name| name == mine.name) => {}
+            Some(strap) => strap.name = format!("{} / {}", strap.name, mine.name),
+            None => shared.caught.push(mine),
+        }
+    }
 }
 
 fn letters_on(pattern: &CutPattern) -> Vec<&Vec<String>> {

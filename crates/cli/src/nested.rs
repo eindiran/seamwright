@@ -108,6 +108,7 @@ pub(crate) fn nested(
         tags(&mut sketch, &shapes, &looks);
     }
     sketch.labels(smallest);
+    sketch.notch_owners(smallest);
     if look.style.show.marks && look.style.show.notes {
         sketch.mark_names(smallest);
     }

@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use seamwright_kernel::{EdgeShape, Notch, check, cut_patterns, layer_lengths, rings, signed_area};
+use seamwright_kernel::{
+    EdgeShape, Notch, check, cut_patterns, layer_lengths, rings, seam_letters, signed_area,
+};
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Diagnostic, Origin};
 
@@ -405,4 +407,24 @@ fn rings_have_points_along_every_seam() {
             }
         }
     }
+}
+
+/// The gap to turn the toy through is in the left side only. Both sides have one pattern, and the
+/// notches that they do not share have the letter of their seam.
+#[test]
+fn a_mirrored_pair_is_printed_once() {
+    let design = evaluate("test.star", &example("dinosaur.star")).expect("it runs");
+    let patterns = cut_patterns(&design);
+    let side = patterns.iter().find(|p| p.title == "side").expect("a side");
+    assert_eq!((side.pieces.len(), side.mirrored), (2, 1));
+    let letters = seam_letters(&design);
+    let (left, right) = (
+        &letters["belly_under_tail_left"],
+        &letters["belly_under_tail_right"],
+    );
+    let mut own: Vec<&String> = side.own_notches.iter().map(|(letter, _)| letter).collect();
+    own.sort_unstable();
+    assert_eq!(own, [left, left, right]);
+    let marks: Vec<&str> = side.marks.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(marks, ["eye", "eye_left / eye_right"]);
 }
