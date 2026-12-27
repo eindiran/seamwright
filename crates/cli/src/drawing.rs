@@ -7,6 +7,7 @@ use seamwright_kernel::{CutPattern, LabelKind, PleatLines};
 
 use crate::describe::capitalized;
 use crate::font::Fonts;
+use crate::lists::turned_names;
 use crate::nested::nested;
 use crate::range::Nest;
 use crate::room::Room;
@@ -841,7 +842,7 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
     } else {
         String::new()
     };
-    let cut = match pattern.mirrored {
+    let cut = match pattern.mirrored.len() {
         // Unfolded, a piece is the same turned over.
         _ if pattern.fold.is_some() => {
             format!("Cut {all} on the fold from {}{each}", pattern.material)
@@ -852,9 +853,10 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
             pattern.material
         ),
         m => format!(
-            "Cut {} as drawn and {} turned over, from {}{each}",
+            "Cut {} as drawn and {} turned over{}, from {}{each}",
             (count - m) * make,
             m * make,
+            turned_names(pattern),
             pattern.material
         ),
     };

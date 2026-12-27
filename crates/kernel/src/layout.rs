@@ -119,7 +119,7 @@ pub fn fabric_layouts(designs: &[(&Design, &[CutPattern])]) -> Vec<FabricLayout>
     let patterns = patterns.flat_map(|(d, (_, all))| all.iter().enumerate().map(move |p| (d, p)));
     for (d, (i, pattern)) in patterns {
         for is_turned_over in [false, true] {
-            let turned = pattern.mirrored;
+            let turned = pattern.mirrored.len();
             let count = if is_turned_over {
                 turned
             } else {

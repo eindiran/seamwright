@@ -61,8 +61,8 @@ pub struct CutPattern {
     pub pieces: Vec<String>,
     /// How many of the product are made, each with all these pieces.
     pub make: usize,
-    /// How many of `pieces` are cut with the pattern turned over.
-    pub mirrored: usize,
+    /// Those of `pieces` that are cut with the pattern turned over.
+    pub mirrored: Vec<String>,
     pub cut_line: Vec<Point>,
     pub sewing_line: Vec<Point>,
     pub notches: Vec<Notch>,
@@ -82,8 +82,8 @@ pub struct CutPattern {
     pub pleats: Vec<PleatLines>,
     /// Where straps and cords are caught in a seam.
     pub caught: Vec<StrapLines>,
-    /// True for a strip with straight ends, which is easier to measure than to cut from a
-    /// pattern.
+    /// True for a strip with straight ends, and for a large rectangle without marks. They are easier
+    /// to measure than to cut from a pattern.
     pub is_strip: bool,
     /// The ends of the edge to lay on a fold of the fabric. The shape is then one half of the
     /// piece, and its lines start and end there.
@@ -597,7 +597,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             material: panel.material.clone(),
             pieces: vec![name.clone()],
             make: design.make,
-            mirrored: usize::from(piece.mirrored),
+            mirrored: Vec::from_iter(piece.mirrored.then(|| name.clone())),
             cut_line: cut_line(design, name, panel),
             sewing_line: sewing_line(panel),
             notches: notches(design, name, &letters)
@@ -624,7 +624,8 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         let same = |p: &CutPattern| {
             // Straps have a panel each, and are often made in pairs.
             let is_pair = p.material == pattern.material && is_trim(p) && is_trim(&pattern);
-            let is_left_and_right = p.pieces.len() == 1 && p.mirrored != pattern.mirrored;
+            let is_left_and_right =
+                p.pieces.len() == 1 && p.mirrored.len() != pattern.mirrored.len();
             (p.panel == pattern.panel || is_pair)
                 && close(&p.cut_line, &pattern.cut_line)
                 && (is_left_and_right
@@ -653,6 +654,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
     for (pattern, marks) in out.iter_mut().zip(marked) {
         let named = marks.into_iter().map(|m| (m.name(&pattern.pieces), m.line));
         pattern.marks = named.collect();
+        pattern.is_strip |= is_measured(pattern);
     }
     let titles: Vec<String> = out.iter().map(|p| title(p, &out)).collect();
     for (pattern, title) in out.iter_mut().zip(titles) {
@@ -672,6 +674,29 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         out[i].same_as = out[..i].iter().find(is_same).map(|p| p.title.clone());
     }
     out
+}
+
+/// A large rectangle with nothing on it is measured on the fabric faster than its pages are taped,
+/// such as batting or a length of hook tape.
+fn is_measured(pattern: &CutPattern) -> bool {
+    /// Shorter ones share a page with others.
+    const LONG_MM: f64 = 260.0;
+    let (low, high) = bounds(&pattern.cut_line);
+    let is_corner = |p: &Point| {
+        let is_end = |v: f64, a: f64, b: f64| (v - a).abs() < 0.01 || (v - b).abs() < 0.01;
+        is_end(p.x, low.x, high.x) && is_end(p.y, low.y, high.y)
+    };
+    let is_bare = pattern.notches.is_empty()
+        && pattern.own_notches.is_empty()
+        && pattern.marks.is_empty()
+        && pattern.dots.is_empty()
+        && pattern.darts.is_empty()
+        && pattern.pleats.is_empty()
+        && pattern.caught.is_empty();
+    is_bare
+        && pattern.fold.is_none()
+        && (high.x - low.x).max(high.y - low.y) > LONG_MM
+        && pattern.cut_line.iter().all(is_corner)
 }
 
 /// A mark or a patch on a pattern, with each piece that has it and what it is called there.
@@ -733,7 +758,7 @@ fn share(
         shared.notches.retain(|notch| has(other, notch));
     }
     shared.pieces.extend(pattern.pieces);
-    shared.mirrored += pattern.mirrored;
+    shared.mirrored.extend(pattern.mirrored);
     for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
         all.texts.extend(mine.texts);
     }

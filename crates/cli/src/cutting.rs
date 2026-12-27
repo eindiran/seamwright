@@ -14,6 +14,8 @@ use crate::style::{Line, Paint, Rgb, Role, lightness};
 
 const MARGIN_MM: f64 = 14.0;
 const GAP_MM: f64 = 9.0;
+/// What is no wider than this is a tape.
+const TAPE_MM: f64 = 100.0;
 /// Room for the arrow beside the fabric.
 const ARROW_MM: f64 = 8.0;
 
@@ -28,7 +30,9 @@ pub(crate) fn pages(
         .iter()
         .map(|s| (&s.design, &s.patterns[..]))
         .collect();
-    let layouts = fabric_layouts(&all);
+    let mut layouts = fabric_layouts(&all);
+    // Lengths of a tape follow each other, and need no drawing.
+    layouts.retain(|layout| layout.width_mm > TAPE_MM);
     if layouts.is_empty() {
         return Vec::new();
     }

@@ -418,7 +418,7 @@ fn a_mirrored_pair_is_printed_once() {
     let design = evaluate("test.star", &example("dinosaur.star")).expect("it runs");
     let patterns = cut_patterns(&design);
     let side = patterns.iter().find(|p| p.title == "side").expect("a side");
-    assert_eq!((side.pieces.len(), side.mirrored), (2, 1));
+    assert_eq!((side.pieces.len(), side.mirrored.len()), (2, 1));
     let letters = seam_letters(&design);
     let (left, right) = (
         &letters["belly_under_tail_left"],

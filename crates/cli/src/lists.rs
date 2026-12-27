@@ -8,6 +8,17 @@ use seamwright_model::{Construction, Design, Operation, WarpWeft};
 
 use crate::describe::rounded;
 
+/// Which of the pieces are cut turned over, in brackets, unless it is all of them or too many to name.
+pub(crate) fn turned_names(pattern: &CutPattern) -> String {
+    const MOST: usize = 3;
+    let turned = &pattern.mirrored;
+    if turned.len() == pattern.pieces.len() || turned.len() > MOST {
+        String::new()
+    } else {
+        format!(" ({})", turned.join(", "))
+    }
+}
+
 #[must_use]
 pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
     let line = |p: &CutPattern| {
@@ -18,9 +29,13 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
         } else {
             "across the grain"
         };
-        let turned = match p.mirrored {
+        let turned = match p.mirrored.len() {
             0 => String::new(),
-            m => format!(", {} with the pattern turned over", m * p.make),
+            m => format!(
+                ", {} with the pattern turned over{}",
+                m * p.make,
+                turned_names(p)
+            ),
         };
         let each = if p.make > 1 {
             format!(", {} for each", p.pieces.len())
@@ -30,7 +45,7 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
         let whole = if let Some(other) = &p.same_as {
             &format!(". It has the same shape as {other}: use that pattern")
         } else if p.is_strip {
-            ". Measure this strip on the fabric. The PDF has no pages for it"
+            ". Measure it on the fabric. The PDF has no pages for it"
         } else if p.is_uneven {
             ". It is printed whole, because its two sides differ in allowance, notches, or what is sewn on"
         } else {

@@ -281,7 +281,7 @@ pub(crate) fn pages(
             done: Vec::new(),
         };
         if range.sizes.len() == 1 {
-            text.section("Finished", &finished(range), false);
+            text.section("Asked for, and how it comes out", &finished(range), false);
         }
         let mut sizes = range.measurements();
         if range.sizes.len() > 1 {

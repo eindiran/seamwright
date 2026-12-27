@@ -450,6 +450,36 @@ fn several_designs_are_bought_and_cut_together() {
     assert!(said.contains("make says how many"), "{said}");
 }
 
+/// Batting without a seam has no pages, and tape is bought by its length. One of the halves is cut turned
+/// over.
+#[test]
+fn what_is_easier_to_measure_has_no_pages() {
+    let text = check_rectangles(
+        r#"
+shape = panel("half", fabric = canvas,
+    points = {"a": (0 * mm, 0 * mm), "b": (30 * cm, 0 * mm), "c": (30 * cm, 50 * cm), "d": (0 * mm, 50 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    marks = {"closing": [(3 * cm, 3 * cm), (3 * cm, 47 * cm)]})
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+top, back, pad = piece("top", shape), piece("back", shape, mirrored = True), rectangle("pad", 30 * cm, 50 * cm)
+finish(around(pad), "raw", allowance = 0 * mm)
+hook = strap("hook", bought = "hook tape", width = 20 * mm, length = 44 * cm)
+seam("around", around(top), around(back), allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([attach(hook, to = back, at = "closing"), stack([pad, top]), sew("around"), turn(through = "around"), close("around")])
+"#,
+    );
+    for part in [
+        "half: cut 2 from canvas, 1 with the pattern turned over (back) (320 mm",
+        "(300 mm across the grain, 500 mm along it): pad. Measure it on the fabric. The PDF has no pages",
+        "hook tape, 20 mm wide: 44 cm\n",
+        "Stitch hook onto back along the mark \"closing\"",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(text.matches("Measure it").count(), 1, "{text}");
+}
+
 /// Its thread is on the list once, and its place is on the pattern, by a mark or by its own name.
 #[test]
 fn embroidery_has_a_place_and_a_thread() {
