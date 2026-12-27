@@ -906,3 +906,38 @@ seam("rim", [lid.ne, lid.nw, lid.sw, lid.se], [base.ne, base.se, base.sw, base.n
     }
     assert!(seams["rim"].places.len() >= 12);
 }
+
+/// The first piece is called the outer side, and the second the lining. Each has a tape of its own.
+#[test]
+fn a_mark_of_one_piece_says_so_on_a_shared_pattern() {
+    let design = design(
+        r#"
+shape, tape = rectangle("shape", 30 * cm, 10 * cm), rectangle("tape", 20 * cm, 2 * cm)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+outer, lining, middle = [piece(n, shape) for n in ["outer", "lining", "middle"]]
+hook, loop, label = [piece(n, tape) for n in ["hook", "loop", "label"]]
+plain([e for p in [outer, lining, middle, hook, loop, label] for e in around(p)])
+steps([
+    sew_on(loop, onto = outer, at = (5 * cm, 1 * cm), edges = around(loop)),
+    sew_on(hook, onto = lining, at = (5 * cm, 7 * cm), edges = around(hook)),
+    sew_on(label, onto = middle, at = (5 * cm, 1 * cm), edges = around(label)),
+])
+"#,
+    );
+    let patterns = cut_patterns(&design);
+    let shape = patterns
+        .iter()
+        .find(|p| p.panel == "shape")
+        .expect("a pattern");
+    assert_eq!(shape.pieces, ["lining", "middle", "outer"]);
+    let mut names: Vec<&str> = shape.marks.iter().map(|(name, _)| name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "hook, on lining only",
+            "label / loop, on middle and outer only"
+        ]
+    );
+}

@@ -581,6 +581,8 @@ fn dart_hems(design: &Design, piece: &str, panel: &Panel) -> Vec<Vec<Point>> {
 pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
     let letters = seam_letters(design);
     let mut out: Vec<CutPattern> = Vec::new();
+    // The marks of each pattern.
+    let mut marked: Vec<Vec<Mark>> = Vec::new();
     for (name, piece) in &design.pieces {
         let Some(panel) = design.panels.get(&piece.panel) else {
             continue;
@@ -615,7 +617,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         };
         let pattern = halved(&whole, panel).unwrap_or(whole);
         let is_trim = |p: &CutPattern| p.pieces.iter().all(|n| design.is_strap(n));
-        let same = |p: &&mut CutPattern| {
+        let same = |p: &CutPattern| {
             // Straps have a panel each, and are often made in pairs.
             let is_pair = p.material == pattern.material && is_trim(p) && is_trim(&pattern);
             let is_left_and_right = p.pieces.len() == 1 && p.mirrored != pattern.mirrored;
@@ -625,12 +627,28 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
                     || close(&outer_ends(&p.notches), &outer_ends(&pattern.notches)))
                 && close(&places(&p.labels), &places(&pattern.labels))
         };
-        if let Some(shared) = out.iter_mut().find(same) {
+        let mine = pattern.marks.iter().map(|(mark, line)| Mark {
+            line: line.clone(),
+            on: vec![(name.clone(), mark.clone())],
+        });
+        let mine: Vec<Mark> = mine.collect();
+        if let Some((i, shared)) = out.iter_mut().enumerate().find(|(_, p)| same(p)) {
             let letters_of = |piece: &str| notches(design, piece, &letters);
             share(shared, pattern, &letters_of);
+            for mark in mine {
+                match marked[i].iter_mut().find(|m| close(&m.line, &mark.line)) {
+                    Some(known) => known.on.extend(mark.on),
+                    None => marked[i].push(mark),
+                }
+            }
         } else {
             out.push(pattern);
+            marked.push(mine);
         }
+    }
+    for (pattern, marks) in out.iter_mut().zip(marked) {
+        let named = marks.into_iter().map(|m| (m.name(&pattern.pieces), m.line));
+        pattern.marks = named.collect();
     }
     let titles: Vec<String> = out.iter().map(|p| title(p, &out)).collect();
     for (pattern, title) in out.iter_mut().zip(titles) {
@@ -652,6 +670,32 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
     out
 }
 
+/// A mark or a patch on a pattern, with each piece that has it and what it is called there.
+struct Mark {
+    line: Vec<Point>,
+    on: Vec<(String, String)>,
+}
+
+impl Mark {
+    /// Each side of a toy has an eye in the same place. A patch can be on some of the pieces only.
+    fn name(&self, pieces: &[String]) -> String {
+        let mut names: Vec<&str> = Vec::new();
+        for (_, name) in &self.on {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        let names = names.join(" / ");
+        let has = |piece: &&String| self.on.iter().any(|(on, _)| on == *piece);
+        let with: Vec<&str> = pieces.iter().filter(has).map(String::as_str).collect();
+        if with.len() == pieces.len() {
+            names
+        } else {
+            format!("{names}, on {} only", with.join(" and "))
+        }
+    }
+}
+
 /// Adds the pieces of a pattern to an earlier one with the same cut line. `notches_of` has the notches of
 /// a piece, with the letter of the seam that each belongs to.
 fn share(
@@ -659,7 +703,6 @@ fn share(
     pattern: CutPattern,
     notches_of: &dyn Fn(&str) -> Vec<(String, Notch)>,
 ) {
-    let own = pattern.pieces.join(" and ");
     for dot in pattern.dots {
         if shared
             .dots
@@ -689,21 +732,6 @@ fn share(
     shared.mirrored += pattern.mirrored;
     for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
         all.texts.extend(mine.texts);
-    }
-    for (name, line) in pattern.marks {
-        match shared
-            .marks
-            .iter_mut()
-            .find(|(_, known)| close(known, &line))
-        {
-            // Each side of a toy has an eye in the same place.
-            Some((known, _)) if known.split(" / ").all(|k| *k != name) => {
-                *known = format!("{known} / {name}");
-            }
-            Some(_) => {}
-            // A patch can be on one of the pieces only.
-            None => shared.marks.push((format!("{name}, on {own} only"), line)),
-        }
     }
     // The straps of two bodies are two straps in the same place.
     for mine in pattern.caught {
