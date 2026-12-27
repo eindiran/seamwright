@@ -417,6 +417,7 @@ class Stage:
 
     def _caption(self, number: int) -> None:
         steps = self.work.scene["steps"]
+        self.texts["text"].data.size = TEXT * self.wide
         if number < 0:
             self.texts["number"].data.body = ""
             self.texts["text"].data.body = self.work.scene["name"].capitalize()

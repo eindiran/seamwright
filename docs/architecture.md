@@ -212,10 +212,10 @@ suggested change where one is known.
 | Seams | Layer lengths against ease, allowances that do not hold, pieces of one shape that do not lie on each other, corners that seams tear apart, twisted boxes, two seams that turn a piece around against each other, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
 | Cutting | Edges without length, pieces narrower than their allowance, allowances that overlap, marks outside their panel, pieces wider than the fabric |
 | Straps and stuffing | Straps that hang over a seam, lie in its opening, over a corner, or on each other, or are held at one end only, tunnels that are too narrow or have no way in, elastic that does not hold, straps used before they are made, work stuffed before it is turned or with an open edge |
-| Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out, limbs that a seam catches inside out, work that ends inside out or in several parts |
+| Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out, limbs that a seam catches inside out, batting that does not fit or comes too late, work that ends inside out or in several parts |
 | Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
-| Toys | Small parts and long cords, when `for_age` gives the age of the child |
+| Children | Small parts and long cords, when `for_age` gives the age of the child, and padding in the bed of a baby |
 | Sizes | Measurements that go up and down, sizes with other pieces or steps, patterns that jump while the measurements grow evenly |
 
 The order checks play the steps through on a record of what is sewn, closed, joined, and still has
