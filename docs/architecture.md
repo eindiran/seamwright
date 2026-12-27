@@ -124,6 +124,20 @@ sees it, so checks and the solver have no rules of their own for either.
   them. Texts that differ in numbers only are joined into one (`merge.rs`)
 - Words and letters on a nested pattern are placed for its smallest size, so that they lie inside all
 
+## Making
+
+- `handle.rs` rates each step in the state that the work has before it, played through by the same `Work`
+  as the order checks. The result is a list of obstacles, and a step without one is natural to sew
+- What fits is measured against a `Machine`. What is difficult is a rule of thumb, named at its constant
+- A line of stitches is open, flat around one piece, or round a tube. A seam is a ring when any of its
+  layers is round. What closed each tube is found by leaving out one seam at a time
+- `surface.rs` measures around a tube and to its openings, straight across the pieces and from piece to
+  piece at places along the seams. The way around passes no place that lies much deeper than where it
+  starts. Work whose opening is much wider or narrower than that way lies flat there
+- `hem.rs` rates hems on curves and in corners
+- The expected ratings of known steps are a table in `crates/lang/tests/handling.rs`. A wrong rating from
+  practice is added there first
+
 ## Style
 
 - `crates/cli/styles/studio.toml` is the default look and the list of every setting, with its
@@ -182,7 +196,7 @@ checks do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | Manufacturing checks: each step is acted out in Blender, and rated impossible, difficult, or natural to sew |
+| 1 | Steps in Blender: how far the work has to crumple around the machine, and how much of it lies near the needle |
 | 2 | Pictures in the instructions, a printed fabric layout, quilting lines |
 | 3 | DXF for pattern software |
 

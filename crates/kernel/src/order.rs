@@ -2,7 +2,7 @@
 //!
 //! The steps are played through on a record of which seams are sewn, which openings are
 //! closed, and which pieces hang together. This finds steps that cannot be done and work that
-//! is left over. It does not know whether a seam can still be reached under a presser foot.
+//! is left over. How well each step can be sewn is rated in `handle.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,12 +23,16 @@ use crate::trims::volume_mm3;
 /// on its bulk, so this is a rule of thumb.
 const HAND_MM: f64 = 75.0;
 
-/// Warns about a gap that a hand does not fit through.
-fn narrow(gap: f64, place: &str, to: &str) -> Option<Diagnostic> {
+/// Warns about a gap that a hand does not fit through. The open end of a tube cannot be made wider.
+fn narrow(gap: f64, place: &str, through: &Target, to: &str) -> Option<Diagnostic> {
     (gap < HAND_MM).then(|| {
         let message = format!("the gap in {place} is {gap:.0} mm, narrower than a hand");
-        Diagnostic::warning(Code::SmallOpening, message)
-            .with_help(format!("{HAND_MM:.0} mm or more is easier to {to} through"))
+        let help = if matches!(through, Target::Edges { .. }) {
+            format!("{to} it with a tool, such as a blunt stick, tweezers, or a loop turner")
+        } else {
+            format!("{HAND_MM:.0} mm or more is easier to {to} through")
+        };
+        Diagnostic::warning(Code::SmallOpening, message).with_help(help)
     })
 }
 
@@ -71,6 +75,12 @@ fn face_to_face<'a>(layers: impl Iterator<Item = &'a Layer>) -> Option<usize> {
     faces
         .windows(2)
         .position(|pair| pair == [Face::Up, Face::Down])
+}
+
+/// The same for two sides of either kind, right sides first.
+fn facing<'a>(layers: impl Iterator<Item = &'a Layer> + Clone) -> Option<usize> {
+    let apart = |faces: Vec<Face>| faces.windows(2).position(|pair| pair[0] != pair[1]);
+    face_to_face(layers.clone()).or_else(|| apart(layers.map(|l| l.face).collect()))
 }
 
 /// True when every layer of a seam has the same pleat where one of them goes from one edge to the
@@ -127,25 +137,27 @@ pub fn is_folded_late(design: &Design, step: usize) -> bool {
         })
 }
 
-struct Work<'a> {
+pub(crate) struct Work<'a> {
     design: &'a Design,
-    sewn: BTreeSet<&'a str>,
-    closed: BTreeSet<&'a str>,
-    finished: BTreeSet<(&'a str, &'a str)>,
+    pub sewn: BTreeSet<&'a str>,
+    pub closed: BTreeSet<&'a str>,
+    pub finished: BTreeSet<(&'a str, &'a str)>,
     /// Pieces with the same number are joined.
     group: BTreeMap<&'a str, usize>,
     /// Seams that were sewn with right sides together and not turned since.
     inside_out: BTreeSet<&'a str>,
     /// Pieces of work that something was put into, and the seams that were sewn on it after that.
     filled: BTreeSet<&'a str>,
+    /// The pieces that were put into others, with those others.
+    pub nested: Vec<[Vec<&'a str>; 2]>,
     late: BTreeSet<&'a str>,
     /// Pieces that lie flat on others, such as a patch pocket. Their edges are no way into the work.
     patches: BTreeSet<&'a str>,
     /// Two pieces with their right sides outside, since the seam between them was turned.
-    turned: BTreeSet<[&'a str; 2]>,
+    pub turned: BTreeSet<[&'a str; 2]>,
     zipped: BTreeSet<&'a str>,
     /// Pieces of work that was stuffed.
-    stuffed: BTreeSet<&'a str>,
+    pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
     threaded: BTreeSet<(&'a str, &'a str)>,
     /// Straps and bows that are ready.
@@ -179,7 +191,7 @@ fn out_of_order(message: String) -> Diagnostic {
 }
 
 impl<'a> Work<'a> {
-    fn new(design: &'a Design) -> Self {
+    pub fn new(design: &'a Design) -> Self {
         Self {
             design,
             sewn: BTreeSet::new(),
@@ -193,6 +205,7 @@ impl<'a> Work<'a> {
                 .collect(),
             inside_out: BTreeSet::new(),
             filled: BTreeSet::new(),
+            nested: Vec::new(),
             late: BTreeSet::new(),
             patches: BTreeSet::new(),
             turned: BTreeSet::new(),
@@ -203,7 +216,7 @@ impl<'a> Work<'a> {
         }
     }
 
-    fn apply(&mut self, operation: &'a Operation) -> Vec<Diagnostic> {
+    pub fn apply(&mut self, operation: &'a Operation) -> Vec<Diagnostic> {
         match operation {
             Operation::Sew { seam } => self.sew(seam),
             Operation::Close { seam } => self.close(seam),
@@ -240,6 +253,7 @@ impl<'a> Work<'a> {
                 for seam in seams.into_iter().filter(of_inner).collect::<Vec<_>>() {
                     self.inside_out.remove(seam);
                 }
+                self.nested.push([inner, self.joined_to(into)]);
                 self.join([piece.as_str(), into.as_str()]);
                 self.filled.extend(self.joined_to(piece));
                 Vec::new()
@@ -325,6 +339,14 @@ impl<'a> Work<'a> {
         self.join(self.pieces_of(name));
         if !seam.kind.is_within_piece() && face_to_face(seam.layers.iter()).is_some() {
             self.inside_out.insert(name);
+        }
+        // Folding a band double turns the seam between its own ends right side out.
+        for band in self.folded_bands(&self.joined_to(&seam.layers[0].runs[0].piece)) {
+            let is_own = |s: &&&str| self.pieces_of(s) == BTreeSet::from([band]);
+            let own: Vec<&str> = self.inside_out.iter().filter(is_own).copied().collect();
+            for ends in own {
+                self.inside_out.remove(ends);
+            }
         }
         if self.pieces_of(name).iter().any(|p| self.filled.contains(p)) {
             self.late.insert(name);
@@ -488,7 +510,7 @@ impl<'a> Work<'a> {
             found.push(
                 Diagnostic::warning(
                     Code::StepOrder,
-                    format!("\"{other}\" lies behind \"{onto}\" by now, and is stitched through when \"{piece}\" is sewn on"),
+                    format!("\"{other}\" lies behind \"{onto}\" by now, and has to be kept away from the needle while \"{piece}\" is sewn on"),
                 )
                 .with_help(format!("sew \"{piece}\" on while \"{onto}\" is a single layer")),
             );
@@ -549,7 +571,7 @@ impl<'a> Work<'a> {
         })
     }
 
-    fn pieces_of(&self, seam: &str) -> BTreeSet<&'a str> {
+    pub fn pieces_of(&self, seam: &str) -> BTreeSet<&'a str> {
         let layers = &self.design.seams[seam].layers;
         let caught = self.design.seams[seam]
             .caught
@@ -611,7 +633,7 @@ impl<'a> Work<'a> {
         found
     }
 
-    fn joined_to(&self, piece: &str) -> Vec<&'a str> {
+    pub fn joined_to(&self, piece: &str) -> Vec<&'a str> {
         let group = self.group[piece];
         self.group
             .iter()
@@ -630,7 +652,12 @@ impl<'a> Work<'a> {
         let mut seams = self.sewn.iter().filter(|s| is_in_work(s));
         let gap_left = seams
             .any(|name| self.design.seams[*name].opening.is_some() && !self.closed.contains(name));
-        if gap_left || !self.open_edges(&work).is_empty() {
+        if gap_left || !self.open_edges(&work).is_empty() || !self.folded_bands(&work).is_empty() {
+            return Vec::new();
+        }
+        // Work that could be opened flat until now has no right sides inside, as a pieced quilt top.
+        let is_facing = face_to_face(self.design.seams[seam].layers.iter()).is_some();
+        if !is_facing && self.pockets(&work).is_empty() {
             return Vec::new();
         }
         let flaps = self.flaps(&work);
@@ -656,8 +683,27 @@ impl<'a> Work<'a> {
         )]
     }
 
+    /// Pieces that are folded double with both edges in one seam at the end of the work, such as a rib
+    /// cuff. The work stays open through their fold.
+    pub fn folded_bands(&self, work: &[&'a str]) -> BTreeSet<&'a str> {
+        let bands = self.sewn.iter().filter_map(|name| self.band_of(name));
+        bands.filter(|band| work.contains(band)).collect()
+    }
+
+    fn band_of(&self, seam: &str) -> Option<&'a str> {
+        let layers = &self.design.seams[seam].layers;
+        let is_of = |l: &Layer, piece: &str| l.runs.iter().all(|r| r.piece == piece);
+        self.pieces_of(seam).into_iter().find(|piece| {
+            let own: Vec<bool> = layers.iter().map(|l| is_of(l, piece)).collect();
+            let is_beside = own.windows(2).any(|pair| pair == [true, true]);
+            // Between two other layers it is a flap.
+            let is_outside = own.first() != own.last();
+            is_beside && is_outside && own.iter().filter(|o| **o).count() == 2
+        })
+    }
+
     /// Edges that are not sewn all along. The ends of a strap are no way into the work.
-    fn open_edges(&self, work: &[&str]) -> Vec<EdgeName> {
+    pub fn open_edges(&self, work: &[&str]) -> Vec<EdgeName> {
         let flaps = self.flaps(work);
         let is_body = |p: &&&str| {
             !self.design.is_strap(p) && !flaps.contains(**p) && !self.patches.contains(**p)
@@ -718,14 +764,29 @@ impl<'a> Work<'a> {
     /// The seams that make a pocket or a tube of the work with its right sides inside. A seam
     /// between two pieces that can be opened flat is none.
     fn pockets(&self, work: &[&str]) -> Vec<&'a str> {
+        self.forms(work, &self.inside_out)
+    }
+
+    /// The seams that make a pocket or a tube of the work, turned or not, with either sides together.
+    pub fn closed_forms(&self, work: &[&str]) -> Vec<&'a str> {
+        let is_facing = |name: &&&str| {
+            let seam = &self.design.seams[**name];
+            !seam.kind.is_within_piece() && facing(seam.layers.iter()).is_some()
+        };
+        let sewn = self.sewn.iter().filter(is_facing).copied().collect();
+        self.forms(work, &sewn)
+    }
+
+    fn forms(&self, work: &[&str], among: &BTreeSet<&'a str>) -> Vec<&'a str> {
         /// A seam that turns by more than this goes around the work.
         const AROUND_DEG: f64 = 135.0;
         /// Less is enough where both pieces turn the same way, as at the tip of a triangle.
         const TIP_DEG: f64 = 100.0;
         let mut turns: BTreeMap<[&str; 2], (f64, BTreeSet<&'a str>)> = BTreeMap::new();
-        for name in self.inside_out.iter().copied() {
+        // A folded band turns away from the work by itself.
+        for name in among.iter().filter(|n| self.band_of(n).is_none()).copied() {
             let seam = &self.design.seams[name];
-            let Some(up) = face_to_face(seam.layers.iter()) else {
+            let Some(up) = facing(seam.layers.iter()) else {
                 continue;
             };
             let paths = paths(self.design, seam);
@@ -740,8 +801,7 @@ impl<'a> Work<'a> {
                 }
             }
         }
-        let all: Vec<Stretch> = self
-            .inside_out
+        let all: Vec<Stretch> = among
             .iter()
             .flat_map(|n| stretches(self.design, n, &self.design.seams[*n]))
             .collect();
@@ -842,6 +902,15 @@ impl<'a> Work<'a> {
                     named.max(around / 2.0)
                 };
                 let name = edge_names(self.design, edges).join(" + ");
+                let whole =
+                    |e: &EdgeName| open_length(self.design, &e.piece, &e.edge, &BTreeSet::new());
+                let bands = self.folded_bands(&self.joined_to(&edges[0].piece));
+                let gap = if gap < 0.5 && edges.iter().all(|e| bands.contains(e.piece.as_str())) {
+                    // Through the fold of a band, which is as wide as its edge when it lies flat.
+                    edges.iter().map(whole).sum::<f64>() / 2.0
+                } else {
+                    gap
+                };
                 if gap < 0.5 {
                     return refuse(
                         format!("the work is {done} through {name}, which is already sewn shut"),
@@ -906,7 +975,7 @@ impl<'a> Work<'a> {
                         }
                     }
                 }
-                narrow(gap, &place, "turn").into_iter().collect()
+                narrow(gap, &place, through, "turn").into_iter().collect()
             }
         }
     }
@@ -917,7 +986,8 @@ impl<'a> Work<'a> {
             Ok(way) => way,
         };
         let work = self.joined_to(piece);
-        let mut found: Vec<Diagnostic> = narrow(gap, &place, "stuff").into_iter().collect();
+        let mut found: Vec<Diagnostic> =
+            narrow(gap, &place, through, "stuff").into_iter().collect();
         if !self.pockets(&work).is_empty() {
             let message = "the work is stuffed while its right sides are inside".to_owned();
             found.push(

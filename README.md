@@ -34,8 +34,8 @@ file with your own colors, fonts, and boxes. `seamwright style` prints every set
 | `crates/model` | The design as data: panels, pieces, seams, materials, steps, diagnostics |
 | `crates/kernel` | Curves, cut lines, notches, checks, and the solver |
 | `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end, and the built-in blocks |
-| `crates/cli` | The command, the styles, and the SVG, PNG, and PDF writers |
-| `docs/language.md`, `docs/trims.md`, `docs/sizes.md`, `docs/blocks.md` | The guide for authors of designs |
+| `crates/cli` | The command, the styles, the sewing machines, and the SVG, PNG, and PDF writers |
+| `docs/language.md`, `docs/trims.md`, `docs/sizes.md`, `docs/blocks.md`, `docs/making.md` | The guide for authors of designs |
 | `docs/architecture.md` | The stages, the rules between them, and what comes next |
 
 ## Building

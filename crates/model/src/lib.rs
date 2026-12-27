@@ -6,6 +6,7 @@
 
 mod design;
 mod diagnostic;
+mod machine;
 mod material;
 mod operation;
 mod panel;
@@ -17,6 +18,7 @@ mod unknown;
 
 pub use design::{Design, Kind, Relation, Requirement, SCHEMA};
 pub use diagnostic::{Code, Diagnostic, Severity, SourceSpan};
+pub use machine::{Ease, Machine, Obstacle};
 pub use material::{Construction, Material, WarpWeft};
 pub use operation::{Attached, EdgeName, Operation, Step, Target};
 pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat, Point};

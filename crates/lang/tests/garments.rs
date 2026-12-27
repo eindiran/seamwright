@@ -802,3 +802,41 @@ plain([a.bottom, a.top, a.left, b.bottom, b.top, b.right])
     assert_eq!(heights("a"), heights("b"));
     assert!(heights("a").contains(&200));
 }
+
+/// A cuff that is folded double leaves its sleeve open, though both of its edges are sewn.
+#[test]
+fn a_folded_band_is_a_way_out() {
+    let sleeve = |steps: &str| {
+        let sleeve = design(&format!(
+            r#"
+sleeve = piece("sleeve", rectangle("sleeve", 18 * cm, 20 * cm))
+low, high = [piece(n, rectangle(n, 18 * cm, 10 * cm)) for n in ["low", "high"]]
+seam("under", sleeve.right, sleeve.left, allowance = 5 * mm)
+for band, edge in [(low, sleeve.bottom), (high, sleeve.top)]:
+    seam(band.name + "_ends", band.right, band.left, allowance = 5 * mm)
+    seam(band.name + "_on", edge, layer(band.bottom, face = "down"), layer(band.top, face = "up"), allowance = 5 * mm)
+steps([sew("under"), sew("low_ends"), sew("low_on"), sew("high_ends"), {steps}])
+"#
+        ));
+        codes(&sleeve)
+    };
+    let on = "sew('high_on')";
+    assert_eq!(sleeve(&format!("turn(through = sleeve.top), {on}")), []);
+    assert_eq!(sleeve(&format!("{on}, turn(through = low.top)")), []);
+    assert_eq!(sleeve(on), [Code::NoWayToTurn]);
+}
+
+/// The seams of a pieced top have their right sides together, and nothing is inside them.
+#[test]
+fn a_pieced_quilt_has_nothing_to_turn() {
+    let quilt = design(
+        r#"
+left, right = [piece(n, rectangle(n, 20 * cm, 40 * cm)) for n in ["left", "right"]]
+back = piece("back", rectangle("back", 40 * cm, 40 * cm))
+seam("center", left.right, right.left, allowance = 7 * mm)
+seam("edge", [back.bottom, back.left, back.top, back.right], [left.bottom, right.bottom, right.right, right.top, left.top, left.left], kind = "bound", allowance = 0 * mm)
+steps([sew("center"), stack([back, left, right]), sew("edge")])
+"#,
+    );
+    assert_eq!(codes(&quilt), []);
+}

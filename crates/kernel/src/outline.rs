@@ -146,6 +146,16 @@ pub fn corner_angles(panel: &Panel) -> Vec<(String, f64)> {
     panel.outline.iter().zip(next).filter_map(corner).collect()
 }
 
+/// The distance from a place to a polyline.
+pub(crate) fn distance_to(line: &[Point], from: Point) -> f64 {
+    let to_part = |w: &[Point]| {
+        let along = w[1] - w[0];
+        let share = (from - w[0]).dot(along) / along.hypot2().max(1e-9);
+        from.distance(w[0].lerp(w[1], share.clamp(0.0, 1.0)))
+    };
+    line.windows(2).map(to_part).fold(f64::INFINITY, f64::min)
+}
+
 pub(crate) fn unit(v: Vec2) -> Vec2 {
     if v.hypot() > 0.0 {
         v / v.hypot()

@@ -483,7 +483,10 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
         ),
         Operation::Sew { seam } => sew(design, seam, &letters[seam], &design.seams[seam]),
         Operation::Close { seam } => {
-            format!("Sew the opening of seam {} ({seam}) shut", letters[seam])
+            format!(
+                "Sew the opening of seam {} ({seam}) shut by hand, or close to the edge",
+                letters[seam]
+            )
         }
         Operation::Turn { through } => format!(
             "Turn {} right side out through {}",

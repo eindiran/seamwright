@@ -2,9 +2,10 @@
 
 use std::fmt;
 
-use seamwright_kernel::{check, check_sizes};
+use seamwright_kernel::{check, check_sizes, obstacles};
 use seamwright_model::{
-    Code, Design, Diagnostic, Origin, Quantity, Requirement, SCHEMA, Severity, Sourced, Unknown,
+    Code, Design, Diagnostic, Ease, Kind, Machine, Obstacle, Origin, Quantity, Requirement, SCHEMA,
+    Severity, Sourced, Unknown,
 };
 use serde::Serialize;
 
@@ -39,6 +40,10 @@ pub struct Report {
     /// What to buy besides the fabric.
     pub shopping_list: Vec<String>,
     pub instructions: Vec<String>,
+    /// The steps that are difficult or impossible to sew on the machine, and why.
+    pub handling: Vec<Handling>,
+    /// The machine that the handling is for.
+    pub machine: String,
     /// What the slashes in the lists stand for, when there are several sizes.
     #[serde(skip)]
     pub slashes: Option<String>,
@@ -54,6 +59,19 @@ pub struct SizeResult {
     pub requirements: Vec<RequirementResult>,
     pub preferences: Vec<RequirementResult>,
     pub unknowns: Vec<Unknown>,
+}
+
+/// A step that is not natural to sew.
+#[derive(Debug, Serialize)]
+pub struct Handling {
+    /// Its number in the instructions, which count from 1.
+    pub step: usize,
+    pub ease: Ease,
+    pub reason: String,
+    /// Another way to do it, when there is a better one.
+    pub instead: Option<String>,
+    /// The sizes that have it. Empty when all have it, and for a design in one size.
+    pub sizes: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,6 +132,62 @@ fn results(list: &[Requirement]) -> Vec<RequirementResult> {
     list.iter().map(result).collect()
 }
 
+/// What is not natural to sew in any of the sizes. The same reason in several sizes is told once, with
+/// the numbers of the size where it is worst.
+fn handling(range: &SizeRange, machine: &Machine) -> Vec<Handling> {
+    let mut out: Vec<Handling> = Vec::new();
+    let names = range.names();
+    let sizes = range.sizes.iter().zip(&names);
+    for (sized, name) in sizes.filter(|(s, _)| s.design.structure_errors().is_empty()) {
+        for one in obstacles(&sized.design, machine) {
+            let Obstacle {
+                step,
+                ease,
+                reason,
+                instead,
+            } = one;
+            let step = step + 1;
+            let is_same = |known: &&mut Handling| {
+                known.step == step && words(&known.reason) == words(&reason)
+            };
+            if let Some(known) = out.iter_mut().find(is_same) {
+                known.sizes.push((*name).to_owned());
+                if known.ease < ease {
+                    (known.ease, known.reason, known.instead) = (ease, reason, instead);
+                }
+            } else {
+                out.push(Handling {
+                    step,
+                    ease,
+                    reason,
+                    instead,
+                    sizes: vec![(*name).to_owned()],
+                });
+            }
+        }
+    }
+    for known in out.iter_mut().filter(|h| h.sizes.len() == names.len()) {
+        known.sizes.clear();
+    }
+    out.sort_by_key(|h| h.step);
+    out
+}
+
+/// A step that cannot be sewn as it is described is a finding like any other.
+fn cannot_sew(range: &SizeRange, all: &[Handling]) -> Vec<Diagnostic> {
+    let impossible = all.iter().filter(|h| h.ease == Ease::Impossible);
+    let finding = |h: &Handling| {
+        let message = format!("step {} cannot be sewn like this: {}", h.step, h.reason);
+        let place = (h.step - 1).to_string();
+        let mut one = Diagnostic::warning(Code::CannotSew, message)
+            .at(range.base().design.source(Kind::Step, &place));
+        one.help.clone_from(&h.instead);
+        one.sizes.clone_from(&h.sizes);
+        one
+    };
+    impossible.map(finding).collect()
+}
+
 fn has_error(found: &[Diagnostic]) -> bool {
     found.iter().any(|d| d.severity == Severity::Error)
 }
@@ -153,7 +227,7 @@ fn joined(found: Vec<(&str, Vec<Diagnostic>)>, base: &str) -> Vec<Diagnostic> {
 impl Report {
     /// Checks a design in its sizes. `failed` has the sizes that did not run.
     #[must_use]
-    pub fn new(range: &SizeRange, failed: Vec<(String, Diagnostic)>) -> Self {
+    pub fn new(range: &SizeRange, failed: Vec<(String, Diagnostic)>, machine: &Machine) -> Self {
         let base = range.base();
         let is_sized = base.size.is_some();
         let found: Vec<Vec<Diagnostic>> = range.sizes.iter().map(|s| check(&s.design)).collect();
@@ -196,6 +270,8 @@ impl Report {
             diagnostic.sizes = vec![size];
             diagnostic
         }));
+        let handling = handling(range, machine);
+        diagnostics.extend(cannot_sew(range, &handling));
         let drawn = |of: &dyn Fn(&Sized) -> Vec<String>| {
             range.list(|s| {
                 if s.design.structure_errors().is_empty() {
@@ -218,6 +294,8 @@ impl Report {
             fabric_list: range.list(|s| fabric_list(&s.design, &s.patterns)),
             shopping_list: drawn(&|s| shopping_list(&s.design)),
             instructions: drawn(&|s| instructions(&s.design)),
+            handling,
+            machine: machine.name.clone(),
             slashes: (range.sizes.len() > 1).then(|| slashes(range)),
             diagnostics,
         }
@@ -232,6 +310,8 @@ impl Report {
             ok: false,
             diagnostics: vec![diagnostic],
             sizes: Vec::new(),
+            handling: Vec::new(),
+            machine: String::new(),
             slashes: None,
             requirements: Vec::new(),
             preferences: Vec::new(),
@@ -300,6 +380,21 @@ impl fmt::Display for Report {
                 for (i, line) in lines.iter().enumerate() {
                     writeln!(f, "  {}. {line}", i + 1)?;
                 }
+            }
+        }
+        // The impossible ones are told with the findings.
+        let difficult = |h: &&Handling| h.ease == Ease::Difficult;
+        if self.handling.iter().any(|h| difficult(&h)) {
+            writeln!(f, "Difficult to sew on the {} machine:", self.machine)?;
+        }
+        for one in self.handling.iter().filter(difficult) {
+            let sizes = match &one.sizes[..] {
+                [] => String::new(),
+                some => format!(" (size {})", some.join(", ")),
+            };
+            writeln!(f, "  Step {}{sizes}: {}", one.step, one.reason)?;
+            if let Some(instead) = &one.instead {
+                writeln!(f, "    instead: {instead}")?;
             }
         }
         let is_warning = |d: &&Diagnostic| d.severity == Severity::Warning;

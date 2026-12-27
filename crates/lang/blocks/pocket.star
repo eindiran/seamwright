@@ -32,11 +32,11 @@ def flap(fabric, onto, at, width, height, allowance = 1 * cm):
     shape = rectangle("flap", fabric, width, height)
     outer, under = piece("flap", shape), piece("flap_under", shape)
     around = seam("around", [outer.left, outer.bottom, outer.right], [under.right, under.bottom, under.left], allowance = allowance)
-    hem([outer.top, under.top], depth = allowance, folds = 1)
+    finish([outer.top, under.top], "raw", allowance = allowance)
     return struct(outer = outer, under = under, steps = [
         sew(around),
         turn(through = outer.top),
         press(around),
-        work([outer.top, under.top], note = "turn both allowances in, against each other"),
+        manual("Turn the allowances of both layers in at the upper edge, against each other, and press"),
         sew_on(outer, onto = onto, at = at, edges = outer.top, note = "through both layers of the flap"),
     ])

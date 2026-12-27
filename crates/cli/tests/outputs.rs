@@ -559,6 +559,42 @@ fn a_report_has_every_size() {
     }
 }
 
+/// What cannot be sewn is a warning at its step, and what is difficult is listed with another way.
+#[test]
+fn steps_are_rated_for_a_machine() {
+    let cuff = r#"
+a, b = [rectangle(n, 9 * cm, 20 * cm) for n in ["a", "b"]]
+seam("one", a.right, b.left, allowance = 5 * mm)
+seam("two", a.left, b.right, allowance = 5 * mm)
+hem([a.top, b.top], depth = 1 * cm)
+finish([a.bottom, b.bottom], "raw", allowance = 5 * mm)
+steps([sew("one"), sew("two"), turn(through = a.top), work([a.top, b.top])])
+"#;
+    let text = check_rectangles(cuff);
+    assert!(
+        text.contains("Difficult to sew on the home machine:"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Step 4: a.top + b.top is a ring of 180 mm"),
+        "{text}"
+    );
+    assert!(text.contains("instead: do it before seam"), "{text}");
+    let tiny = check_rectangles(&cuff.replace("9 * cm", "4 * cm"));
+    assert!(tiny.contains("warning[cannot-sew]"), "{tiny}");
+    assert!(tiny.contains("step 4 cannot be sewn like this"), "{tiny}");
+
+    let out = seamwright(&["check", "examples/shirt.star", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(report["machine"], "home");
+    assert_eq!(report["handling"][0]["ease"], "difficult");
+    assert_eq!(report["handling"][0]["sizes"], serde_json::json!(["XS"]));
+    let other = seamwright(&["check", "examples/shirt.star", "--machine", "none.toml"]);
+    assert_eq!(other.status.code(), Some(2));
+    let printed = seamwright(&["machine"]);
+    assert!(String::from_utf8_lossy(&printed.stdout).contains("arm_around = 330.0"));
+}
+
 #[test]
 fn accents_survive_in_the_pdf() {
     let dir = tempfile::tempdir().unwrap();

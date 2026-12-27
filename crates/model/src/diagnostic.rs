@@ -83,6 +83,8 @@ pub enum Code {
     SizesDiffer,
     /// The pattern jumps between two sizes, while the measurements grow evenly.
     UnevenGrade,
+    /// A step cannot be sewn in this way on the machine.
+    CannotSew,
 }
 
 /// A position in a design file. Lines and columns start at 1.

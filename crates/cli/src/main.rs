@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use seamwright::{
-    Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_names, pdf, picture, png,
-    sheet, svg,
+    Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_machine, built_in_names,
+    load_machine, pdf, picture, png, sheet, svg,
 };
 use seamwright_lang::{evaluate, evaluate_sizes, library};
 
@@ -32,6 +32,10 @@ struct Input {
     /// nested in one pattern
     #[arg(long, value_delimiter = ',')]
     sizes: Vec<String>,
+    /// The sewing machine that the steps are rated for: home, industrial, or a file. The command
+    /// `machine` prints one to start from
+    #[arg(long, default_value = "home")]
+    machine: String,
 }
 
 #[derive(Args)]
@@ -64,6 +68,11 @@ enum Command {
     /// Print a style with every color, font, and box that it sets, to start a style file from
     Style {
         #[arg(default_value = "studio")]
+        name: String,
+    },
+    /// Print a sewing machine's profile, to start a file from
+    Machine {
+        #[arg(default_value = "home")]
         name: String,
     },
     /// List the built-in blocks, or print one file of them
@@ -110,6 +119,8 @@ enum Page {
     Sizes,
     /// Parts of designs that can be used again
     Blocks,
+    /// Which steps are difficult or impossible to sew, and for which machine
+    Making,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -132,6 +143,7 @@ fn main() -> ExitCode {
 /// Runs a design file in the sizes that were asked for. The range is `None` when none of them ran.
 fn load(input: &Input) -> anyhow::Result<(Report, Option<SizeRange>)> {
     let file = &input.file;
+    let machine = load_machine(&input.machine)?;
     let source =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let name = file.display().to_string();
@@ -146,7 +158,7 @@ fn load(input: &Input) -> anyhow::Result<(Report, Option<SizeRange>)> {
         let range = SizeRange {
             sizes: vec![Sized::new(base)],
         };
-        return Ok((Report::new(&range, Vec::new()), Some(range)));
+        return Ok((Report::new(&range, Vec::new(), &machine), Some(range)));
     };
     let place = |size: &String| {
         let known = table
@@ -187,7 +199,7 @@ fn load(input: &Input) -> anyhow::Result<(Report, Option<SizeRange>)> {
         return Ok((Report::failed(&name, diagnostic), None));
     }
     let range = SizeRange { sizes };
-    Ok((Report::new(&range, failed), Some(range)))
+    Ok((Report::new(&range, failed, &machine), Some(range)))
 }
 
 fn print(report: &Report, json: bool) -> anyhow::Result<()> {
@@ -211,6 +223,7 @@ fn guide(page: Page) -> anyhow::Result<bool> {
         Page::Trims => include_str!("../../../docs/trims.md"),
         Page::Sizes => include_str!("../../../docs/sizes.md"),
         Page::Blocks => include_str!("../../../docs/blocks.md"),
+        Page::Making => include_str!("../../../docs/making.md"),
         Page::Design => concat!(
             include_str!("../../../docs/language.md"),
             "\n## A whole design\n\n```python\n",
@@ -254,6 +267,13 @@ fn run(command: Command) -> anyhow::Result<bool> {
             let text = built_in(&name).with_context(|| {
                 let known = built_in_names().join(", ");
                 format!("there is no style \"{name}\". The built-in ones are {known}")
+            })?;
+            say(text.trim_end())?;
+            Ok(true)
+        }
+        Command::Machine { name } => {
+            let text = built_in_machine(&name).with_context(|| {
+                format!("there is no machine \"{name}\". There are home and industrial")
             })?;
             say(text.trim_end())?;
             Ok(true)

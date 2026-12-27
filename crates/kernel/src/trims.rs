@@ -9,7 +9,7 @@ use seamwright_model::{
 };
 
 use crate::cut::{Cover, SMOOTH_DEG, edge_covers};
-use crate::meet::{ends_of, joined_by, joints};
+use crate::meet::{Groups, ends_of, joined_by, joints};
 use crate::outline::{EdgeShape, corner_angles, crossing, outward, sewing_line, signed_area};
 use crate::path::{edge_names, paths};
 
@@ -404,7 +404,7 @@ pub fn finished_length_mm(design: &Design, edges: &[EdgeName]) -> f64 {
 }
 
 /// The two corners of each edge, as the names of places.
-fn corners(design: &Design, edges: &[EdgeName]) -> Vec<[String; 2]> {
+pub(crate) fn corners(design: &Design, edges: &[EdgeName]) -> Vec<[String; 2]> {
     let of = |name: &EdgeName| {
         let edge = design.panel_of(&name.piece)?.edges.get(&name.edge)?;
         Some([&edge.from, &edge.to].map(|corner| format!("{}.{corner}", name.piece)))
@@ -412,30 +412,32 @@ fn corners(design: &Design, edges: &[EdgeName]) -> Vec<[String; 2]> {
     edges.iter().filter_map(of).collect()
 }
 
+/// The edges sorted into chains that run on over the seams, such as the two cuffs of a shirt.
+pub(crate) fn chains(design: &Design, edges: &[EdgeName], joined: &Groups) -> Vec<Vec<EdgeName>> {
+    let meets = |a: &EdgeName, b: &EdgeName| {
+        let [a, b] = [a, b].map(|e| corners(design, std::slice::from_ref(e)));
+        let mut ends = a.iter().flatten();
+        ends.any(|p| b.iter().flatten().any(|q| p == q || joined.has_both(p, q)))
+    };
+    let mut chains: Vec<Vec<EdgeName>> = Vec::new();
+    for edge in edges {
+        let (near, far): (Vec<_>, Vec<_>) = chains
+            .into_iter()
+            .partition(|chain| chain.iter().any(|other| meets(edge, other)));
+        chains = far;
+        chains.push(near.into_iter().flatten().chain([edge.clone()]).collect());
+    }
+    chains
+}
+
 /// How far a cord goes through some edges. Closed rings, such as the waist of a shell and of its
 /// lining, lie in each other, and the cord goes around once.
 #[must_use]
 pub fn tunnel_length_mm(design: &Design, through: &[EdgeName]) -> f64 {
     let joined = joined_by(design, design.seams.iter().map(|(n, s)| (n.as_str(), s)));
-    let corners = corners(design, through);
-    let meets = |a: &[String; 2], b: &[String; 2]| {
-        a.iter()
-            .any(|p| b.iter().any(|q| p == q || joined.has_both(p, q)))
-    };
-    // The edges of each part of the tunnel, by their places in the list.
-    let mut parts: Vec<Vec<usize>> = Vec::new();
-    for i in 0..corners.len() {
-        let (near, far): (Vec<_>, Vec<_>) = parts
-            .into_iter()
-            .partition(|part| part.iter().any(|j| meets(&corners[i], &corners[*j])));
-        parts = far;
-        parts.push(near.into_iter().flatten().chain([i]).collect());
-    }
-    let edges_of =
-        |part: &Vec<usize>| -> Vec<EdgeName> { part.iter().map(|i| through[*i].clone()).collect() };
-    let parts: Vec<Vec<EdgeName>> = parts.iter().map(edges_of).collect();
+    let parts = chains(design, through, &joined);
     let lengths = parts.iter().map(|part| finished_length_mm(design, part));
-    if corners.len() == through.len() && parts.iter().all(|part| !has_open_end(design, part)) {
+    if parts.iter().all(|part| !has_open_end(design, part)) {
         lengths.fold(0.0, f64::max)
     } else {
         lengths.sum()

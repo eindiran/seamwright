@@ -1,0 +1,740 @@
+//! Steps whose difficulty is known from sewing books and from practice, against their ratings.
+//!
+//! The expected ratings are for a typical home machine: a free arm that is 330 mm around, 170 mm from
+//! the needle to the pillar, and 8 mm under the lifted foot.
+
+use std::path::Path;
+
+use seamwright_kernel::{check, obstacles};
+use seamwright_lang::evaluate;
+use seamwright_model::{Design, Ease, Machine, Obstacle, Severity};
+
+const START: &str = r#"
+load("@blocks/shapes.star", "circle", "rectangle")
+load("@blocks/bag.star", "bag")
+load("@blocks/pocket.star", "patch_pocket")
+def cloth(name, thickness):
+    return material(name, construction = "woven", usable_width = 140 * cm, thickness = thickness, origin = given_by("test"))
+canvas = cloth("canvas", 0.5 * mm)
+def raw(edges):
+    finish(edges, "raw", allowance = 5 * mm)
+"#;
+
+fn example(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
+    std::fs::read_to_string(path).expect("the example exists")
+}
+
+fn design(source: &str) -> Design {
+    let design = evaluate("test.star", source).unwrap_or_else(|e| panic!("{e:?}"));
+    let errors: Vec<_> = check(&design)
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors, [], "a design that can be rated");
+    design
+}
+
+/// The rating of one step, which is counted from 1 as in the instructions, with its reasons.
+fn rating(design: &Design, step: usize) -> (Ease, Vec<Obstacle>) {
+    let all = obstacles(design, &Machine::default());
+    let here: Vec<Obstacle> = all.into_iter().filter(|o| o.step + 1 == step).collect();
+    let ease = here.iter().map(|o| o.ease).max().unwrap_or(Ease::Natural);
+    (ease, here)
+}
+
+/// A tube of two rectangles, `around` wide in all and `long` high, with a hem at its upper end. The
+/// hem is step 4.
+fn tube(around: &str, long: &str, hem_depth: &str) -> String {
+    format!(
+        r#"{START}
+a, b = [piece(n, rectangle(n, canvas, {around} / 2, {long})) for n in ["a", "b"]]
+seam("one", a.right, b.left, allowance = 5 * mm)
+seam("two", a.left, b.right, allowance = 5 * mm)
+rim = [a.top, b.top]
+hem(rim, depth = {hem_depth}, folds = 1)
+raw([a.bottom, b.bottom])
+steps([sew("one"), sew("two"), turn(through = a.top), work(rim)])
+"#
+    )
+}
+
+/// The top with its sleeves set into closed armholes, which is step 8 and 9.
+fn closed_sleeves() -> String {
+    let source = example("top.star");
+    let start = source.find("seam(\"side_right\"").expect("the side seams");
+    let end = source[start..].find("require(").expect("what follows them") + start;
+    let split = r#"
+for s, sleeve, f, b in [("right", right, front.side_l, back.side_r), ("left", left, front.side_r, back.side_l)]:
+    seam("side_" + s, f, b, allowance = 10 * mm)
+    seam("under_" + s, sleeve.under_front, sleeve.under_back, allowance = 10 * mm)
+"#;
+    let source = format!("{}{split}{}", &source[..start], &source[end..]);
+    let start = source.find("steps([").expect("the steps");
+    let end = source[start..].find("\n])").expect("their end") + start + 3;
+    let order = r#"steps([sew("shoulder_right"), sew("shoulder_left"), work([front.neck, back.neck])])
+steps([sew("side_right"), sew("side_left"), sew("under_right"), sew("under_left")])
+steps([sew("armhole_right"), sew("armhole_left"), turn(through = front.hem), work(right.cuff), work(left.cuff), work([front.hem, back.hem])])
+"#;
+    format!("{}{order}{}", &source[..start], &source[end..])
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one table of cases")]
+fn steps_are_rated_as_sewers_know_them() {
+    use Ease::{Difficult, Impossible, Natural};
+    let two = |more: &str| {
+        format!(
+            "{START}\na, b = [piece(n, rectangle(n, canvas, 30 * cm, 30 * cm)) for n in [\"a\", \"b\"]]\n{more}"
+        )
+    };
+    let hemmed = |shape: &str, edges: &str, depth: &str| {
+        format!("{START}\np = piece(\"p\", {shape})\nhem([{edges}], depth = {depth}, folds = 1)\nraw([e for e in [{{}}] if False])\nsteps([work([{edges}])])\n").replace("raw([e for e in [{}] if False])\n", "")
+    };
+    let v_neck = r#"
+p = piece("p", panel("p", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "r": (28 * cm, 40 * cm), "v": (20 * cm, 26 * cm), "l": (12 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"low": line("a", "b"), "right": line("b", "c"), "sr": line("c", "r"), "nr": line("r", "v"), "nl": line("v", "l"), "sl": line("l", "d"), "left": line("d", "a")}))
+raw([p.low, p.right, p.sr, p.sl, p.left])
+hem([p.nr, p.nl], depth = 1 * cm)
+steps([work([p.nr, p.nl])])
+"#;
+    let bag = |at: &str, height: &str| {
+        format!(
+            r#"{START}
+shell = block("shell", bag, fabric = canvas, width = 30 * cm, height = {height}, depth = 10 * cm)
+hem([shell.front.top, shell.back.top], depth = 2 * cm)
+pocket = block("a", patch_pocket, fabric = canvas, onto = shell.front, at = (12 * cm, {at}), width = 14 * cm, height = 12 * cm)
+steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocket.steps[2:] + [work([shell.front.top, shell.back.top])])
+"#
+        )
+    };
+    let strap = |width: &str, fold: &str, thickness: &str| {
+        format!(
+            "{START}\nfelt = cloth(\"felt\", {thickness})\ns = strap(\"s\", fabric = felt, width = {width}, length = 40 * cm, fold = \"{fold}\", ends = \"square\")\nsteps(s.steps)\n"
+        )
+    };
+    let cases: Vec<(&str, String, usize, Ease, &str)> = vec![
+        (
+            "a straight seam",
+            two(
+                "seam(\"s\", a.right, b.left, allowance = 1 * cm)\nraw([a.top, a.left, a.bottom, b.top, b.right, b.bottom])\nsteps([sew(\"s\")])",
+            ),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "two squares sewn all around",
+            two(
+                "seam(\"s\", [a.bottom, a.right, a.top, a.left], [b.bottom, b.left, b.top, b.right], allowance = 1 * cm, opening = (5 * pct, 20 * pct))\nsteps([sew(\"s\"), turn(through = \"s\"), close(\"s\")])",
+            ),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "the hem of a napkin",
+            hemmed(
+                "rectangle(\"p\", canvas, 40 * cm, 40 * cm)",
+                "p.bottom, p.right, p.top, p.left",
+                "1 * cm",
+            ),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "a sleeve that is sewn in flat",
+            example("top.star"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "a sleeve in a closed armhole",
+            closed_sleeves(),
+            8,
+            Difficult,
+            "curve against each other",
+        ),
+        (
+            "the hem of a wide skirt",
+            tube("90 * cm", "50 * cm", "2 * cm"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "the hem of a child's sleeve",
+            tube("22 * cm", "20 * cm", "1.5 * cm"),
+            4,
+            Difficult,
+            "ring of 220 mm",
+        ),
+        (
+            "the cuff of a doll",
+            tube("9 * cm", "8 * cm", "0.5 * cm"),
+            4,
+            Impossible,
+            "ring of 90 mm",
+        ),
+        (
+            "the rim of a glasses case",
+            example("glasses_case.star"),
+            4,
+            Difficult,
+            "ring of",
+        ),
+        (
+            "a round tablecloth with a narrow hem",
+            hemmed(
+                "circle(\"p\", canvas, 60 * cm)",
+                "p.ne, p.nw, p.sw, p.se",
+                "1 * cm",
+            ),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "a round cloth with a deep hem",
+            hemmed(
+                "circle(\"p\", canvas, 60 * cm)",
+                "p.ne, p.nw, p.sw, p.se",
+                "3 * cm",
+            ),
+            1,
+            Difficult,
+            "bunch up",
+        ),
+        (
+            "a small round neckline with a hem",
+            example_neck(),
+            1,
+            Impossible,
+            "stretch",
+        ),
+        (
+            "a hem into a V-neck",
+            format!("{START}{v_neck}"),
+            1,
+            Impossible,
+            "points inward",
+        ),
+        ("a pocket on a flat panel", example_pocket(), 3, Natural, ""),
+        (
+            "a pocket near the top of a closed bag",
+            bag("18 * cm", "30 * cm"),
+            9,
+            Difficult,
+            "inside a tube",
+        ),
+        (
+            "a pocket at the bottom of a deep closed bag",
+            bag("8 * cm", "45 * cm"),
+            9,
+            Difficult,
+            "inside a tube of 800 mm around",
+        ),
+        (
+            "a pocket on the closed body of a shirt",
+            patch_in_a_tube("104 * cm", "65 * cm", "40 * cm"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "a pocket low on a closed trouser leg",
+            patch_in_a_tube("45 * cm", "90 * cm", "35 * cm"),
+            4,
+            Difficult,
+            "inside a tube of 450 mm around, 550 mm from its opening",
+        ),
+        (
+            "a patch on the knee of a closed child's leg",
+            patch_in_a_tube("24 * cm", "50 * cm", "20 * cm"),
+            4,
+            Impossible,
+            "inside a tube of 240 mm around",
+        ),
+        (
+            "a label deep in a closed bottle bag",
+            patch_in_a_tube("30 * cm", "35 * cm", "10 * cm"),
+            4,
+            Impossible,
+            "inside a tube of 300 mm around",
+        ),
+        (
+            "topstitching down the closed leg of trousers",
+            topstitched_leg("57 * cm", "100 * cm"),
+            3,
+            Difficult,
+            "inside a tube of 570 mm around",
+        ),
+        (
+            "a round base of 9 cm across",
+            round_base("4.5 * cm"),
+            2,
+            Difficult,
+            "is a ring of 283 mm",
+        ),
+        (
+            "a round base of 3 cm across",
+            round_base("1.5 * cm"),
+            2,
+            Impossible,
+            "is a ring of 94 mm",
+        ),
+        (
+            "a round base of 40 cm across",
+            round_base("20 * cm"),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "a closed cuff on a closed sleeve",
+            closed_cuff(),
+            3,
+            Difficult,
+            "is a ring of 180 mm",
+        ),
+        (
+            "a zip in a small pouch that is closed already",
+            zip_last("10 * cm"),
+            4,
+            Difficult,
+            "a gap of 80 mm",
+        ),
+        (
+            "a zip in a cushion that is closed already",
+            zip_last("40 * cm"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "a zip in a pencil case that is closed already",
+            zip_last("25 * cm"),
+            4,
+            Difficult,
+            "a gap of 200 mm",
+        ),
+        (
+            "a label on a closed box bag with a gusset",
+            label_on_a_box("5 * cm"),
+            4,
+            Difficult,
+            "inside a tube of 380 mm around",
+        ),
+        (
+            "a label at the top of a closed box bag",
+            label_on_a_box("16 * cm"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "a card pocket in a wallet that is sewn all around",
+            wallet(),
+            2,
+            Impossible,
+            "closed form with no opening",
+        ),
+        (
+            "a patch on a finished cap",
+            cap(),
+            4,
+            Difficult,
+            "inside a tube of 523 mm",
+        ),
+        (
+            "a rib neckband on a shirt",
+            neckband("(10 * pct, 60 * pct)"),
+            3,
+            Natural,
+            "",
+        ),
+        (
+            "a woven band on a small round neckline",
+            neckband("(0 * pct, 0 * pct)"),
+            3,
+            Difficult,
+            "is a ring of 314 mm",
+        ),
+        (
+            "a belt of two layers of thick leather",
+            belt("3.5 * mm"),
+            1,
+            Impossible,
+            "leather counts double",
+        ),
+        (
+            "two layers of thin leather",
+            belt("0.9 * mm"),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "a hem over the felled seams of heavy jeans",
+            tube("42 * cm", "50 * cm", "2 * cm")
+                .replace("0.5 * mm", "0.85 * mm")
+                .replace("folds = 1", "folds = 2")
+                .replace(
+                    "allowance = 5 * mm)\nseam",
+                    "allowance = 10 * mm, kind = \"flat_felled\")\nseam",
+                ),
+            4,
+            Difficult,
+            "7.6 mm of fabric",
+        ),
+        (
+            "a strap of heavy canvas on the hem of a bag",
+            strap_on_a_hem("1.1 * mm"),
+            4,
+            Difficult,
+            "7.7 mm of fabric",
+        ),
+        (
+            "a strap of light canvas on the hem of a bag",
+            strap_on_a_hem("0.5 * mm"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "a hem over the seams of a pair of jeans",
+            tube("42 * cm", "50 * cm", "2 * cm").replace("0.5 * mm", "0.9 * mm"),
+            4,
+            Natural,
+            "",
+        ),
+        (
+            "a strap that is folded in four",
+            strap("3 * cm", "in_four", "0.5 * mm"),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "a tube of 8 mm to turn",
+            strap("8 * mm", "tube", "0.3 * mm"),
+            1,
+            Difficult,
+            "right side out",
+        ),
+        (
+            "a tube of 4 mm to turn",
+            strap("4 * mm", "tube", "0.3 * mm"),
+            1,
+            Impossible,
+            "right side out",
+        ),
+        (
+            "four straps along one seam",
+            straps_in_a_seam("[8, 16, 24, 32]"),
+            5,
+            Natural,
+            "",
+        ),
+        (
+            "four straps in one place",
+            straps_in_a_seam("[18.5, 19, 19.5, 20]"),
+            5,
+            Impossible,
+            "mm of fabric",
+        ),
+        (
+            "two layers of batting between two of cotton",
+            quilted(),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "a strap of thick felt in four",
+            strap("4 * cm", "in_four", "3 * mm"),
+            1,
+            Impossible,
+            "12.0 mm",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, source, step, expected, says) in &cases {
+        let (ease, why) = rating(&design(source), *step);
+        let reasons: Vec<&str> = why.iter().map(|o| o.reason.as_str()).collect();
+        if ease != *expected || !(says.is_empty() || reasons.iter().any(|r| r.contains(says))) {
+            wrong.push(format!(
+                "{name}: {ease:?}, expected {expected:?} ({says}): {reasons:?}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} are rated otherwise:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+}
+
+/// A square of 12 cm on a closed tube, `up` from its lower end, which is sewn shut like a bag.
+fn patch_in_a_tube(around: &str, long: &str, up: &str) -> String {
+    format!(
+        r#"{START}
+a, b = [piece(n, rectangle(n, canvas, {around} / 2, {long})) for n in ["a", "b"]]
+seam("around", [a.left, a.bottom, a.right], [b.right, b.bottom, b.left], allowance = 1 * cm)
+patch = piece("patch", rectangle("patch", canvas, 8 * cm, 12 * cm))
+raw([a.top, b.top, patch.left, patch.bottom, patch.right, patch.top])
+steps([sew("around"), turn(through = a.top), work([patch.left, patch.bottom, patch.right, patch.top])])
+steps([sew_on(patch, onto = a, at = ({around} / 4 - 4 * cm, {up}), edges = [patch.left, patch.bottom, patch.right, patch.top])])
+"#
+    )
+}
+
+fn topstitched_leg(around: &str, long: &str) -> String {
+    format!(
+        r#"{START}
+a, b = [piece(n, rectangle(n, canvas, {around} / 2, {long})) for n in ["a", "b"]]
+seam("inseam", a.left, b.right, allowance = 1 * cm)
+seam("side", a.right, b.left, allowance = 1 * cm)
+raw([a.top, b.top, a.bottom, b.bottom])
+steps([sew("inseam"), sew("side"), topstitch("side"), turn(through = a.top)])
+"#
+    )
+}
+
+fn round_base(radius: &str) -> String {
+    format!(
+        r#"{START}
+body = piece("body", rectangle("body", canvas, {radius} * 6.283185307, 15 * cm))
+base = piece("base", circle("base", canvas, {radius}))
+seam("tube", body.right, body.left, allowance = 5 * mm)
+seam("base", body.bottom, [base.se, base.sw, base.nw, base.ne], allowance = 5 * mm)
+raw(body.top)
+steps([sew("tube"), sew("base"), turn(through = body.top)])
+"#
+    )
+}
+
+fn closed_cuff() -> String {
+    format!(
+        r#"{START}
+sleeve = piece("sleeve", rectangle("sleeve", canvas, 18 * cm, 20 * cm))
+cuff = piece("cuff", rectangle("cuff", canvas, 18 * cm, 5 * cm))
+seam("under", sleeve.right, sleeve.left, allowance = 5 * mm)
+seam("cuff_ring", cuff.right, cuff.left, allowance = 5 * mm)
+seam("wrist", sleeve.bottom, cuff.top, allowance = 5 * mm)
+raw([sleeve.top, cuff.bottom])
+steps([sew("under"), sew("cuff_ring"), sew("wrist"), turn(through = sleeve.top)])
+"#
+    )
+}
+
+fn zip_last(width: &str) -> String {
+    format!(
+        r#"{START}
+a, b = [piece(n, rectangle(n, canvas, {width}, {width})) for n in ["a", "b"]]
+seam("top", a.top, b.top, allowance = 1 * cm, opening = (10 * pct, 90 * pct))
+seam("around", [a.left, a.bottom, a.right], [b.right, b.bottom, b.left], allowance = 1 * cm)
+steps([sew("top"), sew("around"), turn(through = "top"), insert_zip("top")])
+"#
+    )
+}
+
+/// A bag of 12 by 7 by 20 cm, whose sides and base are one strip.
+fn label_on_a_box(up: &str) -> String {
+    format!(
+        r#"{START}
+front, back = [piece(n, rectangle(n, canvas, 12 * cm, 20 * cm)) for n in ["front", "back"]]
+strip = piece("strip", panel("strip", fabric = canvas,
+    points = {{"a": (0 * cm, 0 * cm), "b": (7 * cm, 0 * cm), "b1": (7 * cm, 20 * cm), "b2": (7 * cm, 32 * cm), "c": (7 * cm, 52 * cm), "d": (0 * cm, 52 * cm), "a2": (0 * cm, 32 * cm), "a1": (0 * cm, 20 * cm)}},
+    edges = {{"end_1": line("a", "b"), "f1": line("b", "b1"), "f2": line("b1", "b2"), "f3": line("b2", "c"), "end_2": line("c", "d"), "k3": line("d", "a2"), "k2": line("a2", "a1"), "k1": line("a1", "a")}}))
+seam("one", [front.left, front.bottom, front.right], [strip.f3, strip.f2, strip.f1], allowance = 1 * cm)
+seam("two", [back.left, back.bottom, back.right], [strip.k1, strip.k2, strip.k3], allowance = 1 * cm)
+label = piece("label", rectangle("label", canvas, 4 * cm, 2 * cm))
+raw([front.top, back.top, strip.end_1, strip.end_2, label.left, label.bottom, label.right, label.top])
+steps([sew("one"), sew("two"), turn(through = front.top), sew_on(label, onto = back, at = (4 * cm, {up}), edges = [label.left, label.bottom, label.right, label.top])])
+"#
+    )
+}
+
+/// The two sides lie with their wrong sides together.
+fn wallet() -> String {
+    format!(
+        r#"{START}
+outer, inner = [piece(n, rectangle(n, canvas, 22 * cm, 9 * cm)) for n in ["outer", "inner"]]
+seam("around", layer([outer.bottom, outer.right, outer.top, outer.left], face = "down"), layer([inner.bottom, inner.left, inner.top, inner.right], face = "up"), allowance = 3 * mm)
+card = piece("card", rectangle("card", canvas, 10 * cm, 6 * cm))
+raw([card.left, card.right, card.bottom, card.top])
+steps([sew("around"), sew_on(card, onto = inner, at = (5 * mm, 10 * mm), edges = [card.left, card.bottom, card.right])])
+"#
+    )
+}
+
+/// Four gores that meet at the crown.
+fn cap() -> String {
+    format!(
+        r#"{START}
+gore = panel("gore", fabric = canvas,
+    points = {{"l": (0 * cm, 0 * cm), "r": (14.5 * cm, 0 * cm), "tip": (7.25 * cm, 16.5 * cm)}},
+    edges = {{"base": line("l", "r"), "right": curve("r", (14.5 * cm, 7 * cm), (11.75 * cm, 13 * cm), "tip"), "left": curve("tip", (2.75 * cm, 13 * cm), (0 * cm, 7 * cm), "l")}})
+f, l, b, r = [piece(n, gore) for n in ["front", "left", "back", "right"]]
+seam("g1", f.right, l.left, allowance = 8 * mm)
+seam("g2", b.right, r.left, allowance = 8 * mm)
+seam("g3", [l.right, f.left], [b.left, r.right], allowance = 8 * mm)
+patch = piece("patch", rectangle("patch", canvas, 6 * cm, 5 * cm))
+raw([f.base, l.base, b.base, r.base, patch.left, patch.right, patch.top, patch.bottom])
+steps([sew("g1"), sew("g2"), sew("g3"), sew_on(patch, onto = f, at = (4.25 * cm, 2.5 * cm), edges = [patch.left, patch.bottom, patch.right, patch.top]), turn(through = l.base)])
+"#
+    )
+}
+
+/// A band of two layers around the inner edge of a ring, 5 cm from its middle.
+fn neckband(stretch: &str) -> String {
+    format!(
+        r#"{START}
+soft = material("soft", construction = "knit", usable_width = 140 * cm, thickness = 0.4 * mm, stretch = {stretch}, origin = given_by("test"))
+half = panel("half", fabric = soft,
+    points = {{"a": (-20 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 20 * cm), "tip_r": (5 * cm, 20 * cm), "low": (0 * cm, 15 * cm), "tip_l": (-5 * cm, 20 * cm), "d": (-20 * cm, 20 * cm)}},
+    edges = {{"low": line("a", "b"), "right": line("b", "c"), "sr": line("c", "tip_r"), "neck_r": arc("tip_r", "low", radius = -5 * cm), "neck_l": arc("low", "tip_l", radius = -5 * cm), "sl": line("tip_l", "d"), "left": line("d", "a")}})
+f, b = piece("front", half), piece("back", half)
+seam("shoulder_r", f.sr, b.sl, allowance = 5 * mm)
+seam("shoulder_l", f.sl, b.sr, allowance = 5 * mm)
+band = piece("band", rectangle("band", soft, 314.159265 * mm, 3 * cm))
+seam("neck", [f.neck_r, f.neck_l, b.neck_r, b.neck_l], band.top, allowance = 5 * mm)
+raw([f.low, f.left, f.right, b.low, b.left, b.right, band.left, band.right, band.bottom])
+steps([sew("shoulder_r"), sew("shoulder_l"), sew("neck")])
+"#
+    )
+}
+
+fn belt(thickness: &str) -> String {
+    format!(
+        r#"{START}
+hide = material("hide", construction = "leather", usable_width = 140 * cm, thickness = {thickness}, origin = given_by("test"))
+a, b = [piece(n, rectangle(n, hide, 100 * cm, 4 * cm)) for n in ["a", "b"]]
+seam("edge", layer(a.top, face = "down"), layer(b.top, face = "up"), allowance = 3 * mm)
+raw([a.left, a.right, a.bottom, b.left, b.right, b.bottom])
+steps([sew("edge")])
+"#
+    )
+}
+
+/// The strap is step 1, and its end is stitched on in step 4.
+fn strap_on_a_hem(thickness: &str) -> String {
+    format!(
+        r#"{START}
+cloth_ = cloth("strong", {thickness})
+a, b = [piece(n, rectangle(n, cloth_, 38 * cm, 40 * cm, marks = {{"end": (10 * cm, 38.5 * cm)}})) for n in ["a", "b"]]
+seam("around", [a.left, a.bottom, a.right], [b.right, b.bottom, b.left], allowance = 1 * cm)
+hem([a.top, b.top], depth = 3 * cm, folds = 2)
+handle = strap("handle", fabric = cloth_, width = 3 * cm, length = 40 * cm, fold = "in_four", ends = "square")
+steps(handle.steps + [sew("around"), work([a.top, b.top]), attach(handle.start, to = a, at = "end"), attach(handle.end, to = b, at = "end"), turn(through = a.top)])
+"#
+    )
+}
+
+/// Four straps of 2 mm in all, between two layers of canvas.
+fn straps_in_a_seam(places: &str) -> String {
+    format!(
+        r#"{START}
+a, b = [piece(n, rectangle(n, canvas, 40 * cm, 20 * cm)) for n in ["a", "b"]]
+straps = [strap("s" + str(i), fabric = canvas, width = 4 * mm, length = 20 * cm, ends = ("open", "square")) for i in range(4)]
+seam("top", a.top, b.top, allowance = 1 * cm, caught = [(s.start, x * cm) for s, x in zip(straps, {places})])
+raw([a.bottom, a.left, a.right, b.bottom, b.left, b.right])
+steps([step for s in straps for step in s.steps] + [sew("top")])
+"#
+    )
+}
+
+fn quilted() -> String {
+    format!(
+        r#"{START}
+batting = material("batting", construction = "nonwoven", usable_width = 140 * cm, thickness = 4 * mm, origin = given_by("test"))
+layers = [piece(n, rectangle(n, m, 20 * cm, 20 * cm)) for n, m in [("back", canvas), ("one", batting), ("two", batting), ("front", canvas)]]
+one, two, top = [layer(p.right, face = "up") for p in layers[1:]]
+seam("side", layers[0].left, one, two, top, allowance = 1 * cm)
+for p in layers:
+    raw([p.bottom, p.top, p.left if p.name != "back" else p.right])
+steps([sew("side")])
+"#
+    )
+}
+
+/// A hem of 1 cm around a neckline that bends with a radius of 8 cm.
+fn example_neck() -> String {
+    format!(
+        r#"{START}
+p = piece("p", panel("p", fabric = canvas,
+    points = {{"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "r": (28 * cm, 40 * cm), "l": (12 * cm, 40 * cm), "d": (0 * cm, 40 * cm)}},
+    edges = {{"low": line("a", "b"), "right": line("b", "c"), "sr": line("c", "r"), "neck": curve("r", (28 * cm, 29.4 * cm), (12 * cm, 29.4 * cm), "l"), "sl": line("l", "d"), "left": line("d", "a")}}))
+raw([p.low, p.right, p.sr, p.sl, p.left])
+hem(p.neck, depth = 1 * cm)
+steps([work(p.neck)])
+"#
+    )
+}
+
+fn example_pocket() -> String {
+    format!(
+        r#"{START}
+front = piece("front", rectangle("front", canvas, 40 * cm, 40 * cm))
+raw([front.bottom, front.right, front.top, front.left])
+steps(block("a", patch_pocket, fabric = canvas, onto = front, at = (12 * cm, 10 * cm), width = 14 * cm, height = 14 * cm).steps)
+"#
+    )
+}
+
+/// Without a free arm, a wide tube is as easy to hem, and a sleeve is not.
+#[test]
+fn a_flat_bed_differs_in_what_goes_over_the_arm() {
+    let flat_bed = Machine {
+        arm_around: 0.0,
+        ..Machine::default()
+    };
+    for (around, home, table) in [("90 * cm", 0, 0), ("36 * cm", 0, 1), ("22 * cm", 1, 1)] {
+        let design = design(&tube(around, "50 * cm", "2 * cm"));
+        assert_eq!(
+            obstacles(&design, &Machine::default()).len(),
+            home,
+            "{around}"
+        );
+        assert_eq!(obstacles(&design, &flat_bed).len(), table, "{around}");
+    }
+}
+
+/// Every tube has to be open for work to lie flat, so another way names what closed each of them.
+#[test]
+fn what_is_suggested_instead_opens_every_tube() {
+    let cases = [
+        (closed_sleeves(), 8, ["\"side_right\"", "\"under_right\""]),
+        (closed_cuff(), 3, ["\"under\"", "\"cuff_ring\""]),
+    ];
+    for (source, step, seams) in cases {
+        let (ease, why) = rating(&design(&source), step);
+        assert_eq!(ease, Ease::Difficult);
+        let instead = why[0].instead.as_ref().expect("another way");
+        assert!(seams.iter().all(|s| instead.contains(s)), "{instead}");
+    }
+    // A cuff that is folded double can be sewn on flat, and its ends after it.
+    let folded = r#"
+cuff = piece("cuff", rectangle("cuff", canvas, 18 * cm, 10 * cm))
+sleeve = piece("sleeve", rectangle("sleeve", canvas, 18 * cm, 20 * cm))
+seam("under", sleeve.right, sleeve.left, allowance = 5 * mm)
+seam("ends", cuff.right, cuff.left, allowance = 5 * mm)
+seam("wrist", sleeve.bottom, layer(cuff.bottom, face = "down"), layer(cuff.top, face = "up"), allowance = 5 * mm)
+raw(sleeve.top)
+steps([sew("wrist"), sew("under"), sew("ends"), turn(through = sleeve.top)])
+"#;
+    let flat = design(&format!("{START}{folded}"));
+    assert_eq!(obstacles(&flat, &Machine::default()), []);
+    // The base of a tube lies flat in no order.
+    let (_, why) = rating(&design(&round_base("4.5 * cm")), 2);
+    let instead = why[0].instead.as_ref().expect("another way");
+    assert!(instead.starts_with("clip the allowance"), "{instead}");
+}

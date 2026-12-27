@@ -239,7 +239,6 @@ put the first control point of each curve square to the seam.
 
 ## What the checks do not know
 
-- Whether a seam can be reached under the presser foot at that point
 - How thick layers add up, and how fabric drapes. Whether a stretch garment fits is for you to
   state: `require("goes over the hip", waist * (1 + knit.stretch[1]), at_least = hip)`. A
   `material()` has `stretch` and `shrinkage`, each (along, across), `usable_width`, and `thickness`
@@ -247,4 +246,4 @@ put the first control point of each curve square to the seam.
 - Snaps and buckles. Put them on the shopping list with `buy("snap", count = 1)`, and check with
   `front.distance("snap", "top_l")` that both halves meet
 
-More pages: `seamwright guide trims` (straps, cords, elastic, bows, stuffing), `sizes`, and `blocks`.
+More pages: `seamwright guide trims` (straps, elastic, bows, stuffing), `sizes`, `blocks`, and `making`.
