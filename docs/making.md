@@ -14,7 +14,7 @@ the work has at that point. What it says nothing about is natural to sew.
 | Rings: a cuff, a rim, a sleeve in a closed armhole, a round base, a zip in a closed pouch | The way around, against the free arm and the foot |
 | Layers that curve against each other in a ring | How far they part over the length of the foot |
 | Hems on curves and in corners | How much the allowance has to stretch or bunch up |
-| Thickness of seams, hems, and strap ends | Layers at the thickest place, with crossing seams pressed open |
+| Thickness of seams, hems, and strap ends | Layers at the thickest place, with crossing seams pressed open, and the folded end of a zip |
 | Patches, straps, and topstitching inside a tube | The way around the tube there, and the way to its nearest opening |
 | Topstitching, quilting lines, and patches on large work | The roll of fabric to the right of the needle, against the opening of the machine |
 | A base with corners that closes a tube | What stands up beside the needle, and turns with it |

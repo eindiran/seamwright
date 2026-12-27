@@ -607,3 +607,75 @@ steps([sew("around"), turn(through = front.top)])
         Code::NoAllowance,
     );
 }
+
+/// A lined case with a zip. The zip is opened before the seams that close the case.
+const CASE: &str = r#"
+closure = zipper("closure")
+front, back, lining_front, lining_back = [piece(n, square) for n in ["front", "back", "lining_front", "lining_back"]]
+seam("zip_front", front.top, closure.left, lining_front.top)
+seam("zip_back", back.top, closure.right, lining_back.top)
+seam("around", [front.left, front.bottom, front.right], [back.right, back.bottom, back.left], allowance = 1 * cm)
+seam("lining", [lining_front.left, lining_front.bottom, lining_front.right],
+     [lining_back.right, lining_back.bottom, lining_back.left], allowance = 1 * cm, opening = (40 * pct, 60 * pct))
+steps([sew("zip_front"), sew("zip_back"), open_zip(closure), sew("around"), sew("lining"),
+       turn(through = "lining"), close("lining")])
+"#;
+
+#[test]
+fn a_zip_is_open_when_the_work_is_turned_through_it() {
+    mistake(CASE, "open_zip(closure), ", "", Code::NoWayToTurn);
+    // Turned through its own open edge, the case does not have to pass the zip.
+    let open = CASE
+        .replace(
+            "[front.left, front.bottom, front.right], [back.right, back.bottom, back.left]",
+            "front.left, back.right",
+        )
+        .replace("open_zip(closure), ", "")
+        .replace("turn(through = \"lining\")", "turn(through = front.bottom)");
+    assert!(
+        !found(&open).contains(&Code::NoWayToTurn),
+        "{:?}",
+        found(&open)
+    );
+}
+
+#[test]
+fn a_zip_is_held_by_both_sides_the_same_way() {
+    mistake(CASE, "closure.right", "closure.left", Code::TrimPlace);
+    let twisted = "lining_back.top, closure.right, back.top";
+    mistake(
+        CASE,
+        "back.top, closure.right, lining_back.top",
+        twisted,
+        Code::TrimPlace,
+    );
+    let short = "zipper(\"closure\", length = 40 * cm)";
+    mistake(CASE, "zipper(\"closure\")", short, Code::TrimPlace);
+    let narrow = "zipper(\"closure\", width = 20 * mm)";
+    mistake(CASE, "zipper(\"closure\")", narrow, Code::TrimPlace);
+}
+
+#[test]
+fn a_zip_that_a_seam_cannot_hold() {
+    let layers = "front.top, closure.left, lining_front.top)";
+    for wrong in [
+        "front.top, closure.left)",
+        "front.top, lining_front.top, closure.left)",
+        "front.top, closure.left, closure.right, lining_front.top)",
+        "front.top, closure.left, lining_front.top, allowance = 1 * cm)",
+    ] {
+        mistake(CASE, layers, wrong, Code::Evaluation);
+    }
+    mistake(
+        CASE,
+        "open_zip(closure)",
+        "open_zip(front)",
+        Code::Evaluation,
+    );
+    mistake(
+        CASE,
+        "zipper(\"closure\")",
+        "zipper(\"closure\", width = 14 * mm)",
+        Code::Evaluation,
+    );
+}

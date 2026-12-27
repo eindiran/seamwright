@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use seamwright_kernel::{
     CutPattern, bought, fabric_needs, finished_length_mm, layer_lengths, stuffed_volume_mm3,
+    zip_length_mm,
 };
 use seamwright_model::{
     BoughtKind, Construction, Design, EdgeName, Finish, Operation, SeamKind, WarpWeft,
@@ -127,6 +128,23 @@ pub fn fabric_list(design: &Design, patterns: &[CutPattern]) -> Vec<String> {
     out
 }
 
+/// The zips that seams hold by their sides.
+fn zips(design: &Design) -> impl Iterator<Item = String> {
+    design.zippers.iter().map(|(name, zipper)| {
+        let least = if zipper.length_mm.is_none() {
+            " or longer"
+        } else {
+            ""
+        };
+        format!(
+            "{}, {} wide with its tape: {}{least}, for \"{name}\"",
+            zipper.what,
+            length(zipper.width_mm),
+            centimeters(zip_length_mm(design, name))
+        )
+    })
+}
+
 /// What to buy besides fabric. The design must have no structure errors.
 #[must_use]
 pub fn shopping_list(design: &Design) -> Vec<String> {
@@ -169,6 +187,7 @@ pub fn shopping_list(design: &Design) -> Vec<String> {
             ));
         }
     }
+    out.extend(zips(design));
     let mut fillings: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
     for step in 0..design.steps.len() {
         if let Some((name, grams, liters)) = stuffing(design, step) {

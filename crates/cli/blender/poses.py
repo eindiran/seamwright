@@ -180,6 +180,43 @@ def wrapped(rest: Points, seam: Points, rim: Points, away: Points) -> Points:
     return out + np.outer(beside, away)
 
 
+def closed(points: Points, one: Points, other: Points) -> Points:
+    """
+    An open bag whose rim is closed flat, as by a zip.
+
+    `one` and `other` are the two sides of the rim, with the points that meet at the same places.
+    The rim keeps its height, such as that of an arch. The bag below follows it less the deeper it
+    is.
+    """
+    middle = (one + other) / 2
+    way = middle[-1] - middle[0]
+    way = way / np.linalg.norm(way)
+    across = (one - other).sum(axis=0)
+    across -= way * float(across @ way)
+    across /= np.linalg.norm(across)
+    # What a step along the rim does not climb, it goes to the side.
+    steps = (np.linalg.norm(np.diff(side, axis=0), axis=1) for side in (one, other))
+    climbs = np.diff(middle @ np.cross(way, across))
+    aside = np.sqrt(np.maximum((sum(steps) / 2) ** 2 - climbs**2, 0.0))
+    along = np.concatenate([[0.0], np.cumsum(aside)])
+    # The bag is a little narrower than its cloth, because it is filled with air.
+    along *= min(1.0, float(np.ptp(points @ way)) / along[-1])
+    center = middle.mean(axis=0)
+    line = middle + np.outer(along - along[-1] / 2 - (middle - center) @ way, way)
+    rim, shift = np.concatenate([one, other]), np.concatenate([line - one, line - other])
+    shift -= np.outer(shift @ across, across)
+    away = np.linalg.norm(points[:, None] - rim[None], axis=2)
+    nearest = away.argmin(axis=1)
+    depth = away[np.arange(len(points)), nearest]
+    share = np.clip(1 - depth / (0.8 * depth.max()), 0, 1)
+    share = share * share * (3 - 2 * share)
+    moved = points + shift[nearest] * share[:, None]
+    # Toward the middle, each point moves by a share of its own distance, so that no side passes the
+    # other one.
+    beside = (points - center) @ across
+    return moved - np.outer(beside * share, across)
+
+
 def through(
     points: Points, depth: Points, opening: Points, axis: Points, share: float, *, end: float = 1.0
 ) -> Points:

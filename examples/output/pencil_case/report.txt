@@ -1,0 +1,30 @@
+Assumed, so ask the user:
+  1. a new pencil is 190 mm: the longest usual one
+  2. lining less high than the outside is 3 mm: it lies inside, and would bunch up at the base
+  3. canvas (weight, thickness, width, shrinkage): typical 10 oz canvas
+  4. cotton lining (weight, thickness, width, shrinkage): typical quilting cotton
+Fabric:
+  1. canvas: 10 cm of fabric that is 145 cm wide, with the pieces in simple rows. Wash it before cutting: it shrinks by 3 percent along and 2 percent across, which is included
+  2. cotton lining: 10 cm of fabric that is 110 cm wide, with the pieces in simple rows. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
+Buy, besides the fabric:
+  1. nylon zip, number 3, 24 mm wide with its tape: 25 cm or longer, for "closure"
+Cut:
+  1. outside: cut 2 from canvas (230 mm across the grain, 92 mm along it): back, front
+  2. inside: cut 2 from cotton lining (230 mm across the grain, 89 mm along it): lining_back, lining_front
+Sew:
+  1. Sew seam A (zip_front): stack from the bottom front.top (right side up), then closure.left (right side down), then lining_front.top (right side down), 7 mm allowance. Let closure stick out at both ends, with its slider beyond the fabric, and use a zip foot.
+  2. Press seam A (zip_front): fold the fabric and the lining away from the zip, with their wrong sides together, and keep the iron off the teeth.
+  3. Topstitch seam A (zip_front). 2 mm from the fold, through canvas, tape, and lining.
+  4. Sew seam B (zip_back): stack from the bottom back.top (right side up), then closure.right (right side down), then lining_back.top (right side down), 7 mm allowance. Let closure stick out at both ends, with its slider beyond the fabric, and use a zip foot. The sides have to be level with those of the front.
+  5. Press seam B (zip_back): fold the fabric and the lining away from the zip, with their wrong sides together, and keep the iron off the teeth.
+  6. Topstitch seam B (zip_back). Keep the front out of the way.
+  7. Open closure halfway, because the work is turned through it. Hold its open end together with a few stitches.
+  8. Sew seam C (around): front.left + front.bottom + front.right to back.right + back.bottom + back.left, right sides together, 10 mm allowance. At both ends it crosses closure: fold the zip in half there with its teeth toward the lining, sew over it slowly, and cut off what sticks out.
+  9. Sew seam D (lining): lining_front.left + lining_front.bottom + lining_front.right to lining_back.right + lining_back.bottom + lining_back.left, right sides together, 10 mm allowance. Leave it open between the notches at 55 mm and 155 mm from the left end of lining_front.bottom.
+  10. Turn the work right side out through seam D (lining). Push the corners out with a blunt stick.
+  11. Sew the opening of seam D (lining) shut by hand, or close to the edge.
+  12. Push the lining into the case.
+Difficult to sew on the home machine:
+  Step 8: 5.6 mm of fabric lie on each other in seam "around", where it crosses the folded end of "closure"
+    instead: use a strong needle, and turn the wheel by hand over the thickest place
+pencil case: ok, 3 of 3 requirements met

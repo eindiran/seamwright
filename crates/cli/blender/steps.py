@@ -7,11 +7,12 @@ from collections.abc import Callable
 
 import numpy as np
 
-from play import CLOSE, FLAT, Play, Way, blend, slide
+from play import CLOSE, FINISHED, FLAT, Play, Way, blend, slide
 from poses import (
     Indices,
     Points,
     about,
+    closed,
     ease_in_out,
     fit,
     fit_space,
@@ -69,6 +70,7 @@ class Steps(Play):
                 self.shown = [0]
             self.wait(10)
             self.pictures.setdefault(i, len(self.frames) - 1)
+        self._close_zips()
         self.go_around(96)
 
     # Seams.
@@ -89,7 +91,50 @@ class Steps(Play):
             self._lay_on(rows, groups, data["caught"], seam)
         self.face(rows.points[:, 0])
         self._stitch(seam, rows)
+        if data["zip"]:
+            for run in self.along(self.strips_at(rows.points[:, 0])):
+                self.bands.setdefault(int(self.work.owner[run[0]]), []).append((run, 0.0, "zip"))
         self._open_out(rows)
+
+    def _close_zips(self) -> None:
+        """
+        Close the zips that two seams hold, once nothing has to pass through them any more.
+        """
+        work = self.work
+        sides: dict[str, list[Indices]] = {}
+        zips = {s: work.scene["seams"][s]["zip"] for s in work.sewn}
+        plain = work.pairs([seam for seam, held in zips.items() if not held])
+        for seam, held in zips.items():
+            if held:
+                sides.setdefault(held["zipper"], []).append(work.rows(seam).points)
+        for rows in sides.values():
+            lines = [points[:, 0] for points in rows]
+            if len(lines) != 2 or self.stand < 0.5:
+                continue
+            a, b = lines
+            straight = work.at[a[[0, -1]]] - work.at[b[[0, -1]]]
+            crossed = work.at[a[[0, -1]]] - work.at[b[[-1, 0]]]
+            if np.linalg.norm(crossed, axis=1).sum() < np.linalg.norm(straight, axis=1).sum():
+                b = b[::-1]
+            b = b[np.linspace(0, len(b) - 1, len(a)).round().astype(int)]
+            self.step = FINISHED
+            group = work.group(int(work.owner[a[0]]))
+            points = work.points_of(group)
+            goal = closed(work.at[points], work.at[a], work.at[b])
+            start = work.at[points].copy()
+            for i in range(1, 31):
+                work.at[points] = start + (goal - start) * ease_in_out(i / 30)
+                self.snap()
+            work.held += [(int(i), int(j)) for i, j in np.column_stack([a, b])]
+            # The lining is behind the zip, and nothing of it is seen any more.
+            outer, inner = (
+                _linked(plain, work.owner, int(work.owner[r[0, i]]))
+                for r in rows[:1]
+                for i in (0, 1)
+            )
+            if not outer & inner:
+                self.shown = [part for part in self.shown if part not in inner]
+                self.snap()
 
     def _groups(self, rows: Rows) -> list[list[int]]:
         groups: list[list[int]] = []
@@ -878,7 +923,9 @@ class Steps(Play):
         moving = np.setdiff1d(work.points_of(inner), rim)
         self.move({}, 10, turn=-0.55)
         start, door = work.at[moving].copy(), work.at[rim].mean(axis=0)
-        axis = _unit(door - start.mean(axis=0))
+        # Into the shell. The lining can lie beside an arched rim, and does not show the way.
+        outer = [part for part in group if part not in inner and not work.parts[part].kind]
+        axis = _unit(work.at[work.points_of(outer)].mean(axis=0) - door)
         depth = (door - start) @ axis
         depth = np.clip(depth / depth.max(), 0, 1)
         for i in range(1, 41):
@@ -1148,6 +1195,19 @@ def _nearest(points: Points, line: Points, there: Points) -> tuple[Points, Point
     rows = np.arange(len(points))
     part = share[rows, best][:, None]
     return there[best] * (1 - part) + there[best + 1] * part, away[rows, best]
+
+
+def _linked(pairs: Indices, owner: Indices, part: int) -> set[int]:
+    """
+    The parts that some pairs of points link to one, over others or not.
+    """
+    links = {tuple(pair) for pair in owner[pairs].tolist()}
+    found = {part}
+    while True:
+        more = {p for link in links if found & set(link) for p in link} - found
+        if not more:
+            return found
+        found |= more
 
 
 def _held(points: Indices, held: Indices) -> list[Indices]:

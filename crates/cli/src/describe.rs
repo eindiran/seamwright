@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use seamwright_kernel::{
     LAP_MM, LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm,
     is_folded_late, is_tunnel_closed, layer_lengths, pressed, run_names, seam_ends, seam_letters,
-    tunnel_length_mm, worked_on,
+    tunnel_length_mm, worked_on, zips_crossed,
 };
 use seamwright_model::{
-    Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, Layer, Made,
-    Operation, Quantity, Seam, SeamKind, Step, StripFold, Target, Trim,
+    Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
+    Layer, Made, Operation, Quantity, Seam, SeamKind, Step, StripFold, Target, Trim,
 };
 
 use crate::lists::{about, stuffing};
@@ -118,6 +118,19 @@ fn layer_name(design: &Design, layer: &Layer) -> String {
 fn lay(design: &Design, seam: &Seam) -> String {
     let layers: Vec<String> = seam.layers.iter().map(|l| layer_name(design, l)).collect();
     let faces: Vec<Face> = seam.layers.iter().map(|l| l.face).collect();
+    if let Some(HeldZip { zipper, side }) = &seam.zip {
+        let side_up = |face: Face| match face {
+            Face::Up => "right side up",
+            Face::Down => "right side down",
+        };
+        let named = layers.iter().zip(&faces);
+        let mut stack: Vec<String> = named
+            .map(|(name, face)| format!("{name} ({})", side_up(*face)))
+            .collect();
+        let zip = format!("{zipper}.{} (right side down)", side.name());
+        stack.insert(1, zip);
+        return format!("stack from the bottom {}", stack.join(", then "));
+    }
     match faces[..] {
         _ if seam.kind == SeamKind::Lapped => {
             let overlap = seam.layers.iter().take(2).map(|l| l.allowance_mm).sum();
@@ -182,6 +195,26 @@ fn sides_after_turning(seam: &Seam) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Once turned, {}", parts.join(", and ")))
 }
 
+/// What to do with the zip that a seam holds, and with those that it crosses.
+fn at_zips(design: &Design, name: &str, seam: &Seam) -> Vec<String> {
+    let held = seam.zip.iter().map(|HeldZip { zipper, .. }| {
+        format!(
+            "Let {zipper} stick out at both ends, with its slider beyond the fabric, and use a zip foot"
+        )
+    });
+    let crossed = zips_crossed(design, name).into_iter().map(|(zipper, at)| {
+        let place = match at {
+            [true, true] => "both ends",
+            [true, false] => "its start",
+            _ => "its end",
+        };
+        format!(
+            "At {place} it crosses {zipper}: fold the zip in half there with its teeth toward the lining, sew over it slowly, and cut off what sticks out"
+        )
+    });
+    held.chain(crossed).collect()
+}
+
 fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
     if seam.kind == SeamKind::Dart {
         return sew_dart(design, name, letter, seam);
@@ -231,6 +264,7 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
             rounded(first_mm)
         ));
     }
+    sentences.extend(at_zips(design, name, seam));
     sentences.extend(caught(design, seam, total));
     if let Some((start, end)) = seam.opening {
         let (from, to, origin) = nearer_end(design, seam, total, start, end);
@@ -544,6 +578,15 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
                 rounded((to - from) * total)
             )
         }
+        Operation::OpenZip { zipper } => format!(
+            "Open {zipper} halfway, because the work is turned through it. Hold its open end together with a few stitches"
+        ),
+        Operation::Press {
+            target: Target::Seam { seam },
+        } if design.seams[seam].zip.is_some() => format!(
+            "Press seam {} ({seam}): fold the fabric and the lining away from the zip, with their wrong sides together, and keep the iron off the teeth",
+            letters[seam]
+        ),
         Operation::Press { target: on } => format!("Press {}", target(design, letters, on)),
         Operation::Topstitch { target: on } => {
             format!("Topstitch {}", target(design, letters, on))

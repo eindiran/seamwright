@@ -1,4 +1,4 @@
-# Straps, cords, bows, and stuffing
+# Straps, cords, zips, bows, and stuffing
 
 This page adds to `seamwright guide`. All sizes here are finished ones. The tool works out the
 strips to cut and what to buy.
@@ -67,6 +67,30 @@ For a shell and a lining in one hem, put the edges of both into `hem()`, one `wo
 `through`, and say in the note of `work()` that both are folded toward the lining. A tunnel between
 two rows of stitching, away from the edge, is not modeled: draw the rows as `marks`, put the cord on
 the list with `buy()`, and write the steps with `manual()`.
+
+## Zips
+
+Between a fabric and its lining, two seams hold a zip by its sides, `left` and `right`:
+
+```python
+closure = zipper("closure")          # a nylon zip, number 3: width = 24 * mm with its tape, allowance = 7 * mm
+side = height - closure.visible / 2  # lying flat, the zip is folded over the top edge
+
+seam("zip_front", front.top, closure.left, lining_front.top)       # takes the allowance of the zip
+seam("zip_back", back.top, closure.right, lining_back.top)
+steps([sew("zip_front"), press("zip_front"), topstitch("zip_front"), ...,
+       open_zip(closure), sew("around"), sew("lining"), turn(through = "lining"), close("lining")])
+```
+
+- The fabric comes first in both seams, and the lining after the zip
+- `open_zip()` comes before the seams that close the work, since it is turned through the zip
+- Say what to buy with `zipper("closure", "metal zip", width = 32 * mm, length = 30 * cm)`. Without a
+  length, the list says how long it has to be
+- A seam can start or stop at the end of a zip. One that goes on over it, from one fabric to the other,
+  cannot be written yet
+
+Without a lining, sew the two fabrics together with an `opening`, and use `insert_zip()` for it.
+`seamwright examples pencil_case` prints a whole design.
 
 ## Piping and binding
 

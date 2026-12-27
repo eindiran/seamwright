@@ -55,7 +55,14 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
             assert!(directory.path().join("finished.png").is_file(), "{example}");
         })
     };
-    let all: Vec<_> = [("tote", 17), ("mask", 15), ("skirt", 16)].map(one).into();
+    let all: Vec<_> = [
+        ("tote", 17),
+        ("mask", 15),
+        ("skirt", 16),
+        ("pencil_case", 12),
+    ]
+    .map(one)
+    .into();
     for thread in all {
         thread.join().expect("the pictures are as they should be");
     }
@@ -84,7 +91,7 @@ fn the_scripts_place_pieces_as_they_should() {
         "{said}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(said.matches("passed test_").count(), 8, "{said}");
+    assert_eq!(said.matches("passed test_").count(), 9, "{said}");
 }
 
 #[test]

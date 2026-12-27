@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use anyhow::{anyhow, bail};
 use seamwright_model::{
     Attached, BoughtKind, Bow, Curve, Design, Edge, Filling, Finish, Kind, Made, Operation, Panel,
-    Piece, Point, Purchase, SourceSpan, Step, StripFold, Trim,
+    Piece, Point, Purchase, SourceSpan, Step, StripFold, Trim, Zipper,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -600,6 +600,55 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             into: piece_name(into)?,
         };
         Ok(ItemValue::step(operation, note))
+    }
+
+    /// A bought zip that two seams hold by its sides, each between a fabric and its lining.
+    fn zipper<'v>(
+        name: &str,
+        #[starlark(default = "nylon zip, number 3")] bought: &str,
+        #[starlark(require = named)] width: Option<Value<'v>>,
+        #[starlark(require = named)] allowance: Option<Value<'v>>,
+        #[starlark(require = named)] length: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        /// Number 3 with its tape.
+        const WIDTH_MM: f64 = 24.0;
+        /// A zip foot runs beside the teeth, and the slider has to pass.
+        const ALLOWANCE_MM: f64 = 7.0;
+        let name = &named(eval, name);
+        let zipper = Zipper {
+            what: bought.to_owned(),
+            width_mm: width.map_or(Ok(WIDTH_MM), |w| positive(w, "the width"))?,
+            allowance_mm: allowance.map_or(Ok(ALLOWANCE_MM), |a| positive(a, "the allowance"))?,
+            length_mm: length.map(|l| positive(l, "the length")).transpose()?,
+        };
+        if zipper.visible_mm() <= 0.0 {
+            bail!(
+                "nothing of the zip shows: it is {:.0} mm wide, and {:.0} mm of it lie in a seam on each side",
+                zipper.width_mm,
+                zipper.allowance_mm
+            );
+        }
+        edit(eval, |design, at| {
+            add_named(&mut design.zippers, "zipper", name, zipper.clone())?;
+            design.set_source(Kind::Zipper, name, at);
+            Ok(ItemValue::new(Item::Zipper {
+                name: name.to_owned(),
+                zipper,
+            }))
+        })
+    }
+
+    /// Opens a zip halfway, for turning the work through it.
+    fn open_zip<'v>(
+        zip: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let zipper = match ItemValue::of(zip).as_deref() {
+            Some(Item::Zipper { name, .. }) => name.clone(),
+            _ => return Err(wrong(zip, "a zipper()")),
+        };
+        Ok(ItemValue::step(Operation::OpenZip { zipper }, note))
     }
 
     /// Sews a zip into the opening of a seam. The zip goes on the shopping list.

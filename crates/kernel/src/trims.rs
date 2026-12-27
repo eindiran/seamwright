@@ -1,11 +1,11 @@
 //! Straps, cords, elastic, and stuffing: where they go, whether they fit, and how much is needed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Vec2};
 use seamwright_model::{
-    Attached, BoughtKind, Caught, Code, Design, Diagnostic, EdgeName, Finish, Kind, Made,
-    Operation, Seam, Trim, TrimEnd,
+    Attached, BoughtKind, Caught, Code, Design, Diagnostic, EdgeName, Finish, HeldZip, Kind, Layer,
+    Made, Operation, Seam, Trim, TrimEnd, ZipSide, Zipper,
 };
 
 use crate::cut::{Cover, SMOOTH_DEG, edge_covers};
@@ -198,7 +198,165 @@ pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
         found.extend(too_short(design, name, trim).map(|d| d.at(at)));
     }
     found.extend(tunnels(design));
+    for (name, zipper) in &design.zippers {
+        let at = design.source(Kind::Zipper, name);
+        let wrong = zip_held(design, name, zipper).into_iter();
+        found.extend(wrong.map(|d| d.at(at.clone())));
+    }
     found
+}
+
+/// A zip that is not held by both sides, or does not fit between its seams.
+fn zip_held(design: &Design, name: &str, zipper: &Zipper) -> Vec<Diagnostic> {
+    /// The teeth of the narrowest zip, and room for a zip foot beside them.
+    const LEAST_MM: f64 = 8.0;
+    /// What sticks out at both ends, for the slider and the seams across.
+    const OUT_MM: f64 = 20.0;
+    let mut found = Vec::new();
+    let mut lengths = Vec::new();
+    for side in [ZipSide::Left, ZipSide::Right] {
+        let is_it = |z: &HeldZip| z.zipper == name && z.side == side;
+        let held = design.seams.iter();
+        let held: Vec<(&String, f64)> = held
+            .filter(|(_, seam)| seam.zip.as_ref().is_some_and(is_it))
+            .map(|(seam, definition)| (seam, seam_length(design, definition)))
+            .collect();
+        let side = side.name();
+        match &held[..] {
+            [] => found.push(
+                Diagnostic::error(Code::TrimPlace, format!("no seam holds {name}.{side}"))
+                    .with_help(format!(
+                        "sew it between a fabric and its lining: seam(\"zip_{side}\", front.top, {name}.{side}, lining_front.top)"
+                    )),
+            ),
+            [(_, length)] => lengths.push(*length),
+            [(one, _), (other, _), ..] => found.push(Diagnostic::error(
+                Code::TrimPlace,
+                format!("seams \"{one}\" and \"{other}\" both hold {name}.{side}"),
+            )),
+        }
+    }
+    if let [left, right] = lengths[..]
+        && (left - right).abs() > 1.0
+    {
+        let message = format!(
+            "\"{name}\" is sewn on along {left:.0} mm on its left side, and along {right:.0} mm on its right side"
+        );
+        found.push(Diagnostic::error(Code::TrimPlace, message));
+    }
+    if let Some([outside, inside]) = is_twisted(design, name) {
+        let message = format!(
+            "\"{name}\" is twisted: its right side lies on \"{outside}\" on one side and on \"{inside}\" on the other"
+        );
+        found.push(
+            Diagnostic::error(Code::TrimPlace, message).with_help(
+                "list the outer fabric first in both seams, and the lining after the zip",
+            ),
+        );
+    }
+    let longest = lengths.iter().copied().fold(0.0, f64::max);
+    if let Some(length) = zipper.length_mm.filter(|l| *l < longest + OUT_MM) {
+        let message = format!(
+            "\"{name}\" is {length:.0} mm long, and its seams are {longest:.0} mm long, so its ends do not reach into the seams beside it"
+        );
+        found.push(
+            Diagnostic::warning(Code::TrimPlace, message).with_help(format!(
+                "buy one of {:.0} mm or more. What is too long is cut off",
+                ((longest + OUT_MM) / 10.0).ceil() * 10.0
+            )),
+        );
+    }
+    let visible = zipper.visible_mm();
+    if visible < LEAST_MM {
+        let message = format!(
+            "only {visible:.0} mm of \"{name}\" show between its seams, so the stitches run into the teeth"
+        );
+        found.push(Diagnostic::warning(Code::TrimPlace, message).with_help(
+            "give zipper() a smaller allowance, or a wider zip. A number 3 zip has 24 mm with its tape, and 7 mm on each side lie in the seams",
+        ));
+    }
+    found
+}
+
+/// The first layers of the two seams at a zip, when one is a fabric and the other a lining: the first
+/// layer of each hangs together with the second layer of the other, apart from the zip.
+fn is_twisted<'a>(design: &'a Design, name: &str) -> Option<[&'a str; 2]> {
+    let mut links: Vec<BTreeSet<&str>> = Vec::new();
+    let mut sides: Vec<[&str; 2]> = Vec::new();
+    for seam in design.seams.values() {
+        let pieces = |l: &'a Layer| l.runs.iter().map(|r| r.piece.as_str());
+        match &seam.zip {
+            Some(zip) if zip.zipper == name => {
+                sides.push([0, 1].map(|i| seam.layers[i].runs[0].piece.as_str()));
+            }
+            Some(_) => {}
+            None => links.push(seam.layers.iter().flat_map(pieces).collect()),
+        }
+    }
+    let [[a, b], [c, d]] = sides[..] else {
+        return None;
+    };
+    let reach = |piece: &'a str| {
+        let mut left = links.clone();
+        let mut form = BTreeSet::from([piece]);
+        while let Some(at) = left.iter().position(|l| !l.is_disjoint(&form)) {
+            form.extend(left.swap_remove(at));
+        }
+        form
+    };
+    let (outer, inner) = (reach(a), reach(b));
+    let is_crossed = outer.contains(d) && inner.contains(c) && !outer.contains(b);
+    is_crossed.then_some([a, c])
+}
+
+fn seam_length(design: &Design, seam: &Seam) -> f64 {
+    paths(design, seam).first().map_or(0.0, |p| p.length_mm)
+}
+
+/// The zips that a seam crosses at its start or its end, where their ends are folded in half. They were
+/// sewn in before.
+#[must_use]
+pub fn zips_crossed<'a>(design: &'a Design, name: &str) -> Vec<(&'a str, [bool; 2])> {
+    let sewn = design.steps.iter().map_while(|s| match &s.operation {
+        Operation::Sew { seam } if seam == name => None,
+        other => Some(other),
+    });
+    let sewn: Vec<&str> = sewn
+        .filter_map(|o| match o {
+            Operation::Sew { seam } => Some(seam.as_str()),
+            _ => None,
+        })
+        .collect();
+    let ends = |seam: &Seam, first: bool| -> Vec<[String; 2]> {
+        let paths = paths(design, seam);
+        let some = if first { 1 } else { paths.len() };
+        let ends = paths[..some].iter().filter_map(|p| ends_of(design, p));
+        ends.map(|(a, b)| [a, b]).collect()
+    };
+    let here = ends(&design.seams[name], false);
+    let mut out: BTreeMap<&str, [bool; 2]> = BTreeMap::new();
+    for seam in sewn.iter().map(|n| &design.seams[*n]) {
+        let Some(zip) = &seam.zip else { continue };
+        for held in ends(seam, true) {
+            let at = [0, 1].map(|i| here.iter().any(|e| held.contains(&e[i])));
+            if at.contains(&true) {
+                let known = out.entry(&zip.zipper).or_default();
+                *known = [known[0] || at[0], known[1] || at[1]];
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The shortest zip to buy for the seams that hold it, or the length that the design gives.
+#[must_use]
+pub fn zip_length_mm(design: &Design, name: &str) -> f64 {
+    /// What sticks out at both ends together, so that the slider stays out of the way.
+    const OUT_MM: f64 = 40.0;
+    let is_it = |seam: &&Seam| seam.zip.as_ref().is_some_and(|z| z.zipper == name);
+    let seams = design.seams.values().filter(is_it);
+    let longest = seams.map(|s| seam_length(design, s)).fold(0.0, f64::max);
+    design.zippers[name].length_mm.unwrap_or(longest + OUT_MM)
 }
 
 /// Ends that hang over their seam, lie in its opening or over a corner, or lie on each other.

@@ -505,6 +505,7 @@ fn sewn_shut(piece: &str, dart: &Dart) -> Seam {
         opening: None,
         open_for: None,
         caught: Vec::new(),
+        zip: None,
     }
 }
 

@@ -542,6 +542,46 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
         ),
         ("a round patch of 8 cm", eye("4 * cm"), 1, Natural, ""),
         (
+            "a zip between canvas and lining",
+            example("pencil_case.star"),
+            1,
+            Natural,
+            "",
+        ),
+        (
+            "opening a zip while the work lies flat",
+            example("pencil_case.star"),
+            7,
+            Natural,
+            "",
+        ),
+        (
+            "the side of a canvas case, over the end of its zip",
+            example("pencil_case.star"),
+            8,
+            Difficult,
+            "the folded end of \"closure\"",
+        ),
+        (
+            "the side of the lining, beside the zip",
+            example("pencil_case.star"),
+            9,
+            Natural,
+            "",
+        ),
+        (
+            "opening a zip once the case is closed around it",
+            example("pencil_case.star")
+                .replace("    open_zip(closure),\n", "")
+                .replace(
+                    "    turn(through",
+                    "    open_zip(closure),\n    turn(through",
+                ),
+            9,
+            Difficult,
+            "opened from its wrong side",
+        ),
+        (
             "a hem over the felled seams of heavy jeans",
             tube("42 * cm", "50 * cm", "2 * cm")
                 .replace("0.5 * mm", "0.85 * mm")

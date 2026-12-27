@@ -686,6 +686,30 @@ fn a_solved_design_prints_once() {
     assert_eq!(report["unknowns"][0]["name"], "a");
 }
 
+#[test]
+fn a_zip_is_bought_and_its_place_is_told() {
+    let out = seamwright(&["check", "examples/pencil_case.star"]);
+    let text = String::from_utf8(out.stdout).expect("text");
+    // 21 cm of seam, and 2 cm more at each end.
+    let bought = "nylon zip, number 3, 24 mm wide with its tape: 25 cm or longer, for \"closure\"";
+    assert!(text.contains(bought), "{text}");
+    assert!(!text.contains("closure: cut"), "{text}");
+    let line = |name: &str| {
+        let line = text.lines().find(|l| l.contains(name));
+        line.unwrap_or_else(|| panic!("{name}: {text}")).to_owned()
+    };
+    let layers = "front.top (right side up), then closure.left (right side down), then lining_front.top (right side down), 7 mm allowance";
+    assert!(line("Sew seam A (zip_front)").contains(layers), "{text}");
+    assert!(
+        line("(around)").contains("At both ends it crosses closure"),
+        "{text}"
+    );
+    assert!(
+        !line("Sew seam D (lining)").contains("crosses closure"),
+        "{text}"
+    );
+}
+
 /// The sides of a box meet at the corners of its base, where nothing has to be clipped.
 #[test]
 fn a_joint_at_a_corner_is_opened_on_both_sides() {

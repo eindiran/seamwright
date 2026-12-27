@@ -61,6 +61,12 @@ pub(crate) type Found = (Ease, String, Option<String>);
 /// A seam that is pressed open has its allowance under the fabric on both sides.
 const CROSSED: f64 = 2.0;
 
+/// The tape of a zip.
+const TAPE_MM: f64 = 0.6;
+/// The end of a nylon zip that is folded in half: two layers of tape, and the teeth. Assumed for a
+/// number 3 zip, and not measured.
+const ZIP_END_MM: f64 = 2.0 * TAPE_MM + 2.0;
+
 /// How a line of stitches closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Course {
@@ -123,6 +129,12 @@ impl std::ops::Add for Stack {
             thick_mm: self.thick_mm + other.thick_mm,
             load_mm: self.load_mm + other.load_mm,
         }
+    }
+}
+
+impl std::iter::Sum for Stack {
+    fn sum<I: Iterator<Item = Self>>(all: I) -> Self {
+        all.fold(Self::default(), |a, b| a + b)
     }
 }
 
@@ -213,6 +225,7 @@ impl<'a> Handling<'a, '_> {
             Operation::Make { trim } => self.make(trim),
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Zip { seam, .. } => self.zip(seam),
+            Operation::OpenZip { zipper } => self.open_zip(zipper).into_iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -550,11 +563,19 @@ impl<'a> Handling<'a, '_> {
             }
             None => found.extend(self.base_with_corners(name, &paths, has_base)),
         }
-        found.extend(self.thickness(
-            self.stack(seam, &paths),
-            &what,
-            "grade the allowances, or use a thinner fabric for the inner layers",
-        ));
+        let stack = self.stack(seam, &paths);
+        match self.over_a_zip(&paths) {
+            Some((zipper, end)) if stack.is_none_or(|s| s.load_mm < end.load_mm) => {
+                let what = format!("{what}, where it crosses the folded end of \"{zipper}\"");
+                let thinner = "end the zip before the seam, with a tab of fabric over its end";
+                found.extend(self.thickness(Some(end), &what, thinner));
+            }
+            _ => found.extend(self.thickness(
+                stack,
+                &what,
+                "grade the allowances, or use a thinner fabric for the inner layers",
+            )),
+        }
         found.extend(self.beside_stuffing(name));
         found
     }
@@ -795,9 +816,13 @@ impl<'a> Handling<'a, '_> {
         places.extend(crossings.iter().flatten());
         places.extend(seam.caught.iter().map(|c| c.at));
         let mut most = Stack::default();
+        let tape = seam.zip.as_ref().map_or_else(Stack::default, |_| Stack {
+            thick_mm: TAPE_MM,
+            load_mm: TAPE_MM,
+        });
         for place in places {
             let is_here = |at: &f64| (at - place).abs() <= near;
-            let mut total = Stack::default();
+            let mut total = tape;
             for (path, crossings) in paths.iter().zip(&crossings) {
                 let one = self.thickness_of(&path.leg_at(place)?.run.piece)?;
                 total = if crossings.iter().any(is_here) {
@@ -818,6 +843,63 @@ impl<'a> Handling<'a, '_> {
             most = most.max(total);
         }
         Some(most)
+    }
+
+    /// The layers at an end of a seam that starts or stops at a zip: the allowances of the seams that
+    /// hold the zip, and the zip, which is folded in half there.
+    fn over_a_zip(&self, paths: &[Path]) -> Option<(&'a str, Stack)> {
+        let ends = |path: &Path| ends_of(self.design, path).map(|(a, b)| [a, b]);
+        let sewn = self.work.sewn.iter().map(|n| &self.design.seams[*n]);
+        let zips = sewn.filter_map(|seam| Some((seam, seam.zip.as_ref()?)));
+        let mut most: Option<(&str, Stack)> = None;
+        for (seam, zip) in zips {
+            // The lining is sewn beside the zip, whose teeth are folded toward it.
+            let Some(held) = ends(&crate::path::paths(self.design, seam)[0]) else {
+                continue;
+            };
+            for (i, at) in [(0, 0.0), (1, 1.0)] {
+                let is_here = |p: &Path| ends(p).is_some_and(|e| held.contains(&e[i]));
+                if !paths.iter().any(is_here) {
+                    continue;
+                }
+                let layers = paths.iter().map(|path| {
+                    let piece = &path.leg_at(at)?.run.piece;
+                    Some(self.thickness_of(piece)? * CROSSED)
+                });
+                let zipped = Stack {
+                    thick_mm: ZIP_END_MM,
+                    load_mm: ZIP_END_MM,
+                };
+                let Some(stack) = layers.sum::<Option<Stack>>() else {
+                    continue;
+                };
+                let stack = stack + zipped;
+                if most.is_none_or(|(_, m)| m.load_mm < stack.load_mm) {
+                    most = Some((&zip.zipper, stack));
+                }
+            }
+        }
+        most
+    }
+
+    /// The slider is hard to reach once the work is closed around the zip.
+    fn open_zip(&self, name: &str) -> Option<Found> {
+        let is_it = |seam: &&&str| {
+            let zip = self.design.seams[**seam].zip.as_ref();
+            zip.is_some_and(|z| z.zipper == name)
+        };
+        let seam = self.work.sewn.iter().find(is_it)?;
+        let piece = &self.design.seams[*seam].layers[0].runs[0].piece;
+        let forms = self.work.closed_forms(&self.work.joined_to(piece));
+        let forms = forms
+            .into_iter()
+            .filter(|s| self.design.seams[*s].zip.is_none());
+        let last = self.last_sewn(&forms.collect())?;
+        let reason = format!(
+            "\"{name}\" is opened from its wrong side, because the work is closed around it"
+        );
+        let instead = format!("open it before seam \"{last}\"");
+        Some((Ease::Difficult, reason, Some(instead)))
     }
 
     /// A strap with its folds. A bought one is not counted, because its thickness is not known.

@@ -188,6 +188,8 @@ pub(crate) struct Work<'a> {
     /// Two pieces with their right sides outside, since the seam between them was turned.
     pub turned: BTreeSet<[&'a str; 2]>,
     zipped: BTreeSet<&'a str>,
+    /// Zips between two seams that were opened.
+    unzipped: BTreeSet<&'a str>,
     /// Pieces of work that was stuffed.
     pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
@@ -248,6 +250,7 @@ impl<'a> Work<'a> {
             layered: Vec::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
+            unzipped: BTreeSet::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
             made: BTreeSet::new(),
@@ -269,6 +272,10 @@ impl<'a> Work<'a> {
                     let message = format!("the opening of seam \"{seam}\" is closed already");
                     return vec![out_of_order(message)];
                 }
+                Vec::new()
+            }
+            Operation::OpenZip { zipper } => {
+                self.unzipped.insert(zipper);
                 Vec::new()
             }
             Operation::Turn { through } => self.turn(through),
@@ -1178,12 +1185,33 @@ impl<'a> Work<'a> {
         out
     }
 
+    /// A zip that some seams hold by both of its sides, and that is closed.
+    fn shut_zip(&self, seams: &BTreeSet<&str>) -> Option<&'a str> {
+        let held = |zipper: &str| {
+            let zips = seams
+                .iter()
+                .filter_map(|s| self.design.seams[*s].zip.as_ref());
+            zips.filter(|z| z.zipper == zipper).count()
+        };
+        let mut zips = self.design.zippers.keys().map(String::as_str);
+        zips.find(|z| held(z) > 1 && !self.unzipped.contains(z))
+    }
+
     fn turn(&mut self, through: &'a Target) -> Vec<Diagnostic> {
         let piece = match self.way_in(through, "turned") {
             Err(refused) => return vec![refused],
             Ok(way) => way.piece,
         };
         let (work, seams) = self.whole_form(piece);
+        let mut found = Vec::new();
+        if let (Target::Seam { seam }, Some(zipper)) = (through, self.shut_zip(&seams)) {
+            let message = format!(
+                "the work is turned through seam \"{seam}\" while \"{zipper}\" is closed, and what lies behind it cannot be pulled out"
+            );
+            found.push(Diagnostic::error(Code::NoWayToTurn, message).with_help(format!(
+                "open the zip after it is sewn in, and before the seams that close the work: open_zip({zipper})"
+            )));
+        }
         let inside: Vec<&str> = seams.intersection(&self.inside_out).copied().collect();
         if inside.is_empty() {
             // Its right sides are outside already, and go back inside.
@@ -1212,7 +1240,7 @@ impl<'a> Work<'a> {
                 self.turned.extend(pairs.filter(|[a, b]| a != b));
             }
         }
-        Vec::new()
+        found
     }
 
     fn stuff(&mut self, through: &'a Target) -> Vec<Diagnostic> {

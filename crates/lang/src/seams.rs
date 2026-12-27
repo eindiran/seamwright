@@ -2,7 +2,7 @@
 //! outline, and an author may list it from either end.
 
 use anyhow::{Context, bail};
-use seamwright_model::{Caught, Design, EdgeRun, Face, Layer, Seam, SeamKind};
+use seamwright_model::{Caught, Design, EdgeRun, Face, HeldZip, Layer, Seam, SeamKind};
 use starlark::values::Value;
 
 use crate::api::{edge_refs, place, wrong};
@@ -32,13 +32,67 @@ pub(crate) struct Written<'v> {
     pub caught: Vec<(Value<'v>, Value<'v>)>,
 }
 
+/// Takes the side of a zip out of the layers of a seam, with the allowance that it is made for.
+fn take_zip(layers: &mut Vec<Value<'_>>) -> anyhow::Result<Option<(HeldZip, f64)>> {
+    let side = |value: &Value| match ItemValue::of(*value).as_deref() {
+        Some(Item::ZipSide {
+            zipper,
+            side,
+            allowance_mm,
+        }) => {
+            let zipper = zipper.clone();
+            Some((
+                HeldZip {
+                    zipper,
+                    side: *side,
+                },
+                *allowance_mm,
+            ))
+        }
+        _ => None,
+    };
+    let Some(at) = layers.iter().position(|l| side(l).is_some()) else {
+        return Ok(None);
+    };
+    let zip = side(&layers.remove(at));
+    if layers.iter().any(|l| side(l).is_some()) {
+        bail!("a seam holds one side of a zip, and the other side is in a seam of its own");
+    }
+    if layers.len() < 2 {
+        bail!(
+            "a zip is held between a fabric and its lining. For work without a lining, sew the two fabrics together with an opening, and use insert_zip()"
+        );
+    }
+    if at != 1 {
+        bail!(
+            "the zip has to come after the first layer: the fabric, the side of the zip, and the lining"
+        );
+    }
+    Ok(zip)
+}
+
 impl Written<'_> {
-    pub fn into_seam(self, design: &Design) -> anyhow::Result<Seam> {
+    pub fn into_seam(mut self, design: &Design) -> anyhow::Result<Seam> {
         let kind = self.kind;
+        let zip = take_zip(&mut self.layers)?;
+        if zip.is_some() && (kind != SeamKind::Plain || self.opening.is_some()) {
+            bail!("the seam at a zip is a plain one without an opening");
+        }
+        let default = self.allowance_mm.or(zip.as_ref().map(|z| z.1));
         let layers = self.layers.into_iter().enumerate();
         let mut layers: Vec<WrittenLayer> = layers
-            .map(|(i, value)| WrittenLayer::new(value, i, kind, self.allowance_mm))
+            .map(|(i, value)| WrittenLayer::new(value, i, kind, default))
             .collect::<anyhow::Result<_>>()?;
+        if let Some((_, wanted)) = zip
+            && let Some(other) = layers
+                .iter()
+                .find(|l| (l.allowance_mm - wanted).abs() > 0.05)
+        {
+            bail!(
+                "the zip is sewn on with an allowance of {wanted:.1} mm, but a layer has {:.1} mm. Give zipper() the allowance, and leave it out here",
+                other.allowance_mm
+            );
+        }
         // A binding goes around the outside of the finished work, with the backing below.
         if kind == SeamKind::Bound && layers.iter().all(|l| l.allowance_mm <= 0.0) {
             for (i, layer) in layers
@@ -97,6 +151,7 @@ impl Written<'_> {
             opening,
             open_for: self.open_for,
             caught,
+            zip: zip.map(|z| z.0),
         })
     }
 }

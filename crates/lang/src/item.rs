@@ -11,7 +11,7 @@ use std::sync::Arc;
 use allocative::Allocative;
 use anyhow::anyhow;
 use seamwright_kernel::{DartTip, Toward};
-use seamwright_model::{Curve, Face, Operation, Origin, Step, TrimEnd};
+use seamwright_model::{Curve, Face, Operation, Origin, Step, TrimEnd, ZipSide, Zipper};
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
 use starlark::starlark_module;
@@ -196,6 +196,16 @@ pub(crate) enum Item {
         name: String,
         steps: Vec<Step>,
     },
+    Zipper {
+        name: String,
+        zipper: Zipper,
+    },
+    /// One of the long sides of a zip.
+    ZipSide {
+        zipper: String,
+        side: ZipSide,
+        allowance_mm: f64,
+    },
     Filling(String),
     /// A line or curve between two named points of a panel that is being made.
     Path {
@@ -320,6 +330,8 @@ impl fmt::Display for ItemValue {
             Item::Trim(trim) => write!(f, "strap or cord \"{}\"", trim.name),
             Item::TrimEnd { trim, end } => write!(f, "{trim}.{}", end.edge()),
             Item::Bow { name, .. } => write!(f, "bow \"{name}\""),
+            Item::Zipper { name, .. } => write!(f, "zipper \"{name}\""),
+            Item::ZipSide { zipper, side, .. } => write!(f, "{zipper}.{}", side.name()),
             Item::Filling(name) => write!(f, "filling \"{name}\""),
             Item::Path { from, to, .. } => write!(f, "line from \"{from}\" to \"{to}\""),
             Item::Layer { .. } => write!(f, "a seam layer"),
@@ -416,8 +428,23 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (Item::Trim(TrimRef { steps: list, .. }) | Item::Bow { steps: list, .. }, "steps") => {
                 Some(steps(list))
             }
-            (Item::Bow { name, .. } | Item::Filling(name), "name") => {
+            (Item::Bow { name, .. } | Item::Filling(name) | Item::Zipper { name, .. }, "name") => {
                 Some(heap.alloc(name.as_str()))
+            }
+            (Item::Zipper { zipper, .. }, "visible") => length(zipper.visible_mm()),
+            (Item::Zipper { zipper, .. }, "allowance") => length(zipper.allowance_mm),
+            (Item::Zipper { zipper, .. }, "width") => length(zipper.width_mm),
+            (Item::Zipper { name, zipper }, "left" | "right") => {
+                let side = if attribute == "left" {
+                    ZipSide::Left
+                } else {
+                    ZipSide::Right
+                };
+                Some(heap.alloc(Self::new(Item::ZipSide {
+                    zipper: name.clone(),
+                    side,
+                    allowance_mm: zipper.allowance_mm,
+                })))
             }
             (
                 Item::Material { name, .. }
@@ -464,6 +491,9 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 .map(str::to_owned)
                 .to_vec(),
             Item::Bow { .. } => vec!["name".to_owned(), "steps".to_owned()],
+            Item::Zipper { .. } => ["name", "left", "right", "visible", "allowance", "width"]
+                .map(str::to_owned)
+                .to_vec(),
             Item::Material { .. } => ["name", "stretch", "shrinkage", "usable_width", "thickness"]
                 .map(str::to_owned)
                 .to_vec(),

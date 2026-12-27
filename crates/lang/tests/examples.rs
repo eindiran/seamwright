@@ -32,6 +32,7 @@ fn the_examples_have_no_problems() {
         "tote.star",
         "bunny.star",
         "mask.star",
+        "pencil_case.star",
     ] {
         assert_eq!(problems(&example(name)), [], "{name}");
     }

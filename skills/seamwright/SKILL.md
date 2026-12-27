@@ -29,7 +29,7 @@ and tell the user.
 
 ## Design
 
-1. Read the page `design` of `read_guide`, and `trims` for straps, elastic, or stuffing. Read the
+1. Read the page `design` of `read_guide`, and `trims` for straps, elastic, zips, or stuffing. Read the
    example that is nearest to the product, and look at the list of blocks
 2. Write down what has to be true of the finished product with `require()` before the pieces
 3. Write the pieces, the seams, and the steps. Run `check_design`, fix the first error, and run it

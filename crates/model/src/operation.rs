@@ -106,6 +106,10 @@ pub enum Operation {
         seam: String,
         what: String,
     },
+    /// Open a zip that seams hold by its sides, so that the work can be turned through it.
+    OpenZip {
+        zipper: String,
+    },
     /// Pull a cord or a tape through a hem.
     Thread {
         trim: String,

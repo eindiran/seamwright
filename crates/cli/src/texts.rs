@@ -7,7 +7,7 @@ use seamwright_lang::library;
 use serde::Deserialize;
 
 /// Whole designs, by the name of their file.
-const EXAMPLES: [(&str, &str); 9] = [
+const EXAMPLES: [(&str, &str); 10] = [
     ("bunny", include_str!("../../../examples/bunny.star")),
     ("cushion", include_str!("../../../examples/cushion.star")),
     (
@@ -15,6 +15,10 @@ const EXAMPLES: [(&str, &str); 9] = [
         include_str!("../../../examples/glasses_case.star"),
     ),
     ("mask", include_str!("../../../examples/mask.star")),
+    (
+        "pencil_case",
+        include_str!("../../../examples/pencil_case.star"),
+    ),
     ("pouch", include_str!("../../../examples/pouch.star")),
     ("shirt", include_str!("../../../examples/shirt.star")),
     ("skirt", include_str!("../../../examples/skirt.star")),
@@ -29,7 +33,7 @@ pub enum Page {
     /// How to write a design file
     #[default]
     Design,
-    /// Straps, belts, cords, elastic, bows, stuffing, and things to buy
+    /// Straps, belts, cords, elastic, zips, bows, stuffing, and things to buy
     Trims,
     /// One design in several sizes
     Sizes,

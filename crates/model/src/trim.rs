@@ -76,6 +76,52 @@ pub struct Caught {
     pub at: f64,
 }
 
+/// A zip that is held by its two long sides, each between a fabric and its lining. The one that fills
+/// an opening is an [`crate::Operation::Zip`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Zipper {
+    pub what: String,
+    /// With its tape, from edge to edge.
+    pub width_mm: f64,
+    /// How much of the tape lies in the seam on each side.
+    pub allowance_mm: f64,
+    /// `None` when it is cut to what its seams need.
+    pub length_mm: Option<f64>,
+}
+
+impl Zipper {
+    /// What shows between its two seams.
+    #[must_use]
+    pub fn visible_mm(&self) -> f64 {
+        self.width_mm - 2.0 * self.allowance_mm
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZipSide {
+    Left,
+    Right,
+}
+
+impl ZipSide {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
+/// A side of a zip that lies between the first layer of a seam and the next, right sides together
+/// with the first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldZip {
+    pub zipper: String,
+    pub side: ZipSide,
+}
+
 /// A bow that is made up, as opposed to one that is tied. Its parts are trims.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bow {

@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Caught;
+use crate::{Caught, HeldZip};
 
 /// Part of one edge of one piece, as fractions of the edge's length from its `from` point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +79,7 @@ pub struct Seam {
     pub layers: Vec<Layer>,
     /// Ends of straps and cords that lie between the first layer and the next.
     pub caught: Vec<Caught>,
+    pub zip: Option<HeldZip>,
     /// Fractions of the seam left unsewn, for turning the work right side out.
     pub opening: Option<(f64, f64)>,
     /// What the opening is for when it stays, such as "the cord".

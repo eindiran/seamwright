@@ -184,7 +184,7 @@ steps([
     sew("base"),
     turn(through = "base"),              # or an edge that is still open
     close("base"),
-    insert_zip("side"),                  # instead of close(). The zip is on the shopping list
+    insert_zip("side"),                  # instead of close(). With a lining, see `guide trims`
     work([front.top, back.top]),         # sews the hem or finish of edges in one go
     press("side", note = "toward the back"), topstitch("side"),
     sew_on(pocket, onto = front, at = (4 * cm, 9 * cm), edges = [pocket.left, pocket.bottom, pocket.right]),
@@ -247,4 +247,4 @@ put the first control point of each curve square to the seam.
 - Snaps and buckles. Put them on the shopping list with `buy("snap", count = 1)`, and check with
   `front.distance("snap", "top_l")` that both halves meet
 
-More pages: `seamwright guide trims` (straps, elastic, bows, stuffing), `sizes`, `blocks`, and `making`.
+More pages: `seamwright guide trims` (straps, elastic, zips, bows, stuffing), `sizes`, `blocks`, and `making`.

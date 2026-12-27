@@ -239,7 +239,7 @@ async fn work(
 #[tool_router]
 impl Server {
     #[tool(
-        description = "How to write a design. The page `design` has the whole language and one whole design: read it before writing a design file. The others: `trims` (straps, elastic, bows, stuffing, things to buy), `sizes` (one design in several sizes), `blocks` (parts to use again), and `making` (which steps are difficult or impossible to sew).",
+        description = "How to write a design. The page `design` has the whole language and one whole design: read it before writing a design file. The others: `trims` (straps, elastic, zips, bows, stuffing, things to buy), `sizes` (one design in several sizes), `blocks` (parts to use again), and `making` (which steps are difficult or impossible to sew).",
         annotations(
             title = "Read the guide",
             read_only_hint = true,

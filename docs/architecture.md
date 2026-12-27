@@ -243,7 +243,7 @@ outer layers of a seam only catch is a form of its own (`form_of`), which is tur
 
 ## Open questions
 
-- Whether a zip needs a pattern mark and a tape of its own. Today it fills the opening of a seam
+- How a seam goes on over the end of a zip, as at the side of a boxed bag. Today it starts or stops there
 - How a piece that covers only part of a seam is written, such as a pocket. Today the seam is split
   into parts
 - Whether stretch fabrics need negative ease in the solver or only in the inputs

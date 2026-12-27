@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attached, Bow, Code, Diagnostic, EdgeName, EdgeRun, Filling, Made, Material, Operation, Panel,
-    Piece, Purchase, Quantity, Seam, SizeTable, Solution, SourceSpan, Sourced, Step, Target, Trim,
-    Unknown,
+    Attached, Bow, Code, Diagnostic, EdgeName, EdgeRun, Filling, HeldZip, Made, Material,
+    Operation, Panel, Piece, Purchase, Quantity, Seam, SizeTable, Solution, SourceSpan, Sourced,
+    Step, Target, Trim, Unknown, Zipper,
 };
 
 /// The version of the JSON form of [`Design`]. It changes when a reader has to change.
@@ -59,6 +59,7 @@ pub enum Kind {
     Piece,
     Seam,
     Trim,
+    Zipper,
     Requirement,
     Preference,
     Unknown,
@@ -76,6 +77,7 @@ impl Kind {
             Self::Piece => "piece",
             Self::Seam => "seam",
             Self::Trim => "trim",
+            Self::Zipper => "zipper",
             Self::Requirement => "requirement",
             Self::Preference => "preference",
             Self::Unknown => "unknown",
@@ -99,6 +101,7 @@ pub struct Design {
     pub seams: BTreeMap<String, Seam>,
     pub trims: BTreeMap<String, Trim>,
     pub bows: BTreeMap<String, Bow>,
+    pub zippers: BTreeMap<String, Zipper>,
     pub fillings: BTreeMap<String, Filling>,
     pub purchases: Vec<Purchase>,
     pub steps: Vec<Step>,
@@ -125,6 +128,7 @@ impl Default for Design {
             seams: BTreeMap::new(),
             trims: BTreeMap::new(),
             bows: BTreeMap::new(),
+            zippers: BTreeMap::new(),
             fillings: BTreeMap::new(),
             purchases: Vec::new(),
             steps: Vec::new(),
@@ -229,6 +233,9 @@ impl Design {
                 ));
             }
         }
+        if let Some(HeldZip { zipper, .. }) = &seam.zip {
+            found.extend(self.zipper_error(&user, zipper));
+        }
         if let Some((start, end)) = seam.opening
             && !(0.0 <= start && start < end && end <= 1.0)
         {
@@ -283,6 +290,7 @@ impl Design {
                 };
                 what.or_else(|| self.piece_error(piece)).or_else(mark)
             }
+            Operation::OpenZip { zipper } => self.zipper_error("a step", zipper),
             Operation::Thread { trim, through } => self
                 .trim_error("a step", trim)
                 .or_else(|| self.edge_errors(through)),
@@ -317,6 +325,10 @@ impl Design {
 
     fn trim_error(&self, user: &str, trim: &str) -> Option<Diagnostic> {
         (!self.trims.contains_key(trim)).then(|| unknown(user, "strap or cord", trim))
+    }
+
+    fn zipper_error(&self, user: &str, zipper: &str) -> Option<Diagnostic> {
+        (!self.zippers.contains_key(zipper)).then(|| unknown(user, "zipper", zipper))
     }
 
     fn bow_error(&self, bow: &str) -> Option<Diagnostic> {
@@ -487,6 +499,7 @@ mod tests {
             opening: None,
             open_for: None,
             caught: Vec::new(),
+            zip: None,
         };
         let sew = Step {
             operation: Operation::Sew {
@@ -603,6 +616,7 @@ mod tests {
             opening: None,
             open_for: None,
             caught: Vec::new(),
+            zip: None,
         };
         seam.is_reversed(0, false) == seam.is_reversed(1, second_mirrored)
     }

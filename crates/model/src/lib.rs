@@ -25,5 +25,8 @@ pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat, Point};
 pub use quantity::{Origin, Quantity, Sourced, Unit};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
 pub use size::{SizeColumn, SizeTable};
-pub use trim::{BoughtKind, Bow, Caught, Filling, Made, Purchase, StripFold, Trim, TrimEnd};
+pub use trim::{
+    BoughtKind, Bow, Caught, Filling, HeldZip, Made, Purchase, StripFold, Trim, TrimEnd, ZipSide,
+    Zipper,
+};
 pub use unknown::{LimitHit, Solution, Unknown};

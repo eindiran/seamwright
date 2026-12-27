@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from cloth import Cloth, neighbors
 from play import Play
-from poses import carry, fit, fit_space, fold_between, through, wrapped
+from poses import carry, closed, fit, fit_space, fold_between, through, wrapped
 from work import MM, Work
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
@@ -83,6 +83,23 @@ def test_turning_ends_in_the_mirror_image() -> None:
     assert np.allclose(done, cloud * (1.0, -1.0, 1.0))
     placed = fit_space(cloud, done)
     assert np.abs(placed.of(cloud) - done).max() > 0.1
+
+
+def test_a_rim_closes_to_a_line_and_the_bag_follows() -> None:
+    """
+    Both sides of an oval rim meet at full length, and the base stays where it is.
+    """
+    turn = np.linspace(0.0, math.pi, 25)
+    one = np.column_stack([np.cos(turn), np.full(25, 1.0), 0.5 * np.sin(turn)])
+    other = one * (1.0, 1.0, -1.0)
+    base = np.column_stack([1.5 * np.linspace(1, -1, 25), np.zeros(25), np.zeros(25)])
+    goal = closed(np.concatenate([one, other, base]), one, other)
+    left, right, low = goal[:25], goal[25:50], goal[50:]
+    assert np.abs(left - right).max() < 1e-9
+    assert np.abs(left[:, 1:] - (1.0, 0.0)).max() < 1e-9
+    length = np.linalg.norm(np.diff(one, axis=0), axis=1).sum()
+    assert abs(np.ptp(left[:, 0]) - length) < 1e-6
+    assert np.abs(low[5:20] - base[5:20]).max() < 0.02
 
 
 def test_cloth_opens_to_a_tube_and_hardly_stretches() -> None:

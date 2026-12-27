@@ -20,6 +20,7 @@ steps in motion, and needs [Blender](https://www.blender.org).
 | --- | --- |
 | [pouch.star](examples/pouch.star) | A lining, a flat base, and turning through a gap |
 | [glasses_case.star](examples/glasses_case.star) | Rounded corners, marks, and a seam of many edges |
+| [pencil_case.star](examples/pencil_case.star) | A zip between the fabric and its lining |
 | [cushion.star](examples/cushion.star) | Hems, a seam with three layers, and seams along part of an edge |
 | [top.star](examples/top.star) | A garment with set-in sleeves, and lengths that the solver finds |
 | [skirt.star](examples/skirt.star) | Darts that the solver sizes, a front that is cut on a fold, and six sizes |
