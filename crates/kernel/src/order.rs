@@ -1171,10 +1171,15 @@ impl<'a> Work<'a> {
                     gap
                 };
                 if gap < 0.5 {
-                    return refuse(
-                        format!("the work is {done} through {name}, which is already sewn shut"),
-                        "do it before that seam, or leave an opening in it",
-                    );
+                    let message =
+                        format!("the work is {done} through {name}, which is already sewn shut");
+                    let help = match self.gap_on(edges) {
+                        Some(seam) => format!(
+                            "name the seam, whose opening is still there: through = \"{seam}\""
+                        ),
+                        None => "do it before that seam, or leave an opening in it".to_owned(),
+                    };
+                    return refuse(message, &help);
                 }
                 WayIn {
                     piece: edges[0].piece.as_str(),
@@ -1189,6 +1194,24 @@ impl<'a> Work<'a> {
                 );
             }
         })
+    }
+
+    /// A sewn seam with an opening that is not closed yet, on one of these edges.
+    fn gap_on(&self, edges: &[EdgeName]) -> Option<&'a str> {
+        let has_it = |seam: &&&str| {
+            let runs = self.design.seams[**seam]
+                .layers
+                .iter()
+                .flat_map(|l| &l.runs);
+            let mut runs = runs.filter(|r| {
+                let is_it = |e: &&EdgeName| e.piece == r.piece && e.edge == r.edge;
+                edges.iter().any(|e| is_it(&e))
+            });
+            self.design.seams[**seam].opening.is_some()
+                && !self.closed.contains(*seam)
+                && runs.next().is_some()
+        };
+        self.sewn.iter().find(has_it).copied()
     }
 
     /// The open edges that run on from some others, over the seams that are sewn.

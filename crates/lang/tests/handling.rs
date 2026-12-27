@@ -1057,3 +1057,43 @@ steps([sew("wrist"), sew("under"), sew("ends"), turn(through = sleeve.top)])
     let instead = why[0].instead.as_ref().expect("another way");
     assert!(instead.starts_with("clip the allowance"), "{instead}");
 }
+
+/// A cover of 190 cm and a small mat, both turned through a gap that their fabric slips through.
+#[test]
+fn a_hand_has_to_reach_the_far_end_of_long_work() {
+    let turned = |long: &str, gap: &str| {
+        let design = design(&format!(
+            r#"{START}
+shape = rectangle("shape", canvas, 20 * cm, {long})
+a, b = piece("a", shape), piece("b", shape, mirrored = True)
+def around(p):
+    return [p.right, p.top, p.left, p.bottom]
+whole = 2 * (20 * cm + {long})
+seam("around", around(a), around(b), allowance = 5 * mm, opening = (1 * pct, 0.01 + {gap} / whole))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#
+        ));
+        rating(&design, 2)
+    };
+    let (ease, why) = turned("190 * cm", "60 * mm");
+    assert_eq!(ease, Ease::Difficult);
+    assert!(why[0].reason.contains("no hand reaches in"), "{why:?}");
+    assert_eq!(turned("190 * cm", "100 * mm").0, Ease::Natural);
+    assert_eq!(turned("30 * cm", "60 * mm").0, Ease::Natural);
+}
+
+/// The author names the edge that the gap is on, where the seam is meant.
+#[test]
+fn an_edge_with_a_gap_in_its_seam_names_the_seam() {
+    let source = format!(
+        r#"{START}
+a, b = [piece(n, rectangle(n, canvas, 20 * cm, 20 * cm)) for n in ["a", "b"]]
+seam("around", [a.right, a.top, a.left, a.bottom], [b.left, b.top, b.right, b.bottom], allowance = 5 * mm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = a.right), close("around")])
+"#
+    );
+    let design = evaluate("test.star", &source).expect("it runs");
+    let found = check(&design);
+    let help = found[0].help.as_deref().unwrap_or_default();
+    assert!(help.contains("through = \"around\""), "{found:?}");
+}

@@ -275,6 +275,7 @@ impl<'a> Handling<'a, '_> {
         let ease = match share {
             s if s < LEAST => Ease::Impossible,
             s if s < EASY => Ease::Difficult,
+            _ if !is_edge => return self.reach_in(way.piece, gap, place),
             _ => return None,
         };
         let enough = (PI / 2.0 * bundle * EASY.sqrt() / 5.0).ceil() * 5.0;
@@ -289,6 +290,35 @@ impl<'a> Handling<'a, '_> {
             (false, _) => format!("leave {enough:.0} mm open"),
         };
         Some((ease, reason, Some(instead)))
+    }
+
+    /// Large work is turned by a hand that reaches in and pulls out its far end.
+    fn reach_in(&self, piece: &'a str, gap: f64, place: &str) -> Option<Found> {
+        /// The fingers of a hand fit through this.
+        const HAND_MM: f64 = 75.0;
+        /// Work that is shorter is pushed out from the other side.
+        const FAR_MM: f64 = 400.0;
+        /// A narrower tube is turned with a tool anyway.
+        const WIDE_MM: f64 = 100.0;
+        if gap >= HAND_MM {
+            return None;
+        }
+        let sizes = self.work.joined_to(piece).into_iter().filter_map(|name| {
+            let line = sewing_line(self.design.panel_of(name)?);
+            let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
+            let bounds = bounds.reduce(|a, b| a.union(b))?;
+            let (width, height) = (bounds.width(), bounds.height());
+            Some((width.max(height), width.min(height)))
+        });
+        let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        if long < FAR_MM || wide < WIDE_MM {
+            return None;
+        }
+        let reason = format!(
+            "the work is {long:.0} mm long and is turned through {gap:.0} mm at {place}, where no hand reaches in to pull out the far end"
+        );
+        let instead = "leave 80 to 150 mm open. Or push it out with a long blunt stick";
+        Some((Ease::Difficult, reason, Some(instead.to_owned())))
     }
 
     /// How thick the work of a piece is when it is pulled together to a bundle, as its diameter in
