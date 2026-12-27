@@ -640,6 +640,17 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             format!("Topstitch {}", target(design, letters, on))
         }
         Operation::Fuse { piece, onto } => format!("Fuse {piece} to the wrong side of {onto}"),
+        Operation::Embroider {
+            what,
+            piece,
+            at,
+            thread,
+        } => {
+            let marks = design.panel_of(piece).into_iter().flat_map(|p| &p.marks);
+            let mut named = marks.filter(|(_, mark)| mark[..] == [*at]);
+            let place = named.next().map_or(what, |(name, _)| name);
+            format!("Embroider {what} on {piece} with {thread}, at the mark \"{place}\"")
+        }
         Operation::Finish { edges } => {
             let name = edge_names(design, edges).join(" + ");
             let finish = |e: &EdgeName| design.pieces[&e.piece].finishes.get(&e.edge);

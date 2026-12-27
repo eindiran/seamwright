@@ -309,6 +309,7 @@ impl Design {
                     .then(|| unknown("a step", "filling", filling, self.fillings.keys()));
                 filling.or_else(|| target(through))
             }
+            Operation::Embroider { piece, .. } => self.piece_error(piece),
             Operation::Manual => None,
         }
     }

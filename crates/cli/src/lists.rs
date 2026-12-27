@@ -1,6 +1,6 @@
 //! What to cut, and what to buy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use seamwright_kernel::{
@@ -148,6 +148,24 @@ fn zips(design: &Design) -> impl Iterator<Item = String> {
     })
 }
 
+/// The length of all edges that a binding goes around.
+fn binding_mm(design: &Design) -> f64 {
+    let mut binding = 0.0;
+    for (name, piece) in &design.pieces {
+        let bound = piece.finishes.iter().filter(|(_, f)| **f == Finish::Bound);
+        let edges: Vec<EdgeName> = bound
+            .map(|(edge, _)| EdgeName {
+                piece: name.clone(),
+                edge: edge.clone(),
+            })
+            .collect();
+        binding += finished_length_mm(design, &edges);
+    }
+    let seams = design.seams.values().filter(|s| s.kind == SeamKind::Bound);
+    let seams = seams.filter_map(|s| layer_lengths(design, s).first().map(|l| l.first_mm));
+    binding + seams.sum::<f64>()
+}
+
 /// What to buy besides fabric. The design must have no structure errors.
 #[must_use]
 pub fn shopping_list(design: &Design) -> Vec<String> {
@@ -220,26 +238,18 @@ pub fn shopping_list(design: &Design) -> Vec<String> {
             design.fillings[name].grams_per_liter
         ));
     }
-    let mut binding = 0.0;
-    for (name, piece) in &design.pieces {
-        let bound = piece.finishes.iter().filter(|(_, f)| **f == Finish::Bound);
-        let edges: Vec<EdgeName> = bound
-            .map(|(edge, _)| EdgeName {
-                piece: name.clone(),
-                edge: edge.clone(),
-            })
-            .collect();
-        binding += finished_length_mm(design, &edges);
-    }
-    let seams = design.seams.values().filter(|s| s.kind == SeamKind::Bound);
-    let seams = seams.filter_map(|s| layer_lengths(design, s).first().map(|l| l.first_mm));
-    binding += seams.sum::<f64>();
+    let binding = binding_mm(design);
     if binding > 0.0 {
         out.push(format!(
             "Binding: {} of edges to bind, and some more for the joins",
             centimeters(binding)
         ));
     }
+    let threads = design.steps.iter().filter_map(|s| match &s.operation {
+        Operation::Embroider { thread, .. } => Some(thread),
+        _ => None,
+    });
+    out.extend(threads.collect::<BTreeSet<_>>().into_iter().cloned());
     for item in &design.purchases {
         let count = item.count.map_or(String::new(), |n| format!("{n} x "));
         let long = item

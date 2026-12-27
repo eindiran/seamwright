@@ -121,6 +121,13 @@ pub enum Operation {
         /// `None` when the volume is to be estimated from the pieces.
         volume_mm3: Option<f64>,
     },
+    /// Embroider something by hand, or with the machine, at a place on a piece's panel.
+    Embroider {
+        what: String,
+        piece: String,
+        at: Point,
+        thread: String,
+    },
     /// Work that the model does not describe. The step's note says what to do.
     Manual,
 }

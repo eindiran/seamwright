@@ -528,7 +528,8 @@ fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
         .collect()
 }
 
-/// The outlines of the pieces that are sewn onto another one, where they lie on it.
+/// The outlines of the pieces that are sewn onto another one, where they lie on it, and the places of
+/// what is embroidered there without a mark.
 pub(crate) fn patches(design: &Design, onto: &str) -> Vec<(String, Vec<Point>)> {
     let lie = |operation: &Operation| match operation {
         Operation::SewOn {
@@ -544,6 +545,13 @@ pub(crate) fn patches(design: &Design, onto: &str) -> Vec<(String, Vec<Point>)> 
             let mut line: Vec<Point> = line.collect();
             line.extend(line.first().copied());
             Some((piece.clone(), line))
+        }
+        Operation::Embroider {
+            what, piece, at, ..
+        } if piece == onto => {
+            let mut marks = design.panel_of(piece)?.marks.values();
+            let is_marked = marks.any(|mark| mark[..] == [*at]);
+            (!is_marked).then(|| (what.clone(), vec![Point::new(at.x_mm, at.y_mm)]))
         }
         _ => None,
     };

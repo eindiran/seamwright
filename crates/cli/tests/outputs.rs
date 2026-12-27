@@ -367,6 +367,34 @@ steps([sew("side"), stuff(through = box.bottom, filling = fluff, volume = 10 * c
     assert!(text.contains("2 x snap"), "{text}");
 }
 
+/// Its thread is on the list once, and its place is on the pattern, by a mark or by its own name.
+#[test]
+fn embroidery_has_a_place_and_a_thread() {
+    let source = r#"
+face = piece("face", panel("face", fabric = canvas, points = {"a": (0 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (10 * cm, 20 * cm)},
+    edges = {"x": line("a", "b"), "y": line("b", "c"), "z": line("c", "a")}, marks = {"nose": (10 * cm, 5 * cm)}))
+finish([face.x, face.y, face.z], "raw", allowance = 0 * mm)
+steps([
+    embroider("a heart", on = face, at = "nose", thread = "red thread"),
+    embroider("a dot", on = face, at = (5 * cm, 3 * cm), thread = "red thread", note = "in satin stitch"),
+])
+"#;
+    let text = check_rectangles(source);
+    let first = "1. Embroider a heart on face with red thread, at the mark \"nose\".";
+    let second =
+        "2. Embroider a dot on face with red thread, at the mark \"a dot\". In satin stitch.";
+    assert!(text.contains(first) && text.contains(second), "{text}");
+    let buy = text
+        .split("Buy, besides the fabric:\n")
+        .nth(1)
+        .expect("a list");
+    assert!(buy.starts_with("  1. red thread\nCut:"), "{text}");
+    assert!(
+        text.contains("t: ok") || text.contains("test: ok"),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_pile_has_to_lie_one_way() {
     let source = "a = rectangle('a', 20 * cm, 20 * cm)\nvelvet = material('velvet', construction = 'woven', usable_width = 1 * m, one_way = True, origin = assumed_from('a test'))\nb = piece('b', panel('b', fabric = velvet, points = {'a': (0 * mm, 0 * mm), 'b': (1 * cm, 0 * mm), 'c': (0 * mm, 1 * cm)}, edges = {'x': line('a', 'b'), 'y': line('b', 'c'), 'z': line('c', 'a')}))\n";

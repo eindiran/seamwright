@@ -273,6 +273,16 @@ fn piece_name(value: Value<'_>) -> anyhow::Result<String> {
     }
 }
 
+/// A place on the panel of a piece: a point, or the name of a mark.
+fn place_on(at: Value<'_>, piece: &str, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Point> {
+    if let Some(mark) = at.unpack_str() {
+        return marked(&draft(eval).design.borrow(), piece, mark);
+    }
+    let pair = <(Value, Value)>::unpack_value(at).ok().flatten();
+    let pair = pair.ok_or_else(|| wrong(at, "a place (x, y), or the name of a mark"))?;
+    point(pair, "the place")
+}
+
 /// A marked place of a piece, on its panel.
 fn marked(design: &Design, piece: &str, mark: &str) -> anyhow::Result<Point> {
     let panel = design.pieces.get(piece);
@@ -580,18 +590,31 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 other.edge
             );
         }
-        let at = if let Some(mark) = at.unpack_str() {
-            marked(&draft(eval).design.borrow(), &onto, mark)?
-        } else {
-            let pair = <(Value, Value)>::unpack_value(at).ok().flatten();
-            let pair = pair.ok_or_else(|| wrong(at, "a place (x, y), or the name of a mark"))?;
-            point(pair, "the place")?
-        };
+        let at = place_on(at, &onto, eval)?;
         let operation = Operation::SewOn {
             piece,
             onto,
             at,
             edges,
+        };
+        Ok(ItemValue::step(operation, note))
+    }
+
+    /// Embroiders something, such as "a nostril", at a place on a piece.
+    fn embroider<'v>(
+        what: String,
+        #[starlark(require = named)] on: Value<'v>,
+        #[starlark(require = named)] at: Value<'v>,
+        #[starlark(require = named, default = "embroidery thread")] thread: &str,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let piece = piece_name(on)?;
+        let operation = Operation::Embroider {
+            at: place_on(at, &piece, eval)?,
+            what,
+            piece,
+            thread: thread.to_owned(),
         };
         Ok(ItemValue::step(operation, note))
     }

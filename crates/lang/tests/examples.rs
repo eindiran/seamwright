@@ -428,7 +428,7 @@ fn a_mirrored_pair_is_printed_once() {
     own.sort_unstable();
     assert_eq!(own, [left, left, right]);
     let marks: Vec<&str> = side.marks.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(marks, ["eye", "eye_left / eye_right"]);
+    assert_eq!(marks, ["eye", "nostril", "eye_left / eye_right"]);
 }
 
 /// Every piece is on its fabric, and none lies on another.

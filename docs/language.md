@@ -188,7 +188,7 @@ steps([
     work([front.top, back.top]),         # sews the hem or finish of edges in one go
     press("side", note = "toward the back"), topstitch("side"),
     sew_on(pocket, onto = front, at = (4 * cm, 9 * cm), edges = [pocket.left, pocket.bottom, pocket.right]),
-    fuse(interfacing, onto = flap_outer),
+    fuse(interfacing, onto = flap_outer), embroider("a nose", on = front, at = "nose", thread = "black thread"),
     insert(lining, into = front),        # by one piece of each. The lining stays inside out
     manual("Attach the snap 2 cm below the rim"),
 ])

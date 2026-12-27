@@ -89,6 +89,9 @@ impl<'a> Figures<'a> {
             Operation::Stack { pieces } => self.pile(pieces, true),
             Operation::Fuse { piece, onto } => self.pile(&[onto.clone(), piece.clone()], false),
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
+            Operation::Embroider { piece, at, .. } => {
+                self.dotted(piece, Point::new(at.x_mm, at.y_mm))
+            }
             _ => None,
         }
     }
@@ -704,6 +707,20 @@ impl<'a> Figures<'a> {
             text: piece.to_owned(),
             on: self.color(patch, true),
         });
+        Some(out)
+    }
+
+    /// A piece with a place on it.
+    fn dotted(&self, piece: &str, at: Point) -> Option<Vec<Part>> {
+        let number = self.table.number(piece)?;
+        let flat = Flat::from([(number, Affine::IDENTITY)]);
+        let flat = self.in_a_row(&[flat], &[]).pop()?;
+        let is_mirrored = self.table.design.pieces[piece].mirrored;
+        let way = if is_mirrored { -1.0 } else { 1.0 };
+        let place = flat[&number] * Point::new(way * at.x, at.y);
+        let mut out = Vec::new();
+        self.lay(&flat, None, None, &mut out);
+        out.push(Part::Dot(place));
         Some(out)
     }
 

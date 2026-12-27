@@ -34,7 +34,7 @@ side = panel(
         "back": curve("tail", (200 * s, 84 * s), (142 * s, 160 * s), "neck"),
         "head": curve("neck", (56 * s, 140 * s), (4 * s, 138 * s), "nose"),
     },
-    marks = {"eye": (30 * s, 104 * s)},
+    marks = {"eye": (30 * s, 104 * s), "nostril": (9 * s, 96 * s)},
 )
 left, right = piece("side_left", side), piece("side_right", side, mirrored = True)
 
@@ -63,7 +63,7 @@ seams_left = join("left", left, belly.left, front.left, back.left, gap = (10 * p
 seams_right = join("right", right, belly.right, front.right, back.right)
 
 steps(
-    look.steps +
+    look.steps + [embroider("a nostril", on = body, at = "nostril", thread = "black embroidery thread") for body in [left, right]] +
     front.left.steps + front.right.steps + back.left.steps + back.right.steps +
     [sew("back"), sew("head")] + seams_left + seams_right +
     [

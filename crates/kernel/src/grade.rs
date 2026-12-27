@@ -187,6 +187,7 @@ fn work(operation: &Operation) -> String {
         Operation::SewOn {
             piece, onto, edges, ..
         } => format!("sew {piece} on {onto} {edges:?}"),
+        Operation::Embroider { what, piece, .. } => format!("embroider {what} on {piece}"),
         other => format!("{other:?}"),
     }
 }
