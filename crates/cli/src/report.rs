@@ -12,6 +12,7 @@ use crate::describe::instructions;
 use crate::lists::{cutting_list, fabric_list, shopping_list};
 use crate::merge::words;
 use crate::range::{SizeRange, Sized};
+use crate::repeat::{Repeat, repeats};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -38,6 +39,9 @@ pub struct Report {
     /// What to buy besides the fabric.
     pub shopping_list: Vec<String>,
     pub instructions: Vec<String>,
+    /// The instructions that say again what others have said.
+    #[serde(skip)]
+    pub(crate) repeats: Vec<Repeat>,
     /// The steps that are difficult or impossible to sew on the machine, and why.
     pub handling: Vec<Handling>,
     /// The machine that the handling is for.
@@ -291,6 +295,7 @@ impl Report {
             fabric_list: range.list(|s| fabric_list(&s.design, &s.patterns)),
             shopping_list: drawn(&|s| shopping_list(&s.design)),
             instructions: drawn(&|s| instructions(&s.design)),
+            repeats: repeats(range),
             handling,
             machine: machine.name.clone(),
             slashes: (range.sizes.len() > 1).then(|| slashes(range)),
@@ -318,6 +323,7 @@ impl Report {
             fabric_list: Vec::new(),
             shopping_list: Vec::new(),
             instructions: Vec::new(),
+            repeats: Vec::new(),
         }
     }
 }

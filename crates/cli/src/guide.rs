@@ -11,6 +11,7 @@ use crate::drawing::{Anchor, Drawing, LINE, Look};
 use crate::figure::Figures;
 use crate::ink::{Sides, ZIP};
 use crate::range::SizeRange;
+use crate::repeat::{Repeat, repeats};
 use crate::report::Handling;
 use crate::style::{BoxStyle, Line, Paint, Rgb, Role};
 
@@ -49,7 +50,7 @@ impl Block {
 }
 
 /// The text of a step, broken into lines, with the ratings that are not natural below it.
-fn entry(look: &Look, number: usize, text: &str, handling: &[&Handling], width: f64) -> Entry {
+fn entry(look: &Look, number: String, text: &str, handling: &[&Handling], width: f64) -> Entry {
     let body = look.style.text.body.size;
     let note = look.style.text.note.size;
     let mut lines: Vec<TextLine> = Vec::new();
@@ -89,7 +90,7 @@ fn entry(look: &Look, number: usize, text: &str, handling: &[&Handling], width: 
     }
     let height = lines.iter().map(|l| l.drop).sum::<f64>() + 1.1 * body;
     Entry {
-        number: number.to_string(),
+        number,
         lines,
         height,
     }
@@ -166,12 +167,23 @@ pub(crate) fn pages(
     let indent = 3.1 * look.style.text.body.size;
     let figures = Figures::new(design, look, colors.clone(), FIGURE_MM).all();
     let mut blocks: Vec<Block> = Vec::new();
+    let repeats = repeats(range);
     for (i, text) in texts.iter().enumerate() {
-        let here: Vec<&Handling> = handling.iter().filter(|h| h.step == i + 1).collect();
-        let entry = entry(look, i + 1, text, &here, right - left - indent);
+        let repeat = repeats.iter().find(|r| r.steps.contains(&i));
+        if repeat.is_some_and(|r| r.steps.start != i) {
+            continue;
+        }
+        let number = repeat.map_or_else(|| (i + 1).to_string(), Repeat::numbers);
+        let again = repeat.map(|r| format!("{}.", r.text));
+        // What is difficult about a repeat stands at the steps that it repeats.
+        let is_rated_here = |h: &&Handling| repeat.is_none() && h.step == i + 1;
+        let here: Vec<&Handling> = handling.iter().filter(is_rated_here).collect();
+        let text = again.as_ref().unwrap_or(text);
+        let entry = entry(look, number, text, &here, right - left - indent);
         // Sizes can differ in their steps, and then only the texts are shown.
         let is_same = texts.len() == figures.len();
-        let figure = figures.get(i).cloned().flatten().filter(|_| is_same);
+        let is_drawn = is_same && repeat.is_none();
+        let figure = figures.get(i).cloned().flatten().filter(|_| is_drawn);
         let is_full = |b: &Block| b.height() + entry.height > size.y - 4.0 * MARGIN_MM;
         match blocks.last_mut() {
             Some(last) if figure.is_none() && !is_full(last) => last.entries.push(entry),

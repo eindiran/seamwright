@@ -18,6 +18,7 @@ mod merge;
 mod nested;
 mod pdf;
 mod range;
+mod repeat;
 mod report;
 mod room;
 mod scene;

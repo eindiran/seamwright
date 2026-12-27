@@ -28,8 +28,7 @@ Sew:
   2. Sew dart B (front.dart_r): fold front right sides together so that the two lines of the dart meet, and stitch 91 mm from the edge to the tip. Press the dart toward the center.
   3. Sew dart C (back_right.dart_center): fold back_right right sides together so that the two lines of the dart meet, and stitch 131 mm from the edge to the tip. Press the dart toward the center.
   4. Sew dart D (back_right.dart_side): fold back_right right sides together so that the two lines of the dart meet, and stitch 111 mm from the edge to the tip. Press the dart toward the center.
-  5. Sew dart E (back_left.dart_center): fold back_left right sides together so that the two lines of the dart meet, and stitch 131 mm from the edge to the tip. Press the dart toward the center.
-  6. Sew dart F (back_left.dart_side): fold back_left right sides together so that the two lines of the dart meet, and stitch 111 mm from the edge to the tip. Press the dart toward the center.
+  5 and 6. The same as steps 3 and 4, with "left" for "right" in every name, dart E for dart C, dart F for dart D.
   7. Sew seam G (center_back): back_right.center to back_left.center, right sides together, 15 mm allowance. Leave it open for the first 180 mm from the upper end of back_right.center.
   8. Sew the invisible zip into the opening of seam G (center_back), which is 180 mm long. Leave it partly open while the work still has to be turned.
   9. Sew seam H (side_right): front.side_upper_l + front.side_lower_l to back_right.side_upper + back_right.side_lower, right sides together, 15 mm allowance.

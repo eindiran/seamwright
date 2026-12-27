@@ -8,6 +8,7 @@ use rmcp::schemars::JsonSchema;
 use seamwright_model::{Diagnostic, Ease, Severity};
 use serde::Deserialize;
 
+use crate::repeat::Repeat;
 use crate::report::{Handling, Report, SizeResult};
 
 /// More findings than this are only counted. Most of them follow from the first ones.
@@ -52,6 +53,22 @@ fn write_list(f: &mut fmt::Formatter<'_>, title: &str, lines: &[String]) -> fmt:
     Ok(())
 }
 
+fn write_steps(f: &mut fmt::Formatter<'_>, steps: &[String], repeats: &[Repeat]) -> fmt::Result {
+    if !steps.is_empty() {
+        writeln!(f, "Sew:")?;
+    }
+    for (i, step) in steps.iter().enumerate() {
+        match repeats.iter().find(|r| r.steps.contains(&i)) {
+            Some(repeat) if repeat.steps.start == i => {
+                writeln!(f, "  {}. {}.", repeat.numbers(), repeat.text)?;
+            }
+            Some(_) => {}
+            None => writeln!(f, "  {}. {step}", i + 1)?,
+        }
+    }
+    Ok(())
+}
+
 impl fmt::Display for Answer<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let report = self.report;
@@ -80,7 +97,6 @@ impl fmt::Display for Answer<'_> {
             ("Fabric:", &report.fabric_list),
             ("Buy, besides the fabric:", &report.shopping_list),
             ("Cut:", &report.cutting_list),
-            ("Sew:", &report.instructions),
         ];
         let has_lists = match self.lists {
             Lists::Auto => report.ok,
@@ -94,11 +110,13 @@ impl fmt::Display for Answer<'_> {
             for (title, lines) in lists {
                 write_list(f, title, lines)?;
             }
+            write_steps(f, &report.instructions, &report.repeats)?;
         }
         if report.ok || has_lists {
             report.write_difficult(f)?;
         }
         let has_more = lists.iter().any(|(_, lines)| !lines.is_empty());
+        let has_more = has_more || !report.instructions.is_empty();
         if self.lists == Lists::Auto && !has_lists && has_more {
             writeln!(
                 f,
