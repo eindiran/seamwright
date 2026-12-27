@@ -89,6 +89,27 @@ fn fold_pleat(design: &Design, name: &str, letter: &str, seam: &Seam, is_late: b
     )
 }
 
+/// What a seam is called to a person: its title, or its name.
+pub(crate) fn told<'a>(design: &'a Design, seam: &'a str) -> &'a str {
+    let title = design.seams.get(seam).and_then(|s| s.title.as_deref());
+    title.unwrap_or(seam)
+}
+
+fn seam_label(design: &Design, letters: &BTreeMap<String, String>, seam: &str) -> String {
+    format!("seam {} ({})", letters[seam], told(design, seam))
+}
+
+/// The pieces of a layer, in the order of the seam. Its title says where on them it runs.
+fn layer_pieces(layer: &Layer) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for run in &layer.runs {
+        if !names.contains(&run.piece.as_str()) {
+            names.push(&run.piece);
+        }
+    }
+    names.join(" + ")
+}
+
 /// The edges of a layer. A long list along one piece is told by its ends.
 fn layer_name(design: &Design, layer: &Layer) -> String {
     /// More names than this are not read one by one.
@@ -116,7 +137,11 @@ fn layer_name(design: &Design, layer: &Layer) -> String {
 
 /// How the layers lie on each other.
 fn lay(design: &Design, seam: &Seam) -> String {
-    let layers: Vec<String> = seam.layers.iter().map(|l| layer_name(design, l)).collect();
+    let layer = |layer: &Layer| match seam.title {
+        Some(_) => layer_pieces(layer),
+        None => layer_name(design, layer),
+    };
+    let layers: Vec<String> = seam.layers.iter().map(layer).collect();
     let faces: Vec<Face> = seam.layers.iter().map(|l| l.face).collect();
     if let Some(HeldZip { zipper, side }) = &seam.zip {
         let side_up = |face: Face| match face {
@@ -242,7 +267,10 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
         SeamKind::Bound => format!("{width} allowance. Bind the edges of the allowance together"),
         _ => format!("{width} allowance"),
     };
-    let mut sentences = vec![format!("Sew seam {letter} ({name}): {what}, {how}")];
+    let mut sentences = vec![format!(
+        "Sew seam {letter} ({}): {what}, {how}",
+        told(design, name)
+    )];
     for LayerLength {
         layer,
         actual_mm,
@@ -406,7 +434,7 @@ pub(crate) fn rounded(value: f64) -> String {
 
 fn target(design: &Design, letters: &BTreeMap<String, String>, on: &Target) -> String {
     match on {
-        Target::Seam { seam } => format!("seam {} ({seam})", letters[seam]),
+        Target::Seam { seam } => seam_label(design, letters, seam),
         Target::Edges { edges } => edge_names(design, edges).join(" + "),
         Target::Piece { piece } => piece.clone(),
     }
@@ -564,8 +592,8 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
         Operation::Sew { seam } => sew(design, seam, &letters[seam], &design.seams[seam]),
         Operation::Close { seam } => {
             format!(
-                "Sew the opening of seam {} ({seam}) shut by hand, or close to the edge",
-                letters[seam]
+                "Sew the opening of {} shut by hand, or close to the edge",
+                seam_label(design, letters, seam)
             )
         }
         Operation::Turn { through } => format!(
@@ -593,8 +621,8 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
                 .map_or(0.0, |l| l.first_mm);
             let (from, to) = definition.opening.unwrap_or_default();
             format!(
-                "Sew the {what} into the opening of seam {} ({seam}), which is {} long. Leave it partly open while the work still has to be turned",
-                letters[seam],
+                "Sew the {what} into the opening of {}, which is {} long. Leave it partly open while the work still has to be turned",
+                seam_label(design, letters, seam),
                 rounded((to - from) * total)
             )
         }
@@ -604,8 +632,8 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
         Operation::Press {
             target: Target::Seam { seam },
         } if design.seams[seam].zip.is_some() => format!(
-            "Press seam {} ({seam}): fold the fabric and the lining away from the zip, with their wrong sides together, and keep the iron off the teeth",
-            letters[seam]
+            "Press {}: fold the fabric and the lining away from the zip, with their wrong sides together, and keep the iron off the teeth",
+            seam_label(design, letters, seam)
         ),
         Operation::Press { target: on } => format!("Press {}", target(design, letters, on)),
         Operation::Topstitch { target: on } => {

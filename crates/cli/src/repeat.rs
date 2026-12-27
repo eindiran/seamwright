@@ -8,7 +8,7 @@ use seamwright_kernel::seam_letters;
 use seamwright_model::{Design, Seam, SeamKind};
 use serde_json::Value;
 
-use crate::describe::instructions;
+use crate::describe::{instructions, told};
 use crate::range::SizeRange;
 
 /// The text of a repeat has to be this much shorter than what it stands for.
@@ -69,8 +69,8 @@ fn repeats_in(design: &Design) -> Vec<Repeat> {
                 .iter()
                 .all(|r| r.steps.end <= of || r.steps.start >= of + count);
             let names = is_told.then(|| Names::of(design, of..of + count, at..at + count))??;
-            let is_same =
-                (0..count).all(|i| names.is_same_text(&letters, &texts[of + i], &texts[at + i]));
+            let is_same = (0..count)
+                .all(|i| names.is_same_text(design, &letters, &texts[of + i], &texts[at + i]));
             let text = names.text(design, &letters, of, count);
             let whole: usize = texts[at..at + count].iter().map(String::len).sum();
             #[expect(
@@ -139,7 +139,8 @@ impl<'a> Names<'a> {
                 if old.len() != new.len() {
                     return None;
                 }
-                for (key, old) in old {
+                // The title of the right leg is another one than that of the left leg.
+                for (key, old) in old.iter().filter(|(key, _)| *key != "title") {
                     self.compare(design, key, old, new.get(key)?)?;
                 }
                 true
@@ -209,11 +210,18 @@ impl<'a> Names<'a> {
     }
 
     /// Whether two instructions say the same of different pieces, in whatever order they name them.
-    fn is_same_text(&self, letters: &BTreeMap<String, String>, old: &str, new: &str) -> bool {
+    fn is_same_text(
+        &self,
+        design: &Design,
+        letters: &BTreeMap<String, String>,
+        old: &str,
+        new: &str,
+    ) -> bool {
         let without = |text: &str, seams: &mut dyn Iterator<Item = &str>| {
             let mut text = text.to_owned();
             for seam in seams {
-                text = text.replace(&format!("{} ({seam})", letters[seam]), "");
+                let label = format!("{} ({})", letters[seam], told(design, seam));
+                text = text.replace(&label, "");
             }
             text
         };
@@ -254,7 +262,7 @@ impl<'a> Names<'a> {
                 let name = if word.is_some() {
                     String::new()
                 } else {
-                    format!(" ({new})")
+                    format!(" ({})", told(design, new))
                 };
                 let kind = kind(new);
                 format!(

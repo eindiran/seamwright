@@ -29,6 +29,7 @@ pub(crate) struct Written<'v> {
     pub allowance_mm: Option<f64>,
     pub opening: Option<(Value<'v>, Value<'v>)>,
     pub open_for: Option<String>,
+    pub title: Option<String>,
     pub caught: Vec<(Value<'v>, Value<'v>)>,
 }
 
@@ -150,6 +151,7 @@ impl Written<'_> {
             layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
             opening,
             open_for: self.open_for,
+            title: self.title,
             caught,
             zip: zip.map(|z| z.0),
         })

@@ -84,6 +84,9 @@ pub struct Seam {
     pub opening: Option<(f64, f64)>,
     /// What the opening is for when it stays, such as "the cord".
     pub open_for: Option<String>,
+    /// What a person who sews calls it, such as "the back, from the tail to the neck".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Seam {

@@ -544,6 +544,7 @@ mod tests {
             ],
             opening: None,
             open_for: None,
+            title: None,
             caught: Vec::new(),
             zip: None,
         };
@@ -679,6 +680,7 @@ mod tests {
             layers,
             opening: None,
             open_for: None,
+            title: None,
             caught: Vec::new(),
             zip: None,
         };

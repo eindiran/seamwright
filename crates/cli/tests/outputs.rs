@@ -565,6 +565,24 @@ fn a_report_has_every_size() {
     }
 }
 
+#[test]
+fn a_title_stands_for_the_names_of_edges() {
+    let text = check_rectangles(
+        r#"
+one, two = [rectangle(n, 9 * cm, 20 * cm) for n in ["one", "two"]]
+seam("around", [one.left, one.bottom, one.right], [two.right, two.bottom, two.left], allowance = 1 * cm, title = "the sides and the bottom")
+finish([one.top, two.top], "raw", allowance = 5 * mm)
+steps([sew("around"), press("around"), turn(through = one.top)])
+"#,
+    );
+    let sewn = "Sew seam A (the sides and the bottom): one to two, right sides together";
+    assert!(text.contains(sewn), "{text}");
+    assert!(
+        text.contains("Press seam A (the sides and the bottom)."),
+        "{text}"
+    );
+}
+
 /// The lists say nothing about an error. The findings and the solved values are always there.
 #[test]
 fn lists_wait_until_there_are_no_errors() {

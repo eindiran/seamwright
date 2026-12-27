@@ -162,17 +162,17 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
 - For a quilt or a pot holder, make every layer a layer of one `"bound"` seam with
   `allowance = 0 * mm`. The backing comes first and lies right side down, so its edges run the other
   way: `[back.bottom, back.left, back.top, back.right]` on `[front.bottom, front.right, ...]`
+- `title = "the back, from the tail to the neck"` is what a person calls the seam. The instructions say
+  it instead of the names of the edges
 - Notches are added by themselves: along long seams, at the ends of an opening, and where a seam
   starts, stops, or is crossed on a smooth edge
 
 Every edge of every piece needs a seam or a finish:
 
 ```python
-hem([front.top, back.top], depth = 15 * mm, folds = 2)
-finish(strap.end, "raw", allowance = 5 * mm)      # or "serged", "bound"
+hem([front.top, back.top], depth = 15 * mm, folds = 2)    # adds depth * folds outside the drawn edge
+finish(strap.end, "raw", allowance = 5 * mm)              # or "serged", "bound"
 ```
-
-A hem adds `depth * folds` of fabric outside the drawn edge, which is where the last fold ends
 up. Each edge that is not raw needs a `work()` step. Use `"raw"` with `0 * mm` for interfacing.
 
 ## Steps
