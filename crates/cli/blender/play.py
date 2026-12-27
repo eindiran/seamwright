@@ -11,6 +11,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from cloth import Cloth, neighbors
+from form import FLAT
 from poses import Indices, Mask, Points, about, carry, ease_in_out, fit, fold_between
 from stage import Frame, Line
 from work import Rows, Work
@@ -22,8 +23,6 @@ SOLID_RISE, SOLID_TURN = 0.32, -0.55
 PUSH = 0.0008
 # Seam lines that are closer than this share of the work's size lie on each other.
 CLOSE = 0.03
-# With wider gaps than this, the work cannot be spread flat.
-FLAT = 0.1
 # A piece lies with its right side up when it is off by less than this. Eased seams bend it a bit,
 # and one that is turned over is off by more than half of its size.
 LIES = 0.15
@@ -89,14 +88,10 @@ class Play:
         self.work.follow()
         if not self.shown:
             return
-        # Batting is inside, once the work is closed.
-        pieces = self.work.scene["pieces"]
-        is_filling = [
-            i < len(pieces) and pieces[i]["is_filling"] for i in range(len(self.work.parts))
-        ]
-        seen = [i for i in self.shown if not (is_filling[i] and self.stand > 0.5)] or list(
-            self.shown
-        )
+        # Batting is inside, once the work is closed or turned.
+        is_inside = self.stand > 0.5 or self.outside & set(self.shown)
+        hidden = self.fillings() if is_inside else set()
+        seen = [i for i in self.shown if i not in hidden] or list(self.shown)
         lines = [
             line
             for part in seen
@@ -118,6 +113,13 @@ class Play:
                 [band for part in seen for band in self.bands.get(part, [])],
             )
         )
+
+    def fillings(self) -> set[int]:
+        """
+        Batting and the like, which nobody sees in the end.
+        """
+        pieces = self.work.scene["pieces"]
+        return {i for i, piece in enumerate(pieces) if piece["is_filling"]}
 
     def wait(self, frames: int) -> None:
         """
@@ -425,9 +427,11 @@ class Play:
 
     def sides_seen(self) -> dict[int, tuple[float, float]]:
         """
-        How much of the right side and of the wrong side of each part is seen from around the work.
+        How much of the right side and of the wrong side of each part is seen from around the work,
+        or from above when it lies on the table.
         """
-        work, parts = self.work, self.shown
+        work = self.work
+        parts = [i for i in self.shown if i not in self.fillings()]
         faces, owner = (
             work.faces_of(parts),
             np.repeat(parts, [len(work.parts[i].faces) for i in parts]),
@@ -437,8 +441,9 @@ class Play:
         cloth = BVHTree.FromPolygons(work.at.tolist(), faces.tolist())
         size, seen = work.size(parts), {part: np.zeros(2) for part in parts}
         some = np.unique(np.linspace(0, len(faces) - 1, min(len(faces), 1500)).astype(int))
-        for turn in np.linspace(0, 2 * math.pi, 12, endpoint=False):
-            way = np.array([math.sin(turn), 0.25, math.cos(turn)])
+        turns = np.linspace(0, 2 * math.pi, 12, endpoint=False)
+        ways = [np.array([math.sin(turn), 0.25, math.cos(turn)]) for turn in turns]
+        for way in ways if self.stand > 0.5 else [np.array([0.0, 0.0, 1.0])]:
             facing = cross[some] @ way
             for face, much in zip(some.tolist(), facing.tolist(), strict=True):
                 start = Vector(middle[face] + 1e-3 * size * way)

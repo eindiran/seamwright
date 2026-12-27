@@ -73,20 +73,23 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
     }
 }
 
-/// A round base in a bag with a lining, and limbs that are sewn onto a stuffed bear by hand. The scripts
-/// themselves say when the lining is outside, or when a limb is not seen in the end.
+/// A round base in a bag with a lining, limbs that are sewn onto a stuffed bear by hand, and a mat that is
+/// turned and lies flat. The scripts themselves say when a wrong side is outside, or when a limb is not
+/// seen in the end.
 #[test]
-fn round_bags_and_bears_are_whole_in_the_end() {
+fn bags_bears_and_mats_are_whole_in_the_end() {
     if blender().is_none() {
         return;
     }
-    for name in ["round_bag", "bear"] {
+    for name in ["round_bag", "bear", "place_mat"] {
         let directory = tempfile::tempdir().expect("a directory");
         let design = format!("crates/cli/tests/{name}.star");
         let out = film_of(&design, &[], directory.path());
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{name}: {said}");
         assert!(!said.contains("may be wrong"), "{name}: {said}");
+        let stands = directory.path().join("side.png").is_file();
+        assert_eq!(stands, name != "place_mat", "{name}");
     }
 }
 

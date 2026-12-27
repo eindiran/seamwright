@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloth import vertex_normals
-from form import blown_up, is_closed, is_pleated, outer, surface
+from form import blown_up, flat_form, is_closed, is_pleated, outer, surface
 from play import Play, Way
 from poses import Indices, Points, about, carry, ease_in_out, fit_space, loop, through
 from work import Rows, Work
@@ -61,6 +61,8 @@ class Body:
     mouth: Points | None = None
     # What is wrong with its form.
     doubt: str | None = None
+    # Two sheets on each other, which lie on the table.
+    is_flat: bool = False
 
     def whole(self) -> list[int]:
         """
@@ -101,12 +103,14 @@ class Bodies(Play):
         if part not in self._bodies:
             work = self.work
             parts = surface(work, part)
-            is_one = self.is_stuffed(parts) or (
-                len(parts) > 1
-                and not is_pleated(work, parts)
-                and (self._which == ALL or (self._which == CLOSED and is_closed(work, parts)))
+            is_piece, is_plain = not work.parts[part].kind, not is_pleated(work, parts)
+            is_shut = is_piece and is_plain and is_closed(work, parts)
+            flat = flat_form(work, parts) if is_shut and not self.is_stuffed(parts) else None
+            is_form = len(parts) > 1 and (
+                (is_plain and self._which == ALL) or (is_shut and self._which == CLOSED)
             )
-            found = self._body(parts) if is_one and not work.parts[part].kind else None
+            is_one = self.is_stuffed(parts) or flat is not None or is_form
+            found = self._body(parts, flat) if is_one and is_piece else None
             for each in parts:
                 self._bodies[each] = found
         return self._bodies[part]
@@ -123,21 +127,22 @@ class Bodies(Play):
         """
         return [part for part in body.whole() if part in self.shown]
 
-    def _body(self, parts: list[int]) -> Body:
+    def _body(self, parts: list[int], flat: tuple[Points, list[int]] | None) -> Body:
         work = self.work
         points = work.points_of(parts)
-        full = blown_up(work, parts)
+        full, above = flat or (blown_up(work, parts), parts)
         index = np.full(len(work.at), -1)
         index[points] = np.arange(len(points))
         sizes = {i: np.ptp(work.rest[work.parts[i].points], axis=0).prod() for i in parts}
         large = [i for i in parts if sizes[i] > 0.8 * max(sizes.values())]
-        first = max(large, key=lambda i: ("front" in work.parts[i].name, sizes[i]))
+        first = max(large, key=lambda i: ("front" in work.parts[i].name, i in above, sizes[i]))
         mine = work.parts[first].points
-        flat = np.column_stack([work.rest[mine], np.zeros(len(mine))])
-        full = fit_space(full[index[mine]], flat).of(full)
+        if len(parts) > 1 or not flat:
+            drawn = np.column_stack([work.rest[mine], np.zeros(len(mine))])
+            full = fit_space(full[index[mine]], drawn).of(full)
         full -= (full.min(axis=0) + full.max(axis=0)) / 2
         normal = vertex_normals(full, index[work.faces_of(parts)])
-        up = self._up_of(parts, full, normal, index)
+        up = None if flat else self._up_of(parts, full, normal, index)
         if up is not None:
             # The largest piece is in front, and what is on top is up.
             ahead = normal[index[mine]].mean(axis=0)
@@ -146,7 +151,7 @@ class Bodies(Play):
             full = full @ np.column_stack([np.cross(up, ahead), up, ahead])
             full -= (full.min(axis=0) + full.max(axis=0)) / 2
         thin = np.linalg.eigh(np.cov(full.T))[1][:, 0]
-        body = Body(parts, points, full, thin)
+        body = Body(parts, points, full, thin, is_flat=flat is not None)
         # Its cloth is looked at once, as it is when it is full.
         before = work.at.copy()
         work.at[points] = full
@@ -220,6 +225,8 @@ class Bodies(Play):
             whole -= 2 * np.outer(whole @ body.thin, body.thin)
             normal -= 2 * np.outer(normal @ body.thin, body.thin)
         at[body.points] = whole[body.points]
+        if body.is_flat:
+            normal = _outward(work, body.parts, at, normal)
         # Seen from outside, the two sides of a seam have one direction.
         both = np.concatenate([outer(work, seam) for seam in work.scene["seams"]])
         both = both[np.isin(both, body.points).all(axis=1)]
@@ -237,6 +244,9 @@ class Bodies(Play):
             is_strip = len(hung.parts) == 1
             place = _strip if is_strip else _limb
             line, toward = at[hung.seam], way[hung.seam]
+            if body.is_flat and len(toward) > 3:
+                # At its ends the seam meets a corner, which points another way.
+                toward[[0, -1]] = toward[[1, -2]]
             if not body.is_out and not is_strip:
                 # There is most room for it in the middle.
                 toward = whole[body.points].mean(axis=0) - line.mean(axis=0) + 0 * toward
@@ -250,7 +260,7 @@ class Bodies(Play):
         whole = goal[self.work.points_of([p for p in self.present(body) if p in body.parts])]
         middle = (whole.min(axis=0) + whole.max(axis=0)) / 2
         out = goal - middle
-        if points is None:
+        if points is None or body.is_flat:
             return out
         long = np.linalg.eigh(np.cov(whole.T))[1][:, 2]
         way = out[points].mean(axis=0)
@@ -287,8 +297,9 @@ class Bodies(Play):
         parts = self.present(body)
         goal, mine = self._seen(body, self.pose(body), points), self.work.points_of(parts)
         off = np.abs(goal[mine] - self.work.at[mine]).max()
-        if off > 1e-3 * self.work.size(parts) or self.stand < 1.0:
-            self.go_as_one(parts, goal, frames, stand=1.0)
+        stand = 0.0 if body.is_flat else 1.0
+        if off > 1e-3 * self.work.size(parts) or self.stand != stand:
+            self.go_as_one(parts, goal, frames, stand=stand)
         if abs(self.turn - self.home) > 1e-6:
             self.move({}, 8, turn=self.home)
 
@@ -303,8 +314,9 @@ class Bodies(Play):
 
     def _take(self, body: Body, group: list[int]) -> None:
         body.here.update(set(group) & set(body.parts))
-        self.solid.update(group)
         self.tube.update(group)
+        if not body.is_flat:
+            self.solid.update(group)
 
     def _hang(self, body: Body, seam: str) -> None:
         """
@@ -340,8 +352,9 @@ class Bodies(Play):
     def _add(self, body: Body, parts: list[int], mine: Indices, seam: Indices) -> None:
         shape = self.work.at[self.work.points_of(parts)].copy()
         body.hung.append(Hung(parts, mine, seam, shape))
-        self.solid.update(parts)
         self.tube.update(parts)
+        if not body.is_flat:
+            self.solid.update(parts)
 
     def face(self, points: Indices) -> None:
         """
@@ -523,6 +536,19 @@ class Bodies(Play):
         """
         cuts = np.flatnonzero(np.diff(self.work.owner[points])) + 1
         return [run for run in np.split(points, cuts) if len(run) > 1]
+
+
+def _outward(work: Work, parts: list[int], at: Points, normal: Points) -> Points:
+    """
+    For the edges of flat work the way away from it in its plane, and for the rest the normal.
+    """
+    out = normal.copy()
+    for part in parts:
+        ring = work.parts[part].ring
+        along = at[np.roll(ring, -1)] - at[np.roll(ring, 1)]
+        away = np.cross(along, np.sign(normal[ring]) * (0.0, 0.0, 1.0))
+        out[ring] = away / np.maximum(np.linalg.norm(away, axis=1), 1e-12)[:, None]
+    return out
 
 
 def _limb(work: Work, hung: Hung, line: Points, way: Points) -> Points:

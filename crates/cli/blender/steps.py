@@ -8,7 +8,8 @@ from collections.abc import Callable
 import numpy as np
 
 from bodies import CLOSED, Bodies
-from play import CLOSE, FINISHED, FLAT, Way, blend, slide
+from form import FLAT, surface
+from play import CLOSE, FINISHED, Way, blend, slide
 from poses import (
     Indices,
     Points,
@@ -29,6 +30,8 @@ from work import MM, Rider, Rows, Work
 GONE = 2.0
 # From outside, finished work that was turned shows less of its wrong side than this.
 WRONG_SIDE = 0.2
+# On the table, one side of it is seen. A band that is folded over by hand may still lie open.
+FLAT_WRONG_SIDE = 0.5
 
 
 class Steps(Bodies):
@@ -120,11 +123,12 @@ class Steps(Bodies):
         """
         found = self.doubt()
         kinds = {step["operation"]["type"] for step in self.work.scene["steps"]}
-        if found or self.stand < 0.5 or "turn" not in kinds:
+        if found or "turn" not in kinds:
             return found
         seen = self.sides_seen()
         right, wrong = (sum(sides[i] for sides in seen.values()) for i in (0, 1))
-        if wrong > WRONG_SIDE * (right + wrong):
+        most = WRONG_SIDE if self.stand > 0.5 else FLAT_WRONG_SIDE
+        if wrong > most * (right + wrong):
             return f"{100 * wrong / (right + wrong):.0f} percent of what is seen is a wrong side"
         body = self.body_shown()
         for part, sides in seen.items():
@@ -975,7 +979,8 @@ class Steps(Bodies):
         body = self.body_of(int(work.owner[line[0, 0]]))
         if body:
             self._run([line[:, 0]], 20)
-            self.waiting = None if self.is_stuffed(body.parts) else self._halves(seam, group)
+            is_whole = body.is_flat or self.is_stuffed(body.parts)
+            self.waiting = None if is_whole else self._halves(seam, group)
             return
         self.simulate(group, 12, pressure=0.6)
         self._run([line[:, 0]], 20)
@@ -987,8 +992,10 @@ class Steps(Bodies):
         have another fabric than the rest then.
         """
         work = self.work
-        fabric = work.parts[int(work.owner[work.rows(seam).points[0, 0]])].fabric
-        pieces = [part for part in group if not work.parts[part].kind]
+        first = int(work.owner[work.rows(seam).points[0, 0]])
+        fabric = work.parts[first].fabric
+        whole = surface(work, first)
+        pieces = [part for part in group if part in whole]
         inner = [part for part in pieces if work.parts[part].fabric == fabric]
         if len(inner) == len(pieces):
             return None
@@ -1200,64 +1207,126 @@ class Steps(Bodies):
 
     # Layers and the rest.
 
-    def _stack(self, operation: dict) -> None:
-        self._pile([self.work.number[name] for name in operation["pieces"]])
+    def _stack(self, _operation: dict) -> None:
+        self._pile()
 
-    def _fuse(self, operation: dict) -> None:
-        self._pile([self.work.number[operation[k]] for k in ("onto", "piece")])
+    def _fuse(self, _operation: dict) -> None:
+        self._pile()
 
-    def _pile(self, parts: list[int]) -> None:
+    def _pile(self) -> None:
         """
-        Lay pieces on each other, by a seam that they share later or by their middles.
+        Lay pieces on each other, each with the side up that the instructions name. What no seam
+        holds moves along with the piece that it lies on from then on.
         """
         work = self.work
-        self.enter([work.group(parts[0])])
-        for part in parts[1:]:
-            group = work.group(part)
-            if parts[0] in group:
+        layers = work.scene["steps"][self.step]["layers"]
+        numbers = [work.number[layer["piece"]] for layer in layers]
+        held = [i for i, layer in enumerate(layers) if layer["side"]]
+        if not held:
+            self.enter([[number] for number in numbers])
+            self.picture()
+            return
+        first = numbers[held[0]]
+        gap = max(0.0012, 0.005 * work.size(work.group(first)))
+        goal = self._piled(layers, numbers, held, gap)
+        riders = self._laid_in(layers, numbers, held, gap)
+        for rider in riders.values():
+            goal[rider.points] = rider.place(goal)
+        base = work.group(first)
+        self.shown = [part for part in self.shown if part in base]
+        if self.shown:
+            self.go(base, goal, 14)
+        for i, number in enumerate(numbers):
+            group = [number] if i in riders else work.group(number)
+            new = [part for part in group if part not in self.shown]
+            if not new:
                 continue
-            points = work.points_of(group)
-            goal = work.at.copy()
-            shared = self._shared(parts[0], part)
-            if shared is None:
-                lay = fit_space(
-                    work.at[points],
-                    work.at[points]
-                    - work.at[points].mean(axis=0)
-                    + work.at[work.parts[parts[0]].points].mean(axis=0),
-                )
-            else:
-                (a, b), is_same = shared
-                lay, _ = fit(work.at[b], work.at[a], flip=not is_same)
-            goal[points] = lay.of(work.at[points])
-            goal[points, 2] += (
-                work.at[work.points_of(self.shown)][:, 2].max() - goal[points, 2].min() + self.gap()
-            )
-            self.shown += group
-            off = np.array([0.7, 0.0, 0.2]) * work.size(self.shown)
+            # What goes below something slides in on the table.
+            is_below = bool(self.shown) and i < held[0]
+            off = np.array([0.7, 0.0, 0.0 if is_below else 0.2]) * work.size(base)
+            points = work.points_of(new)
             work.at[points] = goal[points]
-            ways = {p: slide(work.at[work.parts[p].points].copy(), off) for p in group}
+            self.shown += new
+            ways = {p: slide(goal[work.parts[p].points].copy(), off) for p in new}
             self.move(ways, 18)
-            below = work.parts[parts[0]].points
-            for mine in work.parts[part].ring[::6].tolist():
+        work.riders += riders.values()
+        for i in held[1:]:
+            below = work.parts[first].points
+            for mine in work.parts[numbers[i]].ring[::6].tolist():
                 away = np.linalg.norm((work.at[below] - work.at[mine])[:, :2], axis=1)
                 work.held.append((mine, int(below[int(np.argmin(away))])))
-        self.fixed.update(work.group(parts[0]))
+            self.fixed.update(work.group(first))
         self.picture()
 
-    def _shared(self, first: int, second: int) -> tuple[tuple[Indices, Indices], bool] | None:
+    def _piled(self, layers: list[dict], numbers: list[int], held: list[int], gap: float) -> Points:
         """
-        The points of a seam that holds two parts, and whether their right sides face the same way.
+        Where the pieces of a pile are that a seam holds: on each other by a seam that they share
+        later, or by their middles.
+        """
+        work = self.work
+        first = numbers[held[0]]
+        base = work.points_of(work.group(first))
+        goal, _ = self.laid(work.group(first), right_side_up=layers[held[0]]["side"] == "up")
+        goal[base] -= _middle_of(goal[base]) * (1, 1, 0)
+        goal[base, 2] += held[0] * gap - goal[base, 2].min()
+        for i in held[1:]:
+            group = work.group(numbers[i])
+            if first in group:
+                continue
+            mine = work.points_of(group)
+            shared = self._shared(first, numbers[i])
+            if shared is None:
+                flat, _ = self.laid(group, right_side_up=layers[i]["side"] == "up")
+                here, there = (work.parts[k].points for k in (numbers[i], first))
+                goal[mine] = flat[mine] + _middle_of(goal[there]) - _middle_of(flat[here])
+            else:
+                a, b = shared
+                is_up = self._up(work.at, int(b[len(b) // 2]))
+                lay, _ = fit(work.at[b], goal[a], flip=is_up != (layers[i]["side"] == "up"))
+                goal[mine] = lay.of(work.at[mine])
+            goal[mine, 2] += i * gap - goal[mine, 2].min()
+        return goal
+
+    def _laid_in(
+        self, layers: list[dict], numbers: list[int], held: list[int], gap: float
+    ) -> dict[int, Rider]:
+        """
+        How the loose layers of a pile lie on the pieces that hold them.
+        """
+        out = {}
+        for i, layer in enumerate(layers):
+            if layer["on"]:
+                name, ring = layer["on"]
+                below = next(k for k in held if layers[k]["piece"] == name)
+                up = 1.0 if layers[below]["side"] == "up" else -1.0
+                out[i] = self._lain(numbers[i], numbers[below], ring)
+                out[i].above = (i - below) * gap * up
+        return out
+
+    def _lain(self, part: int, host: int, ring: list[dict]) -> Rider:
+        """
+        A piece on another one, where its outline lies there.
+        """
+        work = self.work
+        there = np.array([(p["x_mm"], p["y_mm"], 0.0) for p in ring]) * MM
+        mine, own = (
+            np.column_stack([work.rest[points], np.zeros(len(points))])
+            for points in (work.parts[part].points, work.parts[part].ring)
+        )
+        lay, _ = min((fit(own, there, flip=flip) for flip in (False, True)), key=lambda f: f[1])
+        rider = work.on(host, lay.of(mine)[:, :2])
+        rider.points = work.parts[part].points
+        return rider
+
+    def _shared(self, first: int, second: int) -> tuple[Indices, Indices] | None:
+        """
+        The points of a seam that holds two parts.
         """
         for name in self.work.scene["seams"]:
             rows = self.work.rows(name)
             owner = self.work.owner[rows.points]
             if (owner == first).any() and (owner == second).any():
-                a, b = _facing(rows.points, owner == first, owner == second)
-                flips = [
-                    rows.flips[int(np.argmax((owner == p).any(axis=0)))] for p in (first, second)
-                ]
-                return (a, b), flips[0] == flips[1]
+                return _facing(rows.points, owner == first, owner == second)
         return None
 
     def _press(self, operation: dict) -> None:
@@ -1341,6 +1410,10 @@ def _held(points: Indices, held: Indices) -> list[Indices]:
     cuts = np.flatnonzero(np.diff(held.astype(int))) + 1
     pieces, flags = np.split(points, cuts), np.split(held, cuts)
     return [p for p, f in zip(pieces, flags, strict=True) if f[0]]
+
+
+def _middle_of(points: Points) -> Points:
+    return (points.min(axis=0) + points.max(axis=0)) / 2
 
 
 def _unit(way: Points) -> Points:

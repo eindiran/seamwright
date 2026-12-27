@@ -190,15 +190,18 @@ def _ring(points: list[tuple[float, float]], name: str, fabric: str = "cotton") 
     }
 
 
-def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
+SIDE, PARTS = 100.0, 10
+
+
+def _squares(more: list[dict], middle: list[list[list[int]]], steps: list[dict]) -> Work:
     """
-    A small cushion with a strip in its upper seam: the strip is inside until the cushion is turned.
+    Two squares of which one lies on the other. The upper seam also holds a third piece, by those of
+    its points that lie between each two others, and the seam around the rest has an opening.
     """
-    side, high, n = 100.0, 20.0, 10
+    side, n = SIDE, PARTS
     way = [side * i / n for i in range(n)]
     square = [(x, 0.0) for x in way] + [(side, y) for y in way]
     square += [(side - x, side) for x in way] + [(0.0, side - y) for y in way]
-    strip = [(x, 0.0) for x in [*way, side]] + [(side - x, high) for x in [*way, side]]
     # The back lies on the front with its left and right exchanged.
     back = [square.index((side - x, y)) for x, y in square]
     around = [*range(3 * n, 4 * n), *range(2 * n + 1)]
@@ -210,23 +213,38 @@ def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
         plain = {"kind": "plain", "caught": [], "zip": None}
         return {**plain, "places": places, "at": at, "opening": opening, "layers": layers}
 
+    held = middle or [[] for _ in top]
     seams = {
-        "top": seam([[[0, i], [2, k], [1, back[i]]] for k, i in enumerate(top)], None, faces),
+        "top": seam([[[0, i], *held[k], [1, back[i]]] for k, i in enumerate(top)], None, faces),
         "around": seam([[[0, i], [1, back[i]]] for i in around], [0.4, 0.6], faces),
     }
-    seams["top"]["layers"] = [faces[0], *faces]
-    through = {"on": "seam", "seam": "around"}
+    if middle:
+        seams["top"]["layers"] = [faces[0], *faces]
+    pieces = [_ring(square, "front"), _ring(square, "back"), *more]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    steps = [{"lies": None, "layers": [], **step} for step in steps]
+    return Work({**scene, "steps": steps, "on_top": []})
+
+
+THROUGH = {"on": "seam", "seam": "around"}
+
+
+def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
+    """
+    A small cushion with a strip in its upper seam: the strip is inside until the cushion is turned.
+    """
+    high = 20.0
+    way = np.linspace(0, SIDE, PARTS + 1).tolist()
+    strip = [(x, 0.0) for x in way] + [(SIDE - x, high) for x in way]
     operations = [
         {"type": "sew", "seam": "top"},
         {"type": "sew", "seam": "around"},
-        {"type": "turn", "through": through},
-        {"type": "stuff", "through": through},
+        {"type": "turn", "through": THROUGH},
+        {"type": "stuff", "through": THROUGH},
         {"type": "close", "seam": "around"},
     ]
-    pieces = [_ring(square, "front"), _ring(square, "back"), _ring(strip, "spikes")]
-    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
-    steps = [{"operation": operation, "lies": None} for operation in operations]
-    work = Work({**scene, "steps": steps, "on_top": []})
+    middle = [[[2, k]] for k in range(PARTS + 1)]
+    work = _squares([_ring(strip, "spikes")], middle, [{"operation": o} for o in operations])
     played = Steps(work)
     played.play()
     assert played.missed == []
@@ -240,10 +258,46 @@ def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
     assert outside[held][:, 1].max() > outside[body][:, 1].max() + 0.8 * high * MM
     faces = work.faces_of([0, 1])
     assert np.isclose(volume(outside, faces), -volume(inside, faces))
-    assert volume(outside, faces) > 0.1 * (side * MM) ** 3
+    assert volume(outside, faces) > 0.1 * (SIDE * MM) ** 3
     # The finished work has the strip on top. The third direction is up in a picture.
     last = played.frames[played.pictures[-1]].at
     assert last[held][:, 2].max() > last[body][:, 2].max()
+
+
+def test_a_mat_lies_flat_with_its_batting_inside() -> None:
+    """
+    Its front is above in the end, with the right side up, and the batting between both squares.
+    """
+    square = [(0.0, 0.0), (SIDE, 0.0), (SIDE, SIDE), (0.0, SIDE)]
+    pad = _ring(square, "pad") | {"is_filling": True}
+    ring = [{"x_mm": x, "y_mm": y} for x, y in square]
+    layers = [
+        {"piece": "pad", "side": None, "on": ["front", ring]},
+        {"piece": "front", "side": "up", "on": None},
+    ]
+    steps = [
+        {"operation": {"type": "stack"}, "layers": layers},
+        {"operation": {"type": "sew", "seam": "top"}},
+        {"operation": {"type": "sew", "seam": "around"}},
+        {"operation": {"type": "turn", "through": THROUGH}},
+        {"operation": {"type": "close", "seam": "around"}},
+    ]
+    work = _squares([pad], [], steps)
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    assert played.stand == 0.0
+    # Nothing but the turning lifts it off the table.
+    for step in (-1, 0, 4):
+        assert np.ptp(played.frames[played.pictures[step]].at[:, 2]) < 0.05 * SIDE * MM
+    front, back, inner = (work.at[work.parts[i].points] for i in range(3))
+    middle = [np.median(part[:, 2]) for part in (back, inner, front)]
+    assert middle == sorted(middle) and middle[0] < middle[1] < middle[2]
+    a, b, c = (work.at[work.parts[0].faces[:, i]] for i in range(3))
+    assert (np.cross(b - a, c - a)[:, 2] > 0).all()
+    assert np.allclose(np.ptp(front[:, :2], axis=0), SIDE * MM, rtol=0.02)
+    # The batting is not seen any more.
+    assert played.frames[-1].shown == [0, 1]
 
 
 def test_a_step_whose_cloth_has_no_place_is_undone_and_reported() -> None:
