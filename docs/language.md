@@ -39,7 +39,7 @@ canvas = material(
     construction = "woven",             # or knit, nonwoven, leather
     origin = assumed_from("typical 10 oz canvas"),
     usable_width = sourced(145 * cm, given_by("shop listing")),
-    mass = 340 * gsm, thickness = 0.6 * mm,
+    mass = 340 * gsm, thickness = 0.6 * mm, one_way = False,   # True for a pile or a print that has an up
     color = "#2e5d8a",                  # of its right side, for drawings and the film
     shrinkage = (3 * pct, 2 * pct),     # along the grain, across it
     stretch = (0 * pct, 5 * pct),       # the same way

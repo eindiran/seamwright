@@ -1,4 +1,4 @@
-//! How much fabric the pieces take, from a simple layout in rows.
+//! Where the pieces lie on the fabric, in simple rows, and how much of it they take.
 
 use std::collections::BTreeMap;
 
@@ -38,42 +38,61 @@ pub fn rows(sizes: &[Vec2], width: f64, gap: f64) -> Rows {
     }
 }
 
-/// The fabric that a design takes of one material.
+/// One piece on the fabric.
 #[derive(Debug, Clone, PartialEq)]
-pub struct FabricNeed {
-    pub material: String,
-    pub width_mm: f64,
-    /// With what the fabric loses when it is washed before cutting.
-    pub length_mm: f64,
+pub struct Lain {
+    /// The place of its pattern in the list of patterns.
+    pub pattern: usize,
+    pub is_turned_over: bool,
+    /// Its cut line, unfolded. The fabric starts at (0, 0), x runs across it, and y along it.
+    pub cut_line: Vec<Point>,
 }
 
-/// The length to buy of every material whose width is known. The pieces lie side by side with
-/// their grain along the fabric, as an unfolded layer. A tighter layout may take less.
+/// The pieces of one material side by side, with their grain along the fabric and the same way up, as
+/// on one layer with its right side up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FabricLayout {
+    pub material: String,
+    /// The usable width to buy.
+    pub width_mm: f64,
+    /// What is left of the width when the fabric is washed before cutting, and the length then.
+    pub washed_mm: Vec2,
+    /// The length to buy, with what the fabric loses in the wash.
+    pub length_mm: f64,
+    pub pieces: Vec<Lain>,
+}
+
+/// A layout in rows for every material whose width is known. A tighter one may take less.
 #[must_use]
-pub fn fabric_needs(design: &Design, patterns: &[CutPattern]) -> Vec<FabricNeed> {
+pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLayout> {
     /// Between pieces, for the scissors.
     const GAP_MM: f64 = 5.0;
     let mut shapes: BTreeMap<&str, Vec<Shape>> = BTreeMap::new();
-    for pattern in patterns {
-        let size = Vec2::new(pattern.fabric_width_mm(), pattern.size_mm().1);
-        let next_mm = if pattern.fold.is_some() {
-            size.x
-        } else {
-            widest_row(&pattern.cut_line)
-        };
-        let all = shapes.entry(&pattern.material).or_default();
-        let is_alike =
-            |s: &&mut Shape| (s.size - size).hypot() < 1.0 && (s.next_mm - next_mm).abs() < 1.0;
-        match all.iter_mut().find(is_alike) {
-            Some(shape) => shape.count += pattern.pieces.len(),
-            None => all.push(Shape {
-                size,
-                next_mm,
-                count: pattern.pieces.len(),
-            }),
+    for (i, pattern) in patterns.iter().enumerate() {
+        for is_turned_over in [false, true] {
+            let turned = pattern.mirrored;
+            let count = if is_turned_over {
+                turned
+            } else {
+                pattern.pieces.len() - turned
+            };
+            if count == 0 {
+                continue;
+            }
+            let shape = Shape::new(pattern, is_turned_over);
+            let pieces = std::iter::repeat_n((i, is_turned_over), count);
+            let all = shapes.entry(&pattern.material).or_default();
+            // Strips on the bias lie close together also when each has a pattern of its own.
+            match all.iter_mut().find(|known| known.is_alike(&shape)) {
+                Some(known) => known.pieces.extend(pieces),
+                None => all.push(Shape {
+                    pieces: pieces.collect(),
+                    ..shape
+                }),
+            }
         }
     }
-    let need = |(name, shapes): (&str, Vec<Shape>)| {
+    let layout = |(name, shapes): (&str, Vec<Shape>)| {
         let material = &design.materials[name];
         let width_mm = material.usable_width_mm.as_ref()?.value;
         let shrinkage = material
@@ -81,43 +100,105 @@ pub fn fabric_needs(design: &Design, patterns: &[CutPattern]) -> Vec<FabricNeed>
             .as_ref()
             .map_or((0.0, 0.0), |s| (s.value.warp, s.value.weft));
         let washed = width_mm * (1.0 - shrinkage.1);
-        let sizes: Vec<Vec2> = shapes
+        let boxes: Vec<_> = shapes
             .iter()
-            .flat_map(|s| s.side_by_side(washed, GAP_MM))
+            .flat_map(|s| {
+                let boxes = s.side_by_side(washed, GAP_MM).into_iter();
+                boxes.map(move |(inside, size)| (s, inside, size))
+            })
             .collect();
-        let length = rows(&sizes, washed, GAP_MM).size.y;
-        Some(FabricNeed {
+        let sizes: Vec<Vec2> = boxes.iter().map(|b| b.2).collect();
+        let rows = rows(&sizes, washed, GAP_MM);
+        let length = rows.size.y;
+        let mut pieces = Vec::new();
+        for ((shape, inside, size), corner) in boxes.iter().zip(&rows.corners) {
+            let low = Vec2::new(corner.x, length - corner.y - size.y);
+            let mut by = low;
+            for (pattern, is_turned_over) in *inside {
+                pieces.push(Lain {
+                    pattern: *pattern,
+                    is_turned_over: *is_turned_over,
+                    cut_line: shape.cut_line.iter().map(|p| *p + by).collect(),
+                });
+                by.x += shape.next_mm + GAP_MM;
+            }
+        }
+        Some(FabricLayout {
             material: name.to_owned(),
             width_mm,
+            washed_mm: Vec2::new(washed, length),
             length_mm: length / (1.0 - shrinkage.0).max(0.1),
+            pieces,
         })
     };
-    shapes.into_iter().filter_map(need).collect()
+    shapes.into_iter().filter_map(layout).collect()
 }
 
-/// Pieces of one shape.
+/// Pieces with the same outline that lie the same way.
 struct Shape {
+    /// The pattern of each, and whether it is turned over.
+    pieces: Vec<(usize, bool)>,
+    /// Unfolded, with its lowest corner at (0, 0).
+    cut_line: Vec<Point>,
     size: Vec2,
     /// How far the next one has to be moved to the side to lie clear of this one. It is less than
     /// the width for a strip on the bias.
     next_mm: f64,
-    count: usize,
 }
 
 impl Shape {
-    /// The boxes that the pieces take when they are moved as close together as possible.
-    fn side_by_side(&self, width: f64, gap: f64) -> Vec<Vec2> {
-        let step = self.next_mm + gap;
-        let mut out: Vec<Vec2> = Vec::new();
-        for _ in 0..self.count {
-            match out.last_mut() {
-                Some(last) if self.next_mm < 0.8 * self.size.x && last.x + step <= width => {
-                    last.x += step;
-                }
-                _ => out.push(self.size),
-            }
+    /// Without any pieces yet.
+    fn new(cut: &CutPattern, is_turned_over: bool) -> Self {
+        let mut cut_line = cut.cut_line.clone();
+        if let Some([fold, _]) = cut.fold {
+            // The line starts and ends on the fold.
+            let other = cut.cut_line.iter().rev();
+            cut_line.extend(other.map(|p| Point::new(2.0 * fold.x - p.x, p.y)));
         }
-        out
+        if is_turned_over {
+            cut_line = cut_line
+                .iter()
+                .rev()
+                .map(|p| Point::new(-p.x, p.y))
+                .collect();
+        }
+        let (low, high) = bounds(&cut_line);
+        for p in &mut cut_line {
+            *p -= low.to_vec2();
+        }
+        Self {
+            pieces: Vec::new(),
+            size: high - low,
+            next_mm: widest_row(&cut_line),
+            cut_line,
+        }
+    }
+
+    fn is_alike(&self, other: &Self) -> bool {
+        let mut points = self.cut_line.iter().zip(&other.cut_line);
+        self.cut_line.len() == other.cut_line.len() && points.all(|(a, b)| a.distance(*b) < 0.5)
+    }
+
+    /// The boxes that the pieces take when they are moved as close together as possible, with those that
+    /// are in each.
+    fn side_by_side(&self, width: f64, gap: f64) -> Vec<(&[(usize, bool)], Vec2)> {
+        let step = self.next_mm + gap;
+        let is_slanted = self.next_mm < 0.8 * self.size.x;
+        let in_one = if is_slanted {
+            let mut across = self.size.x;
+            let is_inside = |_: &usize| {
+                across += step;
+                across <= width
+            };
+            1 + (1..self.pieces.len()).take_while(is_inside).count()
+        } else {
+            1
+        };
+        let boxes = self.pieces.chunks(in_one).map(|pieces| {
+            let more = std::iter::repeat_n(step, pieces.len() - 1).sum::<f64>();
+            (pieces, self.size + Vec2::new(more, 0.0))
+        });
+        boxes.collect()
     }
 }
 

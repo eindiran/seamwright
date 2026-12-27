@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use seamwright_kernel::{
-    CutPattern, bought, fabric_needs, finished_length_mm, layer_lengths, stuffed_volume_mm3,
+    CutPattern, bought, fabric_layouts, finished_length_mm, layer_lengths, stuffed_volume_mm3,
     zip_length_mm,
 };
 use seamwright_model::{
@@ -86,7 +86,7 @@ fn centimeters(mm: f64) -> String {
 /// How much of each fabric to buy, and what to know before cutting it.
 #[must_use]
 pub fn fabric_list(design: &Design, patterns: &[CutPattern]) -> Vec<String> {
-    let needs = fabric_needs(design, patterns);
+    let needs = fabric_layouts(design, patterns);
     let mut out = Vec::new();
     // Writing to a String cannot fail.
     for (name, material) in &design.materials {
@@ -119,6 +119,9 @@ pub fn fabric_list(design: &Design, patterns: &[CutPattern]) -> Vec<String> {
                 text,
                 ". It stretches most {way} the grain line of the pattern"
             );
+        }
+        if material.one_way {
+            text += ". Its pile or print runs one way: lay every pattern with its top toward the same end";
         }
         if material.construction == Construction::Knit {
             text += ". Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle";

@@ -2,6 +2,7 @@
 
 mod answer;
 mod cover;
+mod cutting;
 mod describe;
 mod drawing;
 mod figure;

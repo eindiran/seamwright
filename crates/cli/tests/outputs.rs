@@ -367,6 +367,16 @@ steps([sew("side"), stuff(through = box.bottom, filling = fluff, volume = 10 * c
     assert!(text.contains("2 x snap"), "{text}");
 }
 
+#[test]
+fn a_pile_has_to_lie_one_way() {
+    let source = "a = rectangle('a', 20 * cm, 20 * cm)\nvelvet = material('velvet', construction = 'woven', usable_width = 1 * m, one_way = True, origin = assumed_from('a test'))\nb = piece('b', panel('b', fabric = velvet, points = {'a': (0 * mm, 0 * mm), 'b': (1 * cm, 0 * mm), 'c': (0 * mm, 1 * cm)}, edges = {'x': line('a', 'b'), 'y': line('b', 'c'), 'z': line('c', 'a')}))\n";
+    let text = check_rectangles(source);
+    let lines = text.lines().filter(|l| l.contains("runs one way"));
+    let lines: Vec<&str> = lines.collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(lines[0].contains("velvet: "), "{text}");
+}
+
 /// Bound layers take one binding, and a zip is as long as its opening.
 #[test]
 fn bindings_and_zips_are_counted_once() {
@@ -906,7 +916,10 @@ fn the_pdf_rates_the_steps_and_says_what_comes_out() {
     let text = |page: u32| pdf.extract_text(&[page]).unwrap().replace('\n', " ");
     let before = text(2);
     assert!(before.contains("finished length: 210 mm"), "{before}");
-    let guide = text(3) + &text(4);
+    let layout = text(3);
+    let cut = layout.contains("canvas: 10 cm of a width of 145 cm");
+    assert!(cut && layout.matches("outside").count() == 2, "{layout}");
+    let guide = text(4) + &text(5);
     let after = |start: &str| guide.split_once(start).expect(start).1;
     assert!(after("Sew seam C (around)").contains("Take care: 5.6 mm of fabric"));
     let next = after("Take care: 5.6 mm").find("Sew seam D (lining)");

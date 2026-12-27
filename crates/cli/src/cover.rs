@@ -3,6 +3,7 @@
 use kurbo::{Point, Vec2};
 use seamwright_kernel::rows;
 
+use crate::cutting;
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
 use crate::guide;
 use crate::ink::Sides;
@@ -310,6 +311,7 @@ pub(crate) fn pages(
         (name, own.map_or_else(|| Sides::new(color), Sides::of))
     });
     let sides = sides.collect();
+    pages.extend(cutting::pages(range, look, &sides, size));
     pages.extend(guide::pages(range, look, &sides, handling, size));
     for page in &mut pages {
         (page.width_mm, page.height_mm) = paper.size_mm();

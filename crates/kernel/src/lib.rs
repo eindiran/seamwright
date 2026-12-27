@@ -27,7 +27,7 @@ pub use cut::{CutPattern, EdgeLabel, LabelKind, Notch, cut_patterns, seam_letter
 pub use draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfold};
 pub use grade::check_sizes;
 pub use handle::obstacles;
-pub use layout::{FabricNeed, Rows, fabric_needs, rows};
+pub use layout::{FabricLayout, Lain, Rows, fabric_layouts, rows};
 pub use mouth::{PleatLines, Pressed, pleats, pressed};
 pub use order::{is_folded_late, stuffed_volume_mm3, worked_on};
 pub use outline::{EdgeShape, corner_angles, rise_mm, signed_area};

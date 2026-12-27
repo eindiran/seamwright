@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+use kurbo::{Point, Rect};
 use seamwright_kernel::{
-    EdgeShape, Notch, check, cut_patterns, layer_lengths, rings, seam_letters, signed_area,
+    EdgeShape, Notch, check, cut_patterns, fabric_layouts, layer_lengths, rings, seam_letters,
+    signed_area,
 };
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Diagnostic, Origin};
@@ -427,4 +429,32 @@ fn a_mirrored_pair_is_printed_once() {
     assert_eq!(own, [left, left, right]);
     let marks: Vec<&str> = side.marks.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(marks, ["eye", "eye_left / eye_right"]);
+}
+
+/// Every piece is on its fabric, and none lies on another.
+#[test]
+fn pieces_lie_side_by_side_on_the_fabric() {
+    for name in ["dinosaur.star", "shirt.star", "tote.star", "skirt.star"] {
+        let design = evaluate("test.star", &example(name)).expect("it runs");
+        let layouts = fabric_layouts(&design, &cut_patterns(&design));
+        let count: usize = layouts.iter().map(|l| l.pieces.len()).sum();
+        assert_eq!(count, design.pieces.len(), "{name}");
+        for layout in &layouts {
+            let boxes: Vec<Rect> = layout.pieces.iter().map(|p| around(&p.cut_line)).collect();
+            for (i, a) in boxes.iter().enumerate() {
+                let is_inside = a.x0 > -1e-6
+                    && a.y0 > -1e-6
+                    && a.x1 < layout.washed_mm.x + 1e-6
+                    && a.y1 < layout.washed_mm.y + 1e-6;
+                assert!(is_inside, "{name}: {a:?} on {layout:?}");
+                let is_clear = |b: &Rect| a.intersect(*b).area() < 1e-6;
+                assert!(boxes[i + 1..].iter().all(is_clear), "{name}: {a:?}");
+            }
+        }
+    }
+}
+
+fn around(points: &[Point]) -> Rect {
+    let first = Rect::from_points(points[0], points[0]);
+    points.iter().fold(first, |all, p| all.union_pt(*p))
 }
