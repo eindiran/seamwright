@@ -17,6 +17,9 @@ from stage import Frame, Line
 from work import Rows, Work
 
 FLAT_LOOK = (0.98, 0.12)
+# Work on the table that is so many times as long as wide is seen from its long side, until it is
+# shorter than the second number says.
+LONG, SHORT = 3.0, 2.0
 # From where a body is seen, when nothing asks for another side.
 SOLID_RISE, SOLID_TURN = 0.32, -0.55
 # How far pressure moves a free point in one frame, as a share of the size of the work.
@@ -76,6 +79,7 @@ class Play:
         self.lying: dict[int, Points] = {}
         # Other views of the finished work, which are not in the film.
         self.views: dict[str, Frame] = {}
+        self.is_long = False
         self.stand, self.rise, self.turn = 0.0, SOLID_RISE, SOLID_TURN
         self.home = SOLID_TURN
 
@@ -99,7 +103,8 @@ class Play:
             if part not in self.outside or not line.is_hidden
         ]
         solid = self.rise, self.turn
-        rise, turn = (a + (b - a) * self.stand for a, b in zip(FLAT_LOOK, solid, strict=True))
+        flat = FLAT_LOOK[0], FLAT_LOOK[1] + (math.pi / 2 if self._lies_long(seen) else 0.0)
+        rise, turn = (a + (b - a) * self.stand for a, b in zip(flat, solid, strict=True))
         at = self.work.at @ about(np.array([1.0, 0.0, 0.0]), math.pi / 2 * self.stand).T
         self.frames.append(
             Frame(
@@ -113,6 +118,17 @@ class Play:
                 [band for part in seen for band in self.bands.get(part, [])],
             )
         )
+
+    def _lies_long(self, seen: list[int]) -> bool:
+        """
+        Whether what lies on the table is long and upright, and would be small in the picture.
+        """
+        work = self.work
+        pieces = [i for i in seen if not work.parts[i].kind]
+        if pieces and self.stand < 0.5:
+            wide, high = np.ptp(work.at[work.points_of(pieces)][:, :2], axis=0)
+            self.is_long = bool(high > (SHORT if self.is_long else LONG) * wide)
+        return self.is_long
 
     def fillings(self) -> set[int]:
         """

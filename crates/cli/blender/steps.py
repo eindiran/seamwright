@@ -1256,6 +1256,7 @@ class Steps(Bodies):
                 away = np.linalg.norm((work.at[below] - work.at[mine])[:, :2], axis=1)
                 work.held.append((mine, int(below[int(np.argmin(away))])))
             self.fixed.update(work.group(first))
+        self.wait(14)
         self.picture()
 
     def _piled(self, layers: list[dict], numbers: list[int], held: list[int], gap: float) -> Points:
