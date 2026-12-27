@@ -51,7 +51,9 @@ cargo install --locked --git https://github.com/eindiran/seamwright seamwright
 | `crates/kernel` | Curves, cut lines, notches, checks, and the solver |
 | `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end, and the built-in blocks |
 | `crates/cli` | The command, the styles, the sewing machines, the SVG, PNG, and PDF writers, and the scripts for Blender |
-| `skills`, `plugin.json`, `mcp_config.json`, `.claude-plugin` | The skill, and the plugin for Antigravity and for Claude Code |
+| `skills` | The skill for agents |
+| `plugin.json`, `mcp_config.json` | The plugin for Antigravity, which has to be in the root |
+| `claude`, `.claude-plugin` | The plugin for Claude Code. It is copied as a whole when it is installed, so it has a folder of its own |
 | `docs/language.md`, `docs/trims.md`, `docs/sizes.md`, `docs/blocks.md`, `docs/making.md` | The guide for authors of designs |
 | `docs/architecture.md` | The stages, the rules between them, and what comes next |
 
