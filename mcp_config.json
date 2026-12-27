@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "seamwright": {
+      "command": "seamwright",
+      "args": [
+        "mcp"
+      ],
+      "timeoutSeconds": 900
+    }
+  }
+}

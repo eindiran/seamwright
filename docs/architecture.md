@@ -156,6 +156,12 @@ sees it, so checks and the solver have no rules of their own for either.
 - After each step the cloth is checked for strain, open seams, and sharp folds, and the step is named when
   the picture may be wrong
 
+## Agents
+
+- `job.rs` has what the command and the MCP server do with a design. `main.rs` prints it, and `mcp.rs`
+  returns it as tools. A design with errors is a result, and a tool error means that the tool could not work
+- Blender stops when its call is canceled or the client goes away. One film is made at a time
+
 ## Style
 
 - `crates/cli/styles/studio.toml` is the default look and the list of every setting, with its

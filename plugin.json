@@ -1,0 +1,18 @@
+{
+  "name": "seamwright",
+  "displayName": "seamwright",
+  "description": "Sewing CAD: design bags, toys, cushions, and clothes as a short program, check that they can be sewn, draw the steps, and write patterns to print.",
+  "author": {
+    "name": "eindiran",
+    "url": "https://github.com/eindiran"
+  },
+  "homepage": "https://github.com/eindiran/seamwright",
+  "repository": "https://github.com/eindiran/seamwright",
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Design a lined tote bag for my canvas and write the patterns for A4 paper",
+    "Make a sewing pattern for a small stuffed fox",
+    "Check this design file and tell me which steps are hard to sew on a home machine"
+  ]
+}

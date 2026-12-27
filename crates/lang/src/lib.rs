@@ -74,11 +74,12 @@ pub fn check_syntax(file: &str, source: &str) -> Result<(), Diagnostic> {
 /// Runs a design file, and solves for its unknowns. A design with sizes runs for its base size. The
 /// design it returns may still have errors that a check finds.
 pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
-    let (design, printed) = evaluate_for(file, source, None, None)?;
-    for line in printed {
-        eprintln!("{line}");
-    }
-    Ok(design)
+    evaluate_and_print(file, source).map(|(design, _)| design)
+}
+
+/// Like [`evaluate`], with the lines that the design file printed.
+pub fn evaluate_and_print(file: &str, source: &str) -> Result<(Design, Vec<String>), Diagnostic> {
+    evaluate_for(file, source, None, None)
 }
 
 /// Runs a design file for the other sizes of its table, by their places in it. `base` is what

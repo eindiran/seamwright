@@ -1,8 +1,10 @@
 //! Pictures and a film of the steps. Scripts inside Blender move the work and draw it.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
 use seamwright_model::{Design, Machine};
@@ -20,14 +22,19 @@ const SCRIPTS: [(&str, &str); 7] = [
     ("work.py", include_str!("../blender/work.py")),
 ];
 
+/// How often a running Blender is looked at.
+const LOOK: Duration = Duration::from_millis(50);
+
 /// So many of them draw a film together. More do not make it faster, because they share the graphics
 /// processor.
 const BLENDERS: usize = 3;
 
-pub struct Film {
+pub struct Film<'a> {
     blender: PathBuf,
     /// Also a film, and not only pictures.
     pub has_film: bool,
+    /// Blender is stopped when this is true.
+    is_stopped: &'a dyn Fn() -> bool,
 }
 
 /// A step whose picture is missing or may be wrong.
@@ -38,13 +45,21 @@ pub struct Doubt {
     pub reason: String,
 }
 
-impl Film {
-    /// `blender` is the program, or `None` to look for it.
-    pub fn new(blender: Option<PathBuf>, has_film: bool) -> anyhow::Result<Self> {
+impl<'a> Film<'a> {
+    /// `blender` is the program, or `None` to look for it. `is_stopped` is asked while Blender runs.
+    pub fn new(
+        blender: Option<PathBuf>,
+        has_film: bool,
+        is_stopped: &'a dyn Fn() -> bool,
+    ) -> anyhow::Result<Self> {
         let blender = blender.or_else(find_blender).context(
             "Blender draws the steps, and is not found. Install it from https://www.blender.org, or name the program with --blender",
         )?;
-        Ok(Self { blender, has_film })
+        Ok(Self {
+            blender,
+            has_film,
+            is_stopped,
+        })
     }
 
     /// Writes a picture of each step, one of the finished work, and the film into a directory.
@@ -56,11 +71,11 @@ impl Film {
     ) -> anyhow::Result<Vec<Doubt>> {
         std::fs::create_dir_all(output).with_context(|| format!("making {}", output.display()))?;
         // The scripts, and the frames of the film until they are put together.
-        let work = std::env::temp_dir().join(format!("seamwright-film-{}", std::process::id()));
-        std::fs::create_dir(&work).with_context(|| format!("making {}", work.display()))?;
-        let result = self.draw(design, machine, output, &work);
-        std::fs::remove_dir_all(&work).with_context(|| format!("removing {}", work.display()))?;
-        result
+        let work = tempfile::Builder::new()
+            .prefix("seamwright-film-")
+            .tempdir()
+            .context("making a temporary directory")?;
+        self.draw(design, machine, output, work.path())
     }
 
     fn draw(
@@ -75,32 +90,34 @@ impl Film {
         }
         let file = work.join("scene.json");
         std::fs::write(&file, serde_json::to_string(&scene(design, machine))?)?;
-        let draw = |to: &Path, more: &[&str]| {
+        let draw = |name: &str, to: &Path, more: &[&str]| {
             let more = more.iter().map(OsStr::new);
             let all: Vec<&OsStr> = ["draw".as_ref(), file.as_os_str(), to.as_os_str()]
                 .into_iter()
                 .chain(more)
                 .collect();
-            self.start(work, &all)
+            self.start(work, name, &all)
         };
-        let printed = finish(draw(output, &["--pictures"])?)?;
+        let printed = self.finish(draw("pictures", output, &["--pictures"])?)?;
         if self.has_film {
             let frames = work.join("frames");
             std::fs::create_dir(&frames)?;
             let share = |i: usize| {
                 draw(
+                    &format!("share-{i}"),
                     &frames,
                     &["--frames", "--share", &format!("{i}/{BLENDERS}")],
                 )
             };
-            let shares: Vec<Child> = (0..BLENDERS).map(share).collect::<anyhow::Result<_>>()?;
+            let shares: Vec<Running> = (0..BLENDERS).map(share).collect::<anyhow::Result<_>>()?;
             for share in shares {
-                finish(share)?;
+                self.finish(share)?;
             }
             // Blender takes a relative path from a place of its own.
             let movie = std::path::absolute(output)?.join("steps.mp4");
-            finish(self.start(
+            self.finish(self.start(
                 work,
+                "join",
                 &["join".as_ref(), frames.as_os_str(), movie.as_os_str()],
             )?)?;
             ensure!(movie.is_file(), "Blender wrote no film");
@@ -108,8 +125,11 @@ impl Film {
         Ok(printed.lines().filter_map(doubt).collect())
     }
 
-    fn start(&self, scripts: &Path, arguments: &[&OsStr]) -> anyhow::Result<Child> {
-        Command::new(&self.blender)
+    /// `name` is for the file with what it prints.
+    fn start(&self, scripts: &Path, name: &str, arguments: &[&OsStr]) -> anyhow::Result<Running> {
+        let printed = scripts.join(format!("{name}.log"));
+        let log = File::create(&printed)?;
+        let child = Command::new(&self.blender)
             .args([
                 "--background",
                 "--factory-startup",
@@ -120,24 +140,50 @@ impl Film {
             .arg(scripts.join(SCRIPTS[0].0))
             .arg("--")
             .args(arguments)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            // The input of the MCP server is its connection to the client.
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
             .spawn()
-            .with_context(|| format!("starting {}", self.blender.display()))
+            .with_context(|| format!("starting {}", self.blender.display()))?;
+        Ok(Running { child, printed })
+    }
+
+    /// Waits for it. Returns what it printed, and an error has the end of that.
+    fn finish(&self, mut blender: Running) -> anyhow::Result<String> {
+        let status = loop {
+            if let Some(status) = blender.child.try_wait()? {
+                break status;
+            }
+            ensure!(
+                !(self.is_stopped)(),
+                "stopped before the pictures were done"
+            );
+            std::thread::sleep(LOOK);
+        };
+        let text = String::from_utf8_lossy(&std::fs::read(&blender.printed)?).into_owned();
+        if !status.success() {
+            let lines: Vec<&str> = text.lines().collect();
+            let last = lines[lines.len().saturating_sub(12)..].join("\n");
+            bail!("Blender stopped with {status}:\n{last}");
+        }
+        Ok(text)
     }
 }
 
-/// What it printed. An error has the end of that.
-fn finish(blender: Child) -> anyhow::Result<String> {
-    let done = blender.wait_with_output()?;
-    let text = String::from_utf8_lossy(&done.stdout).into_owned();
-    if !done.status.success() {
-        let errors = String::from_utf8_lossy(&done.stderr);
-        let lines: Vec<&str> = text.lines().chain(errors.lines()).collect();
-        let last = lines[lines.len().saturating_sub(12)..].join("\n");
-        bail!("Blender stopped with {}:\n{last}", done.status);
+/// A Blender at work. It ends when nobody waits for it any more, such as after an error in another.
+struct Running {
+    child: Child,
+    /// The file with what it prints.
+    printed: PathBuf,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Both fail only when it has ended already.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
-    Ok(text)
 }
 
 fn doubt(line: &str) -> Option<Doubt> {

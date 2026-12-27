@@ -1,0 +1,18 @@
+{
+  "name": "seamwright",
+  "description": "Sewing CAD: design bags, toys, cushions, and clothes as a short program, check that they can be sewn, draw the steps, and write patterns to print",
+  "author": {
+    "name": "eindiran"
+  },
+  "homepage": "https://github.com/eindiran/seamwright",
+  "repository": "https://github.com/eindiran/seamwright",
+  "license": "MIT",
+  "mcpServers": {
+    "seamwright": {
+      "command": "seamwright",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

@@ -1,16 +1,15 @@
 //! The seamwright command.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, bail};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use anyhow::Context;
+use clap::{Args, Parser, Subcommand};
 use seamwright::{
-    Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_machine,
-    built_in_names, load_machine, pdf, picture, png, sheet, svg,
+    Checked, Film, Job, Made, Page, PaperSize, blocks, built_in, built_in_machine,
+    built_in_machine_names, built_in_names, examples, guide, serve, write,
 };
-use seamwright_lang::{evaluate, evaluate_sizes, library};
 
 /// Sewing CAD for agents. Exit code 0 is success, 1 is a design with errors, and 2 is any other
 /// failure.
@@ -45,16 +44,24 @@ struct StyleChoice {
     style: String,
 }
 
-impl StyleChoice {
-    fn load(&self, nests: &[Nest]) -> anyhow::Result<Look> {
-        let look = Look::load(&self.style)?;
-        for name in look.unused_materials(nests) {
-            eprintln!("warning: the style has a color for \"{name}\", but no piece is cut from it");
+impl Input {
+    /// Checks the design, and prints the report.
+    fn check(&self) -> anyhow::Result<Checked> {
+        let job = Job {
+            file: self.file.clone(),
+            sizes: self.sizes.clone(),
+            machine: self.machine.clone(),
+        };
+        let checked = job.check()?;
+        for line in &checked.printed {
+            eprintln!("{line}");
         }
-        for text in look.missing_fonts() {
-            eprintln!("warning: {text}");
+        if self.json {
+            say(&serde_json::to_string_pretty(&checked.report)?)?;
+        } else {
+            say(&checked.report.to_string())?;
         }
-        Ok(look)
+        Ok(checked)
     }
 }
 
@@ -78,6 +85,11 @@ enum Command {
     /// List the built-in blocks, or print one file of them
     Blocks {
         /// Such as bag or top
+        name: Option<String>,
+    },
+    /// List the example designs, or print one
+    Examples {
+        /// Such as pouch or skirt
         name: Option<String>,
     },
     /// Run a design file and report what is wrong with it
@@ -121,26 +133,12 @@ enum Command {
         #[arg(long)]
         blender: Option<PathBuf>,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum Page {
-    /// How to write a design file
-    Design,
-    /// Straps, belts, cords, elastic, bows, stuffing, and things to buy
-    Trims,
-    /// One design in several sizes
-    Sizes,
-    /// Parts of designs that can be used again
-    Blocks,
-    /// Which steps are difficult or impossible to sew, and for which machine
-    Making,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum PaperSize {
-    A4,
-    Letter,
+    /// Serve these commands to an agent as MCP tools, over standard input and output
+    Mcp {
+        /// The Blender program, when it is not on the PATH or in /Applications
+        #[arg(long)]
+        blender: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -154,76 +152,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs a design file in the sizes that were asked for. The range is `None` when none of them ran.
-fn load(input: &Input) -> anyhow::Result<(Report, Option<SizeRange>)> {
-    let file = &input.file;
-    let machine = load_machine(&input.machine)?;
-    let source =
-        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-    let name = file.display().to_string();
-    let base = match evaluate(&name, &source) {
-        Ok(base) => base,
-        Err(diagnostic) => return Ok((Report::failed(&name, diagnostic), None)),
-    };
-    let Some(table) = base.sizes.clone() else {
-        if let Some(size) = input.sizes.first() {
-            bail!("there is no size \"{size}\": the design has no sizes()");
-        }
-        let range = SizeRange {
-            sizes: vec![Sized::new(base)],
-        };
-        return Ok((Report::new(&range, Vec::new(), &machine), Some(range)));
-    };
-    let place = |size: &String| {
-        let known = table
-            .names
-            .iter()
-            .position(|n| n.eq_ignore_ascii_case(size.trim()));
-        known.with_context(|| {
-            format!(
-                "there is no size \"{size}\". There are {}",
-                table.names.join(", ")
-            )
-        })
-    };
-    let wanted: Vec<usize> = if input.sizes.is_empty() {
-        (0..table.names.len()).collect()
-    } else {
-        input
-            .sizes
-            .iter()
-            .map(place)
-            .collect::<anyhow::Result<_>>()?
-    };
-    let mut runs = evaluate_sizes(&name, &source, &base, &wanted);
-    if wanted.contains(&table.base) {
-        runs.push((table.base, Ok(base)));
-    }
-    runs.sort_by_key(|(place, _)| *place);
-    let (mut sizes, mut failed) = (Vec::new(), Vec::new());
-    for (place, run) in runs {
-        match run {
-            Ok(design) => sizes.push(Sized::new(design)),
-            Err(diagnostic) => failed.push((table.names[place].clone(), diagnostic)),
-        }
-    }
-    if sizes.is_empty() {
-        let (size, mut diagnostic) = failed.swap_remove(0);
-        diagnostic.sizes = vec![size];
-        return Ok((Report::failed(&name, diagnostic), None));
-    }
-    let range = SizeRange { sizes };
-    Ok((Report::new(&range, failed, &machine), Some(range)))
-}
-
-fn print(report: &Report, json: bool) -> anyhow::Result<()> {
-    if json {
-        say(&serde_json::to_string_pretty(report)?)
-    } else {
-        say(&report.to_string())
-    }
-}
-
 /// Prints a text. A reader that stops early, such as `head`, is no failure.
 fn say(text: &str) -> anyhow::Result<()> {
     match writeln!(std::io::stdout(), "{text}") {
@@ -232,90 +160,48 @@ fn say(text: &str) -> anyhow::Result<()> {
     }
 }
 
-fn guide(page: Page) -> anyhow::Result<bool> {
-    let text = match page {
-        Page::Trims => include_str!("../../../docs/trims.md"),
-        Page::Sizes => include_str!("../../../docs/sizes.md"),
-        Page::Blocks => include_str!("../../../docs/blocks.md"),
-        Page::Making => include_str!("../../../docs/making.md"),
-        Page::Design => concat!(
-            include_str!("../../../docs/language.md"),
-            "\n## A whole design\n\n```python\n",
-            include_str!("../../../examples/pouch.star"),
-            "```"
-        ),
-    };
-    say(text)?;
-    Ok(true)
-}
-
-/// Lists the built-in block files, or prints one.
-fn blocks(name: Option<&str>) -> anyhow::Result<bool> {
-    let stem = |file: &'static str| file.trim_end_matches(".star");
-    let Some(name) = name else {
-        for (file, source) in library() {
-            say(&format!("@blocks/{file}: {}", summary(source)))?;
-        }
-        return Ok(true);
-    };
-    let wanted = name
-        .trim_start_matches("@blocks/")
-        .trim_end_matches(".star");
-    let found = library().iter().find(|(file, _)| stem(file) == wanted);
-    let (_, source) = found.with_context(|| {
-        let known: Vec<&str> = library().iter().map(|(file, _)| stem(file)).collect();
-        format!(
-            "there are no blocks \"{name}\". There are {}",
-            known.join(", ")
-        )
-    })?;
-    say(source.trim_end())?;
-    Ok(true)
+fn warn(notes: &[String]) {
+    for note in notes {
+        eprintln!("warning: {note}");
+    }
 }
 
 /// True when the design has no errors.
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
-        Command::Guide { page } => guide(page),
+        Command::Guide { page } => say(guide(page))?,
         Command::Style { name } => {
             let text = built_in(&name).with_context(|| {
                 let known = built_in_names().join(", ");
                 format!("there is no style \"{name}\". The built-in ones are {known}")
             })?;
             say(text.trim_end())?;
-            Ok(true)
         }
         Command::Machine { name } => {
             let text = built_in_machine(&name).with_context(|| {
-                format!("there is no machine \"{name}\". There are home and industrial")
+                let known = built_in_machine_names().join(" and ");
+                format!("there is no machine \"{name}\". There are {known}")
             })?;
             say(text.trim_end())?;
-            Ok(true)
         }
-        Command::Blocks { name } => blocks(name.as_deref()),
-        Command::Check(input) => {
-            let (report, _) = load(&input)?;
-            print(&report, input.json)?;
-            Ok(report.ok)
-        }
+        Command::Blocks { name } => say(&blocks(name.as_deref())?)?,
+        Command::Examples { name } => say(&examples(name.as_deref())?)?,
+        Command::Check(input) => return Ok(input.check()?.report.ok),
         Command::Render {
             input,
             style,
             output,
             pixels,
         } => {
-            let (report, range) = load(&input)?;
-            print(&report, input.json)?;
-            let Some(range) = range.filter(|r| r.sizes.iter().all(|s| !s.patterns.is_empty()))
-            else {
+            let checked = input.check()?;
+            if let Some(Made { result, notes }) = checked.render(&style.style, pixels)? {
+                warn(&notes);
+                write(&output, &result)?;
+                eprintln!("wrote {}", output.display());
+            } else {
                 eprintln!("nothing to draw until the errors above are fixed");
-                return Ok(report.ok);
-            };
-            let nests = range.nests()?;
-            let look = style.load(&nests)?;
-            let drawing = picture(&range.title(), &nests, &look, pixels);
-            write(&output, &png(&drawing, &look, pixels)?)?;
-            Ok(report.ok)
+            }
+            return Ok(checked.report.ok);
         }
         Command::Export {
             input,
@@ -323,106 +209,40 @@ fn run(command: Command) -> anyhow::Result<bool> {
             output,
             paper,
         } => {
-            let (report, range) = load(&input)?;
-            print(&report, input.json)?;
-            let Some(range) = range.filter(|_| report.ok) else {
+            let checked = input.check()?;
+            let Some(Made { result, notes }) = checked.export(&style.style, paper, &output)? else {
                 eprintln!("nothing was exported, because the design has errors");
                 return Ok(false);
             };
-            let nests = range.nests()?;
-            let look = style.load(&nests)?;
-            std::fs::create_dir_all(&output)
-                .with_context(|| format!("making {}", output.display()))?;
-            let mut stem = file_stem(&range.base().design.name);
-            if !input.sizes.is_empty() {
-                stem = format!("{stem}-{}", file_stem(&range.names().join("-")));
+            warn(&notes);
+            for file in result {
+                eprintln!("wrote {}", file.display());
             }
-            let (paper, size) = match paper {
-                PaperSize::A4 => (Paper::A4, "a4"),
-                PaperSize::Letter => (Paper::Letter, "letter"),
-            };
-            write(
-                &output.join(format!("{stem}.svg")),
-                svg(&sheet(&range.title(), &nests, &look), &look).as_bytes(),
-            )?;
-            write(
-                &output.join(format!("{stem}-{size}.pdf")),
-                &pdf(&range, &nests, &look, paper)?,
-            )?;
-            Ok(true)
         }
         Command::Film {
             input,
             output,
             no_film,
             blender,
-        } => film(&input, &output, !no_film, blender),
-    }
-}
-
-fn film(
-    input: &Input,
-    output: &Path,
-    has_film: bool,
-    blender: Option<PathBuf>,
-) -> anyhow::Result<bool> {
-    let (report, range) = load(input)?;
-    print(&report, input.json)?;
-    let Some(range) = range.filter(|_| report.ok) else {
-        eprintln!("nothing was drawn, because the design has errors");
-        return Ok(false);
-    };
-    let design = &range.base().design;
-    if design.steps.is_empty() {
-        eprintln!("there is nothing to show, because the design has no steps");
-        return Ok(false);
-    }
-    let machine = load_machine(&input.machine)?;
-    let doubts = Film::new(blender, has_film)?.shoot(design, &machine, output)?;
-    for Doubt { step, reason } in &doubts {
-        eprintln!("the picture of step {step} may be wrong: {reason}");
-    }
-    let film = if has_film { ", and steps.mp4" } else { "" };
-    eprintln!(
-        "wrote a picture of each of the {} steps, finished.png{film} to {}",
-        design.steps.len(),
-        output.display()
-    );
-    Ok(true)
-}
-
-/// What a block file is for, and the functions that it defines with their first line of help.
-fn summary(source: &str) -> String {
-    let lines: Vec<&str> = source.lines().collect();
-    let help = |line: &str| line.trim().trim_matches('"').to_owned();
-    let mut out = vec![help(lines[0])];
-    for pair in lines.windows(2) {
-        if let Some(call) = pair[0].strip_prefix("def ") {
-            out.push(format!("  {}", call.trim_end_matches(':')));
-            out.push(format!("      {}", help(pair[1])));
+        } => {
+            let checked = input.check()?;
+            let film = Film::new(blender, !no_film, &|| false)?;
+            let Some(Made { result, notes }) = checked.shoot(&film, &output)? else {
+                eprintln!("nothing was drawn, because the design has errors");
+                return Ok(false);
+            };
+            for note in &notes {
+                eprintln!("{note}");
+            }
+            let last = if film.has_film { 2 } else { 1 };
+            let film = if film.has_film { ", and steps.mp4" } else { "" };
+            eprintln!(
+                "wrote a picture of each of the {} steps, finished.png{film} to {}",
+                result.len() - last,
+                output.display()
+            );
         }
+        Command::Mcp { blender } => serve(blender)?,
     }
-    out.join("\n")
-}
-
-/// A design's name as a file name: letters and digits, with single dashes between them.
-fn file_stem(name: &str) -> String {
-    let words = name
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty());
-    let stem = words
-        .map(str::to_ascii_lowercase)
-        .collect::<Vec<_>>()
-        .join("-");
-    if stem.is_empty() {
-        "design".to_owned()
-    } else {
-        stem
-    }
-}
-
-fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
-    eprintln!("wrote {}", path.display());
-    Ok(())
+    Ok(true)
 }

@@ -219,9 +219,7 @@ fn joined(found: Vec<(&str, Vec<Diagnostic>)>, base: &str) -> Vec<Diagnostic> {
         one.sizes = if is_everywhere { Vec::new() } else { sizes };
         one
     };
-    let mut out: Vec<Diagnostic> = out.into_iter().map(one).collect();
-    out.sort_by_key(|d| d.severity == Severity::Warning);
-    out
+    out.into_iter().map(one).collect()
 }
 
 impl Report {
@@ -272,6 +270,7 @@ impl Report {
         }));
         let handling = handling(range, machine);
         diagnostics.extend(cannot_sew(range, &handling));
+        diagnostics.sort_by_key(|d| d.severity == Severity::Warning);
         let drawn = |of: &dyn Fn(&Sized) -> Vec<String>| {
             range.list(|s| {
                 if s.design.structure_errors().is_empty() {
@@ -327,27 +326,7 @@ impl Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for d in &self.diagnostics {
-            let severity = match d.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-            };
-            // The code's JSON form is the name that the guide lists.
-            let code = serde_json::to_string(&d.code).map_err(|_| fmt::Error)?;
-            write!(f, "{severity}[{}]", code.trim_matches('"'))?;
-            if let Some(at) = &d.source {
-                write!(f, " {}:{}:{}", at.file, at.line, at.column)?;
-            }
-            match &d.sizes[..] {
-                [] => {}
-                [one] => write!(f, " (size {one})")?,
-                [first, ..] => write!(f, " (sizes {}, numbers for {first})", d.sizes.join(", "))?,
-            }
-            writeln!(f, ": {}", d.message)?;
-            if let Some(help) = &d.help {
-                writeln!(f, "  help: {help}")?;
-            }
-        }
+        self.write_findings(f)?;
         for line in self.size_table() {
             writeln!(f, "{line}")?;
         }
@@ -397,6 +376,51 @@ impl fmt::Display for Report {
                 writeln!(f, "    instead: {instead}")?;
             }
         }
+        write!(f, "{}", self.conclusion())
+    }
+}
+
+/// The findings and the conclusion of a report, without its lists.
+pub struct Brief<'a>(pub &'a Report);
+
+impl fmt::Display for Brief<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.write_findings(f)?;
+        write!(f, "{}", self.0.conclusion())
+    }
+}
+
+/// A row of the size table: its title, and a cell for each size.
+type Row = (String, Vec<String>);
+
+impl Report {
+    fn write_findings(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for d in &self.diagnostics {
+            let severity = match d.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            };
+            // The code's JSON form is the name that the guide lists.
+            let code = serde_json::to_string(&d.code).map_err(|_| fmt::Error)?;
+            write!(f, "{severity}[{}]", code.trim_matches('"'))?;
+            if let Some(at) = &d.source {
+                write!(f, " {}:{}:{}", at.file, at.line, at.column)?;
+            }
+            match &d.sizes[..] {
+                [] => {}
+                [one] => write!(f, " (size {one})")?,
+                [first, ..] => write!(f, " (sizes {}, numbers for {first})", d.sizes.join(", "))?,
+            }
+            writeln!(f, ": {}", d.message)?;
+            if let Some(help) = &d.help {
+                writeln!(f, "  help: {help}")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the design is right, in a line.
+    fn conclusion(&self) -> String {
         let is_warning = |d: &&Diagnostic| d.severity == Severity::Warning;
         let state = match self.diagnostics.iter().filter(is_warning).count() {
             _ if !self.ok => "has errors".to_owned(),
@@ -407,27 +431,20 @@ impl fmt::Display for Report {
         if self.sizes.is_empty() {
             let met = self.requirements.iter().filter(|r| r.met).count();
             let count = self.requirements.len();
-            return write!(
-                f,
+            return format!(
                 "{}: {state}, {met} of {count} requirements met",
                 self.design
             );
         }
         let is_good = |s: &&SizeResult| s.requirements.iter().all(|r| r.met);
         let good = self.sizes.iter().filter(is_good).count();
-        write!(
-            f,
+        format!(
             "{}: {state}, every requirement met in {good} of {} sizes",
             self.design,
             self.sizes.len()
         )
     }
-}
 
-/// A row of the size table: its title, and a cell for each size.
-type Row = (String, Vec<String>);
-
-impl Report {
     /// A row for each measurement, solved value, and requirement, and a column for each size.
     fn size_table(&self) -> Vec<String> {
         let Some(first) = self.sizes.first() else {

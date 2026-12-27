@@ -19,16 +19,20 @@ pub fn built_in_machine(name: &str) -> Option<&'static str> {
     found.map(|(_, text)| *text)
 }
 
+#[must_use]
+pub fn built_in_machine_names() -> Vec<&'static str> {
+    BUILT_IN.iter().map(|(name, _)| *name).collect()
+}
+
 /// A machine by the name of a built-in one, or from a file.
 pub fn load_machine(name_or_file: &str) -> anyhow::Result<Machine> {
     if let Some(text) = built_in_machine(name_or_file) {
         return read(text);
     }
-    let known: Vec<&str> = BUILT_IN.iter().map(|(name, _)| *name).collect();
     let text = std::fs::read_to_string(Path::new(name_or_file)).with_context(|| {
         format!(
             "reading the machine {name_or_file}. The built-in ones are {}",
-            known.join(" and ")
+            built_in_machine_names().join(" and ")
         )
     })?;
     read(&text).with_context(|| format!("in the machine {name_or_file}"))
