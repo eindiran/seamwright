@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use kurbo::{Affine, Point};
-use seamwright_kernel::{CutPattern, EdgeShape, check, cut_patterns, stops};
+use seamwright_kernel::{CutPattern, EdgeShape, check, cut_patterns, rings, stops};
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Design, Severity};
 
@@ -880,4 +880,29 @@ seam('bd', b.bottom, d.top, allowance = 1 * cm)",
     );
     let none = stops(&flat);
     assert_eq!(none.len(), 0, "{none:?}");
+}
+
+/// Far smaller than the distance between points, and still round: on its own, and in a seam.
+#[test]
+fn a_small_circle_has_enough_points_for_whoever_draws_it() {
+    let design = design(
+        r#"
+load("@blocks/shapes.star", "circle")
+eye, lid, base = [piece(n, circle(n, canvas, radius = 4 * mm)) for n in ["eye", "lid", "base"]]
+plain([eye.ne, eye.nw, eye.sw, eye.se])
+seam("rim", [lid.ne, lid.nw, lid.sw, lid.se], [base.ne, base.se, base.sw, base.nw], allowance = 5 * mm)
+"#,
+    );
+    let (rings, seams) = rings(&design, 20.0);
+    for ring in &rings {
+        assert!(
+            ring.points.len() >= 12,
+            "{}: {}",
+            ring.piece,
+            ring.points.len()
+        );
+        let radius = |p: &seamwright_model::Point| p.x_mm.hypot(p.y_mm);
+        assert!(ring.points.iter().all(|p| (radius(p) - 4.0).abs() < 0.05));
+    }
+    assert!(seams["rim"].places.len() >= 12);
 }

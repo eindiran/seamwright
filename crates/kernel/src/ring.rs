@@ -31,6 +31,9 @@ pub struct SeamPoints {
     pub at: Vec<f64>,
 }
 
+/// A curve has a point each time it has turned by so much, so that a small circle stays round.
+const BEND_DEG: f64 = 30.0;
+
 type EdgeKey = (String, String);
 /// An edge, and a fraction of it.
 type Stop = (EdgeKey, f64);
@@ -89,8 +92,15 @@ pub fn rings(design: &Design, step_mm: f64) -> (Vec<Ring>, BTreeMap<String, Seam
     for (key, known) in &mut stops {
         known.sort_by(f64::total_cmp);
         let length = shapes[key].length_mm;
+        let is_free = known.len() == 2;
+        let bends = if is_free {
+            shapes[key].bend_deg() / BEND_DEG
+        } else {
+            0.0
+        };
         let between = known.windows(2).flat_map(|w| {
-            let count = ((w[1] - w[0]) * length / step_mm).round().max(1.0);
+            let count = (w[1] - w[0]) * (length / step_mm).max(bends);
+            let count = count.round().max(1.0);
             let part = (w[1] - w[0]) / count;
             (1..64)
                 .take_while(move |i| f64::from(*i) < count)
@@ -127,7 +137,13 @@ pub fn rings(design: &Design, step_mm: f64) -> (Vec<Ring>, BTreeMap<String, Seam
 /// Where the points of a seam are: evenly, and at each joint, gap, and strap.
 fn places(seam: &Seam, paths: &[Path], step_mm: f64) -> Vec<f64> {
     let length = paths.first().map_or(0.0, |p| p.length_mm).max(1e-9);
-    let count = (length / step_mm).round().clamp(2.0, 400.0);
+    let bend = |path: &Path| {
+        let legs = path.legs.iter();
+        let bends = legs.map(|leg| leg.shape.bend_deg() * (leg.run.end - leg.run.start).abs());
+        bends.sum::<f64>() / BEND_DEG
+    };
+    let bends = paths.iter().map(bend).fold(0.0, f64::max);
+    let count = (length / step_mm).max(bends).round().clamp(2.0, 400.0);
     let joints = paths.iter().flat_map(Path::joints);
     let gap = seam.opening.into_iter().flat_map(|(a, b)| [a, b]);
     let fixed = joints.chain(gap).chain([0.0, 1.0]);

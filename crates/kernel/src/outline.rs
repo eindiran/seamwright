@@ -131,6 +131,13 @@ impl EdgeShape {
         (self.points[0], Vec2::ZERO)
     }
 
+    /// How far the direction of travel turns from one end to the other, in degrees.
+    pub(crate) fn bend_deg(&self) -> f64 {
+        let ways: Vec<Vec2> = self.points.windows(2).map(|w| w[1] - w[0]).collect();
+        let turn = |w: &[Vec2]| w[0].cross(w[1]).atan2(w[0].dot(w[1])).abs();
+        ways.windows(2).map(turn).sum::<f64>().to_degrees()
+    }
+
     /// True when a fraction of the length is more than a distance away from both ends.
     pub(crate) fn is_inside(&self, fraction: f64, distance_mm: f64) -> bool {
         fraction * self.length_mm > distance_mm && (1.0 - fraction) * self.length_mm > distance_mm
