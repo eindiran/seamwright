@@ -20,8 +20,12 @@ PAPER = (0.80, 0.78, 0.74)
 INK = (0.055, 0.06, 0.075)
 BANDS = {"binding": (0.62, 0.10, 0.16), "zip": (0.10, 0.11, 0.13), "cord": (0.93, 0.90, 0.80)}
 THREAD = (0.95, 0.30, 0.04)
+# Around batting and the like, which has nearly the color of the table.
+OUTLINE = (0.30, 0.27, 0.22)
 # The part of the picture that the caption takes.
 CAPTION = 0.21
+# The size of its text as a share of the width, how many letters a line has, and how many lines fit.
+TEXT, WRAP, LINES = 0.0225, 84, 3
 # It hangs this close to the camera, in meters, so that nothing gets in between.
 CAPTION_AWAY = 0.015
 EASES = {
@@ -119,6 +123,7 @@ class Stage:
         self.flaps = [self._flap(part, cloth[part.fabric]) for part in work.parts]
         self.thread = self._curve("thread", _flat("thread", THREAD))
         self.glow = self._curve("glow", _flat("glow", (1.0, 0.62, 0.02)))
+        self.outline = self._curve("outline", _flat("outline", OUTLINE))
         self.bands = {name: self._curve(name, _plain(name, color)) for name, color in BANDS.items()}
         self.needle = self._needle()
         self.ground = self._ground()
@@ -383,6 +388,13 @@ class Stage:
             at[points] + _toward(at[points], normals[points], eye) * width for points in frame.glow
         ]
         _splines(self.glow.data, glowing, 1.5 * width)
+        pieces = self.work.scene["pieces"]
+        rings = [
+            np.append(self.work.parts[i].ring, self.work.parts[i].ring[0])
+            for i in frame.shown
+            if i < len(pieces) and pieces[i]["is_filling"]
+        ]
+        _splines(self.outline.data, [at[ring] for ring in rings], 0.6 * width)
         for name, curve in self.bands.items():
             here = [(points, inset) for points, inset, kind in frame.bands if kind == name]
             _splines(

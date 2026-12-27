@@ -14,6 +14,8 @@ from cloth import Cloth
 from poses import Indices, Mask, Placement, Points, fit, fit_space
 
 MM = 0.001
+# The mean of all directions in which a piece looks is about this long when it is flat.
+FLAT = 0.9
 
 
 @dataclass
@@ -63,6 +65,10 @@ class Rider:
         a, b, c = (at[self.corners[:, i]] for i in range(3))
         normal = np.cross(b - a, c - a)
         normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-15)[:, None]
+        mean = normal.mean(axis=0)
+        if np.linalg.norm(mean) > FLAT:
+            # A few squeezed triangles of a flat piece can face the other way.
+            normal = mean[None] / np.linalg.norm(mean)
         flat = sum(self.shares[:, i : i + 1] * at[self.corners[:, i]] for i in range(3))
         return flat + self.above * normal
 
