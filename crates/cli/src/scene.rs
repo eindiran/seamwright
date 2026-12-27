@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seamwright_kernel::{Ring, obstacles, rings, seam_letters};
+use seamwright_kernel::{Ring, StackLayer, obstacles, rings, seam_letters, stack_layers};
 use seamwright_model::{
-    Construction, Dart, Design, Ease, EdgeName, Finish, Machine, Operation, Panel, Point, Seam,
-    Trim,
+    Construction, Dart, Design, Ease, EdgeName, Face, Finish, Machine, Operation, Panel, Point,
+    Seam, Trim,
 };
 use serde::Serialize;
 
@@ -65,6 +65,16 @@ struct SceneStep<'a> {
     operation: &'a Operation,
     /// For a patch: its ring where it lies on the other piece.
     lies: Option<Vec<Point>>,
+    /// For pieces that are laid on each other: how each lies, from the bottom.
+    layers: Vec<SceneLayer<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct SceneLayer<'a> {
+    piece: &'a str,
+    side: Option<Face>,
+    /// For a loose layer: the piece that it moves with, and its ring where it lies on that.
+    on: Option<(&'a str, Vec<Point>)>,
 }
 
 /// Whether a piece disappears inside the work, such as batting or interfacing. Felt can be a patch, or
@@ -114,6 +124,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
             reason: worst.map(|o| o.reason.clone()),
             operation: &step.operation,
             lies: lies(design, &rings, &step.operation),
+            layers: layers(design, &rings, i),
         }
     });
     let steps = steps.collect();
@@ -213,6 +224,27 @@ pub(crate) fn lies(design: &Design, rings: &[Ring], operation: &Operation) -> Op
     else {
         return None;
     };
+    lain(design, rings, piece, onto, *at)
+}
+
+fn layers<'a>(design: &'a Design, rings: &[Ring], step: usize) -> Vec<SceneLayer<'a>> {
+    let layer = |layer: StackLayer<'a>| SceneLayer {
+        piece: layer.piece,
+        side: layer.side,
+        on: layer.on.and_then(|(host, at)| {
+            let at = Point {
+                x_mm: at.x,
+                y_mm: at.y,
+            };
+            Some((host, lain(design, rings, layer.piece, host, at)?))
+        }),
+    };
+    stack_layers(design, step).into_iter().map(layer).collect()
+}
+
+/// The ring of a piece where it lies on another one, with the point (0, 0) of its panel at a place of
+/// the other panel.
+fn lain(design: &Design, rings: &[Ring], piece: &str, onto: &str, at: Point) -> Option<Vec<Point>> {
     let ring = rings.iter().find(|r| r.piece == *piece)?;
     let (patch, below) = (design.pieces[piece].mirrored, design.pieces[onto].mirrored);
     let place = |p: &Point| {

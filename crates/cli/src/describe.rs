@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use seamwright_kernel::{
     LAP_MM, LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm,
     is_folded_late, is_tunnel_closed, layer_lengths, pressed, run_names, seam_ends, seam_letters,
-    stops, tunnel_length_mm, worked_on, zips_crossed,
+    stack_layers, stops, tunnel_length_mm, worked_on, zips_crossed,
 };
 use seamwright_model::{
     Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
@@ -135,6 +135,17 @@ fn layer_name(design: &Design, layer: &Layer) -> String {
     }
 }
 
+/// How a piece lies in a stack of several. Batting and interfacing look the same from both sides.
+fn side_told(design: &Design, piece: &str, face: Face) -> &'static str {
+    let panel = design.panel_of(piece);
+    let material = panel.and_then(|p| design.materials.get(&p.material));
+    match face {
+        _ if material.is_some_and(|m| m.construction == Construction::Nonwoven) => "",
+        Face::Up => " (right side up)",
+        Face::Down => " (right side down)",
+    }
+}
+
 /// How the layers lie on each other.
 fn lay(design: &Design, seam: &Seam) -> String {
     let layer = |layer: &Layer| match seam.title {
@@ -173,16 +184,7 @@ fn lay(design: &Design, seam: &Seam) -> String {
         [Face::Up, Face::Up] => format!("{}, both right sides up", layers.join(" to ")),
         [Face::Down, Face::Up] => format!("{}, wrong sides together", layers.join(" to ")),
         _ => {
-            let side = |layer: &Layer| {
-                let panel = design.panel_of(&layer.runs[0].piece);
-                let material = panel.and_then(|p| design.materials.get(&p.material));
-                // Batting and interfacing look the same from both sides.
-                match layer.face {
-                    _ if material.is_some_and(|m| m.construction == Construction::Nonwoven) => "",
-                    Face::Up => " (right side up)",
-                    Face::Down => " (right side down)",
-                }
-            };
+            let side = |layer: &Layer| side_told(design, &layer.runs[0].piece, layer.face);
             let stack = layers
                 .iter()
                 .zip(&seam.layers)
@@ -580,6 +582,18 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
     })
 }
 
+fn stack(design: &Design, step: usize) -> String {
+    let layers = stack_layers(design, step);
+    let named = layers.iter().map(|layer| {
+        let side = layer.side.map(|side| side_told(design, layer.piece, side));
+        format!("{}{}", layer.piece, side.unwrap_or_default())
+    });
+    format!(
+        "Lay on each other, from the bottom: {}. Baste or quilt them together",
+        named.collect::<Vec<_>>().join(", ")
+    )
+}
+
 fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String {
     match &design.steps[i].operation {
         Operation::Sew { seam } if design.seams[seam].kind == SeamKind::Pleat => fold_pleat(
@@ -608,10 +622,7 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             "Lay {piece} on {onto}, right side up, where its lines are on the pattern, and topstitch along {}, close to the edge",
             edge_names(design, edges).join(" + ")
         ),
-        Operation::Stack { pieces } => format!(
-            "Lay on each other, from the bottom: {}. Baste or quilt them together",
-            pieces.join(", ")
-        ),
+        Operation::Stack { .. } => stack(design, i),
         Operation::Insert { piece, into } => {
             format!("Put the work with {piece} into the work with {into}, wrong sides together")
         }

@@ -838,6 +838,49 @@ fn instructions_say_how_the_layers_lie() {
 }
 
 /// The solver runs a file many times. Only the last run prints, with the values it settled on.
+/// Loose batting lies against a wrong side. What a later seam holds lies as that seam says.
+#[test]
+fn a_stack_says_which_side_of_each_layer_is_up() {
+    let source = r#"
+wool = material("wool", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
+twill = material("twill", construction = "woven", usable_width = 1 * m, thickness = 0.3 * mm, origin = given_by("test"))
+def square(name, fabric):
+    return piece(name, panel(name, fabric = fabric,
+        points = {"a": (0 * mm, 0 * mm), "b": (9 * cm, 0 * mm), "c": (9 * cm, 9 * cm), "d": (0 * mm, 9 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}))
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+front, back, pad, loose = square("front", twill), square("back", twill), square("pad", wool), square("loose", wool)
+finish(around(loose), "raw", allowance = 0 * mm)
+seam("edge", [back.bottom, back.left, back.top, back.right], around(pad), around(front), kind = "bound", allowance = 0 * mm)
+steps([STEPS, sew("edge")])
+"#;
+    let told = |steps: &str| check_rectangles(&source.replace("STEPS", steps));
+    let quilt = told("stack([back, pad, loose, front], note = \"quilt it\")");
+    let layers = "from the bottom: back (right side down), pad, loose, front (right side up). ";
+    assert!(quilt.contains(layers), "{quilt}");
+    let upside_down = told("stack([front, loose, pad, back])");
+    let layers = "from the bottom: front (right side down), loose, pad, back (right side up). ";
+    assert!(upside_down.contains(layers), "{upside_down}");
+    let alone = told("stack([front, loose])");
+    assert!(
+        alone.contains("from the bottom: front (right side down), loose. "),
+        "{alone}"
+    );
+    // 2.1 mm of batting under the foot, and two layers of the fabric. The machine sews 4 mm easily.
+    assert!(!quilt.contains("quilted. "), "{quilt}");
+    let thick = source.replace("thickness = 3 * mm", "thickness = 9 * mm");
+    let thick = thick.replace(
+        "STEPS",
+        "stack([back, pad, loose, front], note = \"quilt it\")",
+    );
+    let thick = check_rectangles(&thick);
+    assert!(
+        thick.contains("lie on each other in what is quilted"),
+        "{thick}"
+    );
+}
+
 #[test]
 fn a_solved_design_prints_once() {
     let dir = tempfile::tempdir().unwrap();

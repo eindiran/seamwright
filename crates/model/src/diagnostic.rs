@@ -71,6 +71,8 @@ pub enum Code {
     TrimPlace,
     /// Work is stuffed at the wrong time, or through nothing.
     Stuffing,
+    /// A loose layer, such as batting, does not belong where it is laid.
+    Stacking,
     /// The solver found no values that meet every condition.
     Unsolved,
     /// Nothing decides the value of an unknown.

@@ -38,7 +38,8 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
             work: &work,
             outlines: &outlines,
         };
-        let found = handling.of(&step.operation);
+        let mut found = handling.of(&step.operation);
+        found.extend(handling.quilt(&step.operation, step.note.as_deref()));
         out.extend(found.into_iter().map(|(ease, reason, instead)| Obstacle {
             step: i,
             ease,
@@ -228,6 +229,22 @@ impl<'a> Handling<'a, '_> {
             Operation::OpenZip { zipper } => self.open_zip(zipper).into_iter().collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// Layers that are quilted together. Basting by hand goes through anything.
+    fn quilt(&self, operation: &'a Operation, note: Option<&str>) -> Option<Found> {
+        let Operation::Stack { pieces } = operation else {
+            return None;
+        };
+        if !note?.to_lowercase().contains("quilt") {
+            return None;
+        }
+        let layers: Option<Stack> = pieces.iter().map(|p| self.thickness_of(p)).sum();
+        self.thickness(
+            layers,
+            "what is quilted",
+            "use thinner batting or fewer layers, or tie the layers together by hand every 10 cm",
+        )
     }
 
     /// All that hangs together is pulled through one gap to turn it.

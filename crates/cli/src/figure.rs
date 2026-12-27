@@ -6,8 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Affine, Point, Rect, Vec2};
-use seamwright_kernel::{PleatLines, pleats, seam_letters};
-use seamwright_model::{Attached, Design, EdgeName, Finish, Operation, Seam, SeamKind, Target};
+use seamwright_kernel::{PleatLines, pleats, seam_letters, stack_layers};
+use seamwright_model::{
+    Attached, Design, EdgeName, Face, Finish, Operation, Seam, SeamKind, Target,
+};
 
 use crate::drawing::{Drawing, Look};
 use crate::ink::{Page, Part, Sides, WHITE, ZIP};
@@ -48,7 +50,7 @@ impl<'a> Figures<'a> {
     pub fn all(mut self) -> Vec<Option<Drawing>> {
         let steps = &self.table.design.steps;
         let high = self.size.y;
-        let each = steps.iter().map(|step| {
+        let each = steps.iter().enumerate().map(|(i, step)| {
             // Where nothing lies on anything else, a small drawing is enough.
             let share = match &step.operation {
                 Operation::Sew { seam } if self.table.design.seams[seam].kind.is_within_piece() => {
@@ -60,7 +62,7 @@ impl<'a> Figures<'a> {
                 _ => 0.8,
             };
             self.size.y = share * high;
-            let parts = self.parts(&step.operation);
+            let parts = self.parts(i, &step.operation);
             self.table.done(&step.operation);
             parts
                 .filter(|p| !p.is_empty())
@@ -69,7 +71,7 @@ impl<'a> Figures<'a> {
         each.collect()
     }
 
-    fn parts(&self, operation: &Operation) -> Option<Vec<Part>> {
+    fn parts(&self, step: usize, operation: &Operation) -> Option<Vec<Part>> {
         match operation {
             Operation::Sew { seam } => self.sew(seam),
             Operation::Topstitch {
@@ -86,8 +88,7 @@ impl<'a> Figures<'a> {
             Operation::Close { seam } => {
                 self.through(&Target::Seam { seam: seam.clone() }, None, true)
             }
-            Operation::Stack { pieces } => self.pile(pieces, true),
-            Operation::Fuse { piece, onto } => self.pile(&[onto.clone(), piece.clone()], false),
+            Operation::Stack { .. } | Operation::Fuse { .. } => self.pile(step),
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Embroider { piece, at, .. } => {
                 self.dotted(piece, Point::new(at.x_mm, at.y_mm))
@@ -795,16 +796,47 @@ impl<'a> Figures<'a> {
     }
 
     /// Layers on each other, from the bottom, with their middles in one place.
-    fn pile(&self, pieces: &[String], is_right_up: bool) -> Option<Vec<Part>> {
-        let numbers: Vec<usize> = pieces.iter().filter_map(|p| self.table.number(p)).collect();
-        let lay = Affine::scale_non_uniform(if is_right_up { 1.0 } else { -1.0 }, 1.0);
-        let area = |piece: usize| bounds(self.table.outline(piece, lay));
-        let middle = area(*numbers.first()?).center();
-        let flats: Vec<Flat> = numbers
-            .iter()
-            .map(|p| Flat::from([(*p, Affine::translate(middle - area(*p).center()) * lay)]))
-            .collect();
-        let first = area(numbers[0]);
+    /// The layers of a stack, each lying as the instructions say.
+    fn pile(&self, step: usize) -> Option<Vec<Part>> {
+        let design = self.table.design;
+        let turned = |is_so: bool| Affine::scale_non_uniform(if is_so { -1.0 } else { 1.0 }, 1.0);
+        let drawn = |piece: &str| turned(design.pieces[piece].mirrored);
+        let layers = stack_layers(design, step);
+        let middle = |piece: usize, lay| bounds(self.table.outline(piece, lay)).center();
+        let mut lays: BTreeMap<&str, (usize, Affine)> = BTreeMap::new();
+        let mut center = None;
+        for layer in &layers {
+            let Some(side) = layer.side else { continue };
+            let number = self.table.number(layer.piece)?;
+            let lay = turned(side == Face::Down);
+            let own = middle(number, lay);
+            let center = *center.get_or_insert(own);
+            lays.insert(layer.piece, (number, Affine::translate(center - own) * lay));
+        }
+        let flats = layers.iter().map(|layer| {
+            let (number, lay) = match layer.on {
+                Some((host, at)) => {
+                    let (_, below) = lays.get(host)?;
+                    let own = Affine::translate(at) * drawn(layer.piece);
+                    (self.table.number(layer.piece)?, *below * drawn(host) * own)
+                }
+                None => match lays.get(layer.piece) {
+                    Some(lay) => *lay,
+                    None => (self.table.number(layer.piece)?, Affine::IDENTITY),
+                },
+            };
+            Some(Flat::from([(number, lay)]))
+        });
+        let mut flats = flats.collect::<Option<Vec<Flat>>>()?;
+        let turn = self.turn(&flats);
+        for lay in flats.iter_mut().flat_map(|flat| flat.values_mut()) {
+            *lay = turn * *lay;
+        }
+        let first = bounds(
+            flats[0]
+                .iter()
+                .flat_map(|(p, lay)| self.table.outline(*p, *lay)),
+        );
         let line = [
             Point::new(first.x0, first.y0),
             Point::new(first.x1, first.y0),

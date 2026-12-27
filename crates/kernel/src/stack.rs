@@ -1,0 +1,245 @@
+//! Layers that are laid on each other, such as batting on a cover: which side of each is up, where the
+//! loose ones lie, and whether they belong there.
+//!
+//! Pieces that a later seam holds lie as that seam says. What no seam holds, such as batting that is
+//! cut to the finished size, is loose, and goes against the wrong side of the piece beside it.
+
+use std::collections::BTreeSet;
+
+use kurbo::{Rect, Vec2};
+use seamwright_model::{Code, Construction, Design, Diagnostic, Face, Finish, Operation};
+
+use crate::order::Work;
+use crate::outline::{sewing_line, signed_area};
+
+/// A layer of a stack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackLayer<'a> {
+    pub piece: &'a str,
+    /// `None` for a loose layer, which has no right side that matters.
+    pub side: Option<Face>,
+    /// For a loose layer: the piece that it lies on, and where the point (0, 0) of its panel lies on
+    /// the panel of that piece, both as they are drawn.
+    pub on: Option<(&'a str, Vec2)>,
+}
+
+/// How the pieces of a `stack()` or `fuse()` step lie, from the bottom. Empty for other steps.
+#[must_use]
+pub fn stack_layers(design: &Design, step: usize) -> Vec<StackLayer<'_>> {
+    let sewn = design.steps[..step.min(design.steps.len())].iter();
+    let sewn = sewn.filter_map(|s| match &s.operation {
+        Operation::Sew { seam } => Some(seam.as_str()),
+        _ => None,
+    });
+    match design.steps.get(step).map(|s| &s.operation) {
+        Some(Operation::Stack { pieces }) => {
+            let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+            layers(design, &pieces, &sewn.collect())
+        }
+        Some(Operation::Fuse { piece, onto }) => vec![
+            StackLayer {
+                piece: onto,
+                side: Some(Face::Down),
+                on: None,
+            },
+            StackLayer {
+                piece,
+                side: None,
+                on: Some((onto, place(design, piece, onto))),
+            },
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn layers<'a>(design: &Design, pieces: &[&'a str], sewn: &BTreeSet<&str>) -> Vec<StackLayer<'a>> {
+    let is_loose = loose(design, pieces);
+    let held: Vec<usize> = (0..pieces.len()).filter(|i| !is_loose[*i]).collect();
+    let sides = sides(design, pieces, &held, sewn);
+    let nearest = |i: usize| {
+        let below = held.iter().rev().find(|h| **h < i);
+        below.or_else(|| held.first()).copied()
+    };
+    let layer = |i: usize| StackLayer {
+        piece: pieces[i],
+        side: held.iter().position(|h| *h == i).map(|at| sides[at]),
+        on: (is_loose[i]).then(|| nearest(i)).flatten().map(|h| {
+            // Batting lies against the wrong side, which is above it where the next piece is right
+            // side up.
+            let above = held.iter().find(|h| **h > i).copied();
+            let is_up = |h: usize| held.iter().position(|o| *o == h).map(|at| sides[at]);
+            let host = above.filter(|h| is_up(*h) == Some(Face::Up)).unwrap_or(h);
+            (pieces[host], place(design, pieces[i], pieces[host]))
+        }),
+    };
+    (0..pieces.len()).map(layer).collect()
+}
+
+/// Which pieces of a stack nothing else holds. When that is so for all of them, only batting and the
+/// like is loose. A piece with a hem is no filling, such as a pocket.
+fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
+    let is_held = |piece: &str| {
+        let runs = design.seams.values().flat_map(|s| &s.layers);
+        let mut runs = runs.flat_map(|l| &l.runs);
+        let is_stitched =
+            |o: &Operation| matches!(o, Operation::SewOn { piece: p, .. } if p == piece);
+        let is_worked = |f: &Finish| !matches!(f, Finish::Raw { .. });
+        runs.any(|r| r.piece == piece)
+            || design.steps.iter().any(|s| is_stitched(&s.operation))
+            || design.pieces[piece].finishes.values().any(is_worked)
+    };
+    let out: Vec<bool> = pieces.iter().map(|p| !is_held(p)).collect();
+    if out.contains(&false) {
+        return out;
+    }
+    pieces.iter().map(|p| is_filling(design, p)).collect()
+}
+
+fn is_filling(design: &Design, piece: &str) -> bool {
+    let material = design.panel_of(piece).map(|p| &p.material);
+    let material = material.and_then(|m| design.materials.get(m));
+    material.is_some_and(|m| m.construction == Construction::Nonwoven)
+}
+
+/// The sides of the pieces that are not loose, in the order of `held`.
+fn sides(design: &Design, pieces: &[&str], held: &[usize], sewn: &BTreeSet<&str>) -> Vec<Face> {
+    let other = |face: Face| match face {
+        Face::Up => Face::Down,
+        Face::Down => Face::Up,
+    };
+    // The seam that holds most of them. In one that is sewn already, the pieces lie side by side.
+    let later = design.seams.iter();
+    let later =
+        later.filter(|(name, s)| !sewn.contains(name.as_str()) && !s.kind.is_within_piece());
+    let found = later.map(|(_, seam)| {
+        let level = |i: &usize| {
+            let holds = |l: &seamwright_model::Layer| l.runs.iter().any(|r| r.piece == pieces[*i]);
+            seam.layers.iter().position(holds)
+        };
+        let at: Vec<Option<usize>> = held.iter().map(level).collect();
+        (seam, at)
+    });
+    let shared = |at: &[Option<usize>]| at.iter().flatten().collect::<BTreeSet<_>>().len();
+    let best = found.max_by_key(|(_, at)| shared(at));
+    if let Some((seam, at)) = best.filter(|(_, at)| shared(at) > 1) {
+        let known: Vec<usize> = at.iter().flatten().copied().collect();
+        let is_reversed = known.first() > known.last();
+        let side = |layer: &Option<usize>| match layer.map(|i| seam.layers[i].face) {
+            Some(face) if is_reversed => other(face),
+            Some(face) => face,
+            None => Face::Up,
+        };
+        return at.iter().map(side).collect();
+    }
+    // The wrong side goes toward the batting.
+    let is_loose = |i: usize| i < pieces.len() && !held.contains(&i);
+    let is_backing = |i: usize| i == 0 && is_loose(i + 1);
+    let side = |i: &usize| if is_backing(*i) { Face::Down } else { Face::Up };
+    held.iter().map(side).collect()
+}
+
+fn bounds(design: &Design, piece: &str) -> Option<Rect> {
+    let line = sewing_line(design.panel_of(piece)?);
+    let points = line.iter().map(|p| Rect::from_points(*p, *p));
+    points.reduce(|a, b| a.union(b))
+}
+
+/// Where a loose layer lies: as both panels are drawn when that is inside the other one, else in its
+/// middle.
+fn place(design: &Design, piece: &str, onto: &str) -> Vec2 {
+    let (Some(own), Some(below)) = (bounds(design, piece), bounds(design, onto)) else {
+        return Vec2::ZERO;
+    };
+    if below.inflate(1.0, 1.0).contains_rect(own) {
+        Vec2::ZERO
+    } else {
+        below.center() - own.center()
+    }
+}
+
+/// What is wrong with a stack at this point of the work.
+pub(crate) fn check(work: &Work, design: &Design, pieces: &[String]) -> Vec<Diagnostic> {
+    let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+    let layers = layers(design, &pieces, &work.sewn);
+    let mut found = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let Some((host, _)) = layer.on else { continue };
+        if let Some(seam) = work.shuts_in(host) {
+            let message = format!(
+                "\"{}\" is laid on \"{host}\", but \"{seam}\" has closed the work around it, so that nothing gets inside any more",
+                layer.piece
+            );
+            let help = format!(
+                "stack it before sew(\"{seam}\"), or before close(\"{seam}\") to push it in through the opening"
+            );
+            found.push(Diagnostic::error(Code::StepOrder, message).with_help(help));
+            continue;
+        }
+        let side = |l: &&StackLayer| l.side;
+        let below = layers[..i].iter().rev().find(|l| l.side.is_some());
+        let above = layers[i + 1..].iter().find(|l| l.side.is_some());
+        let on_right = below.filter(|l| side(l) == Some(Face::Up));
+        let under_right = above.filter(|l| side(l) == Some(Face::Down));
+        if let Some(seen) = on_right.or(under_right) {
+            let message = format!(
+                "\"{}\" lies on the right side of \"{}\", so it is outside when the work is done",
+                layer.piece, seen.piece
+            );
+            let help = format!(
+                "it goes against a wrong side. The first name lies lowest: stack([{}, {}])",
+                layer.piece, seen.piece
+            );
+            found.push(Diagnostic::warning(Code::Stacking, message).with_help(help));
+        }
+        found.extend(size(work, design, layer.piece, host));
+    }
+    found
+}
+
+/// A loose layer that is larger than what it lies on, or that covers hardly any of it.
+fn size(work: &Work, design: &Design, piece: &str, host: &str) -> Option<Diagnostic> {
+    /// Batting that reaches this far beyond the cut edge is trimmed without a thought.
+    const OVER_MM: f64 = 5.0;
+    /// With less than this share of the other piece, it can lie in many places.
+    const SMALL: f64 = 0.1;
+    let area = |name: &str| {
+        let panel = design.panel_of(name);
+        panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
+    };
+    // Pieces that are joined already lie beside each other under one layer.
+    let beside: Vec<&str> = work.beside(host);
+    let whole: f64 = beside.iter().map(|p| area(p)).sum();
+    let (own, below) = (bounds(design, piece)?, bounds(design, host)?);
+    let seams = design.seams.values().flat_map(|s| &s.layers);
+    let here = seams.filter(|l| l.runs.iter().any(|r| r.piece == host));
+    let allowance = here.map(|l| l.allowance_mm).fold(0.0, f64::max);
+    let room = 2.0 * (allowance + OVER_MM);
+    let fits = |wide: f64, high: f64| own.width() <= wide + room && own.height() <= high + room;
+    let sizes = |r: Rect| format!("{:.0} x {:.0} mm", r.width(), r.height());
+    let (wide, high) = (below.width(), below.height());
+    let is_over = if beside.len() > 1 {
+        area(piece) > whole * (1.0 + SMALL) + room * (wide + high)
+    } else {
+        !fits(wide, high) && !fits(high, wide)
+    };
+    if is_over {
+        let message = format!(
+            "\"{piece}\" is {}, and \"{host}\", on which it is laid, {}",
+            sizes(own),
+            sizes(below)
+        );
+        let help = "make both alike. A layer that no seam holds is cut to the finished size, or is made a layer of the seam";
+        return Some(Diagnostic::warning(Code::Stacking, message).with_help(help));
+    }
+    let share = area(piece) / whole.max(1e-9);
+    (share < SMALL).then(|| {
+        let message = format!(
+            "\"{piece}\" covers {:.0} percent of \"{host}\", and the step does not say where it lies",
+            (100.0 * share).max(1.0)
+        );
+        let help = format!(
+            "give it the size of \"{host}\", or say where it goes: sew_on({piece}, onto = {host}, at = (4 * cm, 2 * cm), edges = [...])"
+        );
+        Diagnostic::warning(Code::Stacking, message).with_help(help)
+    })
+}

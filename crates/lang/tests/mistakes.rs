@@ -731,3 +731,34 @@ tie, short = [cord(n, "cord", diameter = 3 * mm, length = l) for n, l in [("tie"
         "{baby:?}"
     );
 }
+
+/// Batting of the finished size goes under the wrong side of a cover before the cover is closed.
+#[test]
+fn batting_that_does_not_belong_where_it_is_laid() {
+    let mat = r#"
+batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+pad_shape = panel("pad", fabric = batting,
+    points = {"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 40 * cm), "d": (0 * mm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+top, back, pad = piece("top", square), piece("back", square, mirrored = True), piece("pad", pad_shape)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+finish(around(pad), "raw", allowance = 0 * mm)
+seam("around", around(top), around(back), allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around")])
+"#;
+    let steps = r#"stack([pad, top]), sew("around"), turn(through = "around"), close("around")"#;
+    // Below the wrong side of a piece, and above it when that is the lowest.
+    let above = mat.replace("[pad, top]", "[top, pad]");
+    assert_eq!(found(&above), []);
+    // Through the opening, before it is closed.
+    let pushed = r#"sew("around"), turn(through = "around"), stack([pad, top]), close("around")"#;
+    assert_eq!(found(&mat.replace(steps, pushed)), []);
+    mistake(mat, "[pad, top]", "[top, pad, back]", Code::Stacking);
+    let shut = r#"sew("around"), turn(through = "around"), close("around"), stack([pad, top])"#;
+    mistake(mat, steps, shut, Code::StepOrder);
+    let larger = mat.replace("40 * cm", "60 * cm");
+    assert_eq!(found(&larger), [Code::Stacking]);
+    let tiny = mat.replace("40 * cm", "4 * cm");
+    assert_eq!(found(&tiny), [Code::Stacking]);
+}

@@ -17,6 +17,7 @@ use crate::meet::{Stretch, ends_of, joined_by, joints, stretches};
 use crate::mouth::{other_end, pleat_name};
 use crate::outline::EdgeShape;
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
+use crate::stack;
 use crate::trims::volume_mm3;
 
 const TURNED_BACK: &str = "it was right side out, and the last turn() brought its right sides back inside: take that one out";
@@ -280,10 +281,11 @@ impl<'a> Work<'a> {
             }
             Operation::Turn { through } => self.turn(through),
             Operation::Stack { pieces } => {
+                let found = stack::check(self, self.design, pieces);
                 self.layered
                     .push(pieces.iter().map(String::as_str).collect());
                 self.tie(pieces.iter().map(String::as_str));
-                Vec::new()
+                found
             }
             Operation::SewOn {
                 piece, onto, edges, ..
@@ -733,6 +735,35 @@ impl<'a> Work<'a> {
             .filter(|(_, g)| **g == group)
             .map(|(p, _)| *p)
             .collect()
+    }
+
+    /// The pieces that lie flat beside this one, joined to it by seams.
+    pub fn beside(&self, piece: &'a str) -> Vec<&'a str> {
+        let mut form = BTreeSet::from([piece]);
+        let seams = self
+            .sewn
+            .iter()
+            .map(|name| holding(&self.design.seams[*name]));
+        let mut links: Vec<BTreeSet<&str>> = seams.collect();
+        while let Some(at) = links.iter().position(|l| !l.is_disjoint(&form)) {
+            form.extend(links.swap_remove(at));
+        }
+        form.into_iter().collect()
+    }
+
+    /// The seam that closed the work around a piece last, when no gap and no edge is open any more.
+    pub fn shuts_in(&self, piece: &'a str) -> Option<&'a str> {
+        let (work, seams) = self.whole_form(piece);
+        let is_around = |s: &&&str| self.pieces_of(s).len() > 1;
+        if !seams.iter().any(|s| is_around(&s)) || !self.is_shut(&work, &seams) {
+            return None;
+        }
+        let steps = self.design.steps.iter().rev();
+        let sewn = steps.filter_map(|s| match &s.operation {
+            Operation::Sew { seam } => seams.get(seam.as_str()).copied(),
+            _ => None,
+        });
+        sewn.into_iter().next()
     }
 
     /// The pieces that make one form with this one, which is turned and stuffed as one.

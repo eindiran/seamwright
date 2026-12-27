@@ -173,18 +173,16 @@ Every edge of every piece needs a seam or a finish:
 hem([front.top, back.top], depth = 15 * mm, folds = 2)    # adds depth * folds outside the drawn edge
 finish(strap.end, "raw", allowance = 5 * mm)              # or "serged", "bound"
 ```
-up. Each edge that is not raw needs a `work()` step. Use `"raw"` with `0 * mm` for interfacing.
+Each edge that is not raw needs a `work()` step. Interfacing and loose batting are raw with `0 * mm`.
 
 ## Steps
 
 ```python
 steps([
     stack([back, batting, front], note = "quilt in lines 3 cm apart"),
-    sew("side"),
-    sew("base"),
+    sew("side"), sew("base"),
     turn(through = "base"),              # or an edge that is still open
-    close("base"),
-    insert_zip("side"),                  # instead of close(). With a lining, see `guide trims`
+    close("base"),                       # or insert_zip("base"). With a lining, see `guide trims`
     work([front.top, back.top]),         # sews the hem or finish of edges in one go
     press("side", note = "toward the back"), topstitch("side"),
     sew_on(pocket, onto = front, at = (4 * cm, 9 * cm), edges = [pocket.left, pocket.bottom, pocket.right]),
@@ -194,6 +192,8 @@ steps([
 ])
 ```
 
+`stack()` lists the lowest layer first. Batting that no seam holds has the finished size, and goes
+against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`.
 `at` is where (0, 0) of the patch's panel lies on the other panel as it is drawn, or a mark there:
 `at = "pocket"`. A seam comes after the seams that it crosses. Work that is sewn right sides together
 has to be turned. A limb, collar, or flap between two other layers is not turned with them: `turn()`
