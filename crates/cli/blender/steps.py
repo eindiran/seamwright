@@ -8,7 +8,17 @@ from collections.abc import Callable
 import numpy as np
 
 from play import CLOSE, FLAT, Play, Way, blend, slide
-from poses import Indices, Points, about, ease_in_out, fit, fit_space, fold_between, through
+from poses import (
+    Indices,
+    Points,
+    about,
+    ease_in_out,
+    fit,
+    fit_space,
+    fold_between,
+    through,
+    wrapped,
+)
 from stage import Line
 from work import MM, Rider, Rows, Work
 
@@ -258,6 +268,14 @@ class Steps(Play):
             # A band goes on from the rim, away from the form.
             wide = 0.2 * work.size(group)
             away = _unit(work.at[a].mean(axis=0) - work.at[work.points_of(base)].mean(axis=0))
+            if len(group) == 1 and self._is_strip(b):
+                # A straight band would crumple if the cloth had to bend it around the form.
+                around = wrapped(work.rest[points], work.rest[b], work.at[a], away)
+                self.move({group[0]: blend(work.at[points].copy(), around)}, 30)
+                if np.linalg.norm(work.at[a[0]] - work.at[a[-1]]) < 0.5 * work.step:
+                    self._overlap(group[0], b)
+                self._settle(base + group, a, b)
+                return
             into = _unit(work.at[points].mean(axis=0) - work.at[b].mean(axis=0))
             src = np.concatenate([work.at[b], work.at[b] + wide * into])
             dst = np.concatenate([work.at[a], work.at[a] + wide * away])
@@ -265,6 +283,24 @@ class Steps(Play):
         goal[points] = lay.of(work.at[points])
         self.go(group, goal, 20)
         self._settle(base + group, a, b)
+
+    def _overlap(self, part: int, seam: Indices) -> None:
+        """
+        Close a band that goes all the way around: its end lies on its beginning.
+        """
+        work = self.work
+        points, line = work.parts[part].points, work.rest[seam]
+        way = _unit(line[-1] - line[0])
+        along = (work.rest[points] - line[0]) @ way
+        around = float((line[-1] - line[0]) @ way)
+        places = work.rest[points]
+        ends = (along < along.min() + 1e-6, around), (along > along.max() - 1e-6, -around)
+        for is_end, shift in ends:
+            for mine in np.flatnonzero(is_end):
+                away = np.linalg.norm(places - places[mine] - shift * way, axis=1)
+                other = int(np.argmin(away))
+                if away[other] < work.step:
+                    work.held.append((int(points[mine]), int(points[other])))
 
     def _is_strip(self, points: Indices) -> bool:
         """
@@ -976,6 +1012,8 @@ class Steps(Play):
                 self.bands.setdefault(int(work.owner[run[0]]), []).append((run, 0.0, "zip"))
         runs = [run for i in (0, 1) for run in self.along(self.strips_at(rows.points[gap, i]))]
         self._run(runs, 30, inset=0.006)
+        # The zip is closed from now on.
+        work.held += [(int(a), int(b)) for a, b in rows.points[gap][:, :2]]
 
     def _thread(self, operation: dict) -> None:
         work = self.work

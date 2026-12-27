@@ -1,0 +1,25 @@
+Assumed, so ask the user:
+  1. fleece (weight, width): typical polyester fleece
+  2. satin (weight, width): typical polyester satin
+Fabric:
+  1. fleece: 35 cm of fabric that is 150 cm wide, with the pieces in simple rows. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
+  2. satin: 25 cm of fabric that is 140 cm wide, with the pieces in simple rows
+Buy, besides the fabric:
+  1. polyester fiberfill: about 36 g for 1.4 liters, at 25 g per liter. A rough guess from the size of the pieces
+Cut:
+  1. back: cut 1 from fleece (185 mm across the grain, 345 mm along it): back. It is printed whole, because its two sides differ in allowance, notches, or what is sewn on
+  2. bow_knot: cut 1 from satin (67 mm across the grain, 60 mm along it): bow_knot. Measure this strip on the fabric. The PDF has no pages for it
+  3. bow_loop: cut 1 from satin (120 mm across the grain, 240 mm along it): bow_loop. Measure this strip on the fabric. The PDF has no pages for it
+  4. bow_tails: cut 1 from satin (80 mm across the grain, 205 mm along it): bow_tails
+  5. front: cut 1 from fleece (185 mm across the grain, 345 mm along it): front. It is printed whole, because its two sides differ in allowance, notches, or what is sewn on
+Sew:
+  1. Sew seam A (outline): front from body_r around to body_l, 7 edges to back from body_l around to body_r, 7 edges, right sides together, 7 mm allowance. Leave it open between the notches at 22 mm and 109 mm from the lower end of front.body_r. Clip the allowance along the curves. With a stretch stitch.
+  2. Turn the work right side out through seam A (outline).
+  3. Stuff the work through seam A (outline) with polyester fiberfill, about 36 g. Ears first, in small pieces.
+  4. Sew the opening of seam A (outline) shut by hand, or close to the edge.
+  5. Make bow_loop: fold the strip in half along its length with right sides together, and sew the long side with 10 mm allowance. Trim the corners, turn it right side out, and press. It is 50 mm wide then.
+  6. Make bow_knot: press both long edges to the middle with wrong sides together, fold the strip in half along the middle, and stitch along both long sides. It is 16.67 mm wide then.
+  7. Make bow_tails: fold the strip in half along its length with right sides together, and sew the long side and both ends with 10 mm allowance. Leave a gap of 80 mm in the long side to turn it through, and sew the gap shut afterward. Trim the corners, turn it right side out, and press. It is 30 mm wide then.
+  8. Make bow: bring the ends of bow_loop to its middle, one 20 mm over the other, and stitch through all layers there. Gather the middle by hand to about a third of its height. Fold bow_tails at its middle and lay it behind the loops. Wrap bow_knot around the middle, and sew its ends together at the back. The bow is 110 mm wide and 50 mm high then.
+  9. Stitch bow onto front at the mark "bow". Through all layers, so that a child cannot pull it off.
+bunny: ok, 1 of 1 requirements met

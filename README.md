@@ -28,6 +28,8 @@ steps in motion, and needs [Blender](https://www.blender.org).
 | [bunny.star](examples/bunny.star) | A stuffed toy with a bow |
 | [mask.star](examples/mask.star) | Pleats across two layers, and elastic that is caught in a seam |
 
+Their patterns, reports, and pictures are in [examples](examples/README.md).
+
 ## For agents
 
 `seamwright mcp` serves these commands as MCP tools. Install the command, which has to be on the

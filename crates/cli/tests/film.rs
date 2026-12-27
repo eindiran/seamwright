@@ -84,7 +84,7 @@ fn the_scripts_place_pieces_as_they_should() {
         "{said}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(said.matches("passed test_").count(), 6, "{said}");
+    assert_eq!(said.matches("passed test_").count(), 7, "{said}");
 }
 
 #[test]

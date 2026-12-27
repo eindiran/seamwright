@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 
 from cloth import Cloth, neighbors
-from poses import carry, fit, fit_space, fold_between, through
+from poses import carry, fit, fit_space, fold_between, through, wrapped
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
 
@@ -52,6 +52,21 @@ def test_a_stiff_piece_keeps_its_shape_on_its_way() -> None:
         now = way(share)
         assert math.isclose(float(np.linalg.norm(now[1] - now[0])), side)
     assert np.allclose(way(1.0), lay.of(SQUARE))
+
+
+def test_a_band_goes_around_a_rim() -> None:
+    """
+    It keeps its length and stands up, and what is left over goes on beyond the end.
+    """
+    turn = np.linspace(0, 2 * math.pi, 73)
+    rim = np.column_stack([np.cos(turn), np.zeros(73), np.sin(turn)])
+    around = 72 * float(np.linalg.norm(rim[1] - rim[0]))
+    seam = np.column_stack([np.full(73, 0.5), np.linspace(0, around, 73)])
+    band = np.concatenate([seam, seam - (0.5, 0.0), [[0.5, around + 0.2]]])
+    done = wrapped(band, seam, rim, np.array([0.0, 1.0, 0.0]))
+    assert np.allclose(done[:73], rim)
+    assert np.allclose(done[73:146] - rim, (0.0, 0.5, 0.0))
+    assert math.isclose(float(np.linalg.norm(done[146] - rim[-1])), 0.2, abs_tol=1e-6)
 
 
 def test_turning_ends_in_the_mirror_image() -> None:

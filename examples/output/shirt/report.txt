@@ -1,0 +1,45 @@
+Sizes:                                      XS          S   M (base)          L         XL
+  chest                                 800 mm     880 mm     960 mm    1040 mm    1120 mm
+  bicep                                 270 mm     285 mm     300 mm     315 mm     330 mm
+  shoulders                             376 mm     388 mm     400 mm     412 mm     424 mm
+Solved:
+  front neck depth                   157.95 mm     157 mm  156.12 mm   155.3 mm  154.54 mm
+  sleeve cap height                     140 mm     140 mm     140 mm     140 mm     140 mm
+  ease around the arm                 76.05 mm  110.42 mm  143.64 mm  175.95 mm  207.54 mm
+  sleeve cap peak, toward the front   -5.96 mm   -5.57 mm   -5.26 mm   -5.02 mm   -4.81 mm
+Finished:
+  the cap's peak meets the shoulder  228.45 mm  247.95 mm  267.72 mm  287.69 mm  307.79 mm
+Numbers with slashes are for the sizes XS / S / M / L / XL.
+Not as preferred, because of a requirement, a limit, or another preference:
+  1. a neckline that is not deep is 156.12 mm, and 100 mm was preferred
+Assumed, so ask the user:
+  1. ease around the chest is 140 mm: a boxy fit in a fabric that does not stretch
+  2. head opening is 600 mm: most heads pass through 60 cm
+  3. length from the neck is 620 mm: ends at the hip
+  4. linen (weight, width): typical light linen
+Fabric:
+  1. linen: 110 cm of fabric that is 140 cm wide, with the pieces in simple rows
+Buy, besides the fabric:
+  1. Binding: 60 cm of edges to bind, and some more for the joins
+Cut:
+  1. back: cut 1 from linen (490 / 530 / 570 / 610 / 650 mm across the grain, 669 mm along it): back
+  2. front: cut 1 from linen (490 / 530 / 570 / 610 / 650 mm across the grain, 669 mm along it): front
+  3. sleeve: cut 2 from linen, 1 with the pattern turned over (367 / 417 / 465 / 512 / 559 mm across the grain, 380 mm along it): sleeve_left, sleeve_right
+Sew:
+  1. Sew seam A (shoulder_right): front.shoulder_l to back.shoulder_r, right sides together, 10 mm allowance.
+  2. Sew seam B (shoulder_left): front.shoulder_r to back.shoulder_l, right sides together, 10 mm allowance.
+  3. Bind front.neck + back.neck in one go: 600 mm of binding, and some more to join or finish its ends.
+  4. Sew seam C (armhole_right): back.armhole_r + front.armhole_l to sleeve_right.cap_back + sleeve_right.cap_front, right sides together, 10 mm allowance. Ease 465 / 504 / 543 / 583 / 623 mm of sleeve_right.cap_back + sleeve_right.cap_front to 451 / 489 / 528 / 566 / 605 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
+  5. Sew seam D (armhole_left): front.armhole_r + back.armhole_l to sleeve_left.cap_front + sleeve_left.cap_back, right sides together, 10 mm allowance. Ease 465 / 504 / 543 / 583 / 623 mm of sleeve_left.cap_front + sleeve_left.cap_back to 451 / 489 / 528 / 566 / 605 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
+  6. Sew seam E (side_right): sleeve_right.under_front + front.side_l to sleeve_right.under_back + back.side_r, right sides together, 10 mm allowance.
+  7. Sew seam F (side_left): front.side_r + sleeve_left.under_front to back.side_l + sleeve_left.under_back, right sides together, 10 mm allowance.
+  8. Turn the work right side out through front.hem.
+  9. Hem sleeve_right.cuff: fold 15 mm to the wrong side twice, and stitch.
+  10. Hem sleeve_left.cuff: fold 15 mm to the wrong side twice, and stitch.
+  11. Hem front.hem + back.hem: fold 20 mm to the wrong side twice, and stitch.
+Difficult to sew on the home machine:
+  Step 9 (size XS): sleeve_right.cuff is a ring of 316 mm. It does not go over the free arm, which is 330 mm around, so it is sewn from the inside of the ring, a little at a time
+    instead: do it before seam "side_right" closes the tube, while the work lies flat
+  Step 10 (size XS): sleeve_left.cuff is a ring of 316 mm. It does not go over the free arm, which is 330 mm around, so it is sewn from the inside of the ring, a little at a time
+    instead: do it before seam "side_left" closes the tube, while the work lies flat
+shirt: ok, every requirement met in 5 of 5 sizes
