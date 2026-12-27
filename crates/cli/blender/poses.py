@@ -157,6 +157,29 @@ def fold_between(a: Points, b: Points, toward: Points) -> tuple[Fold, float]:
     return fold, float(miss)
 
 
+def wrapped(rest: Points, seam: Points, rim: Points, away: Points) -> Points:
+    """
+    A flat band bent around a rim, and standing up from it in the direction `away`.
+
+    `seam` is the straight line on the flat band that meets the points of `rim`. What reaches
+    beyond its ends goes straight on.
+    """
+    way = seam[-1] - seam[0]
+    way = way / np.linalg.norm(way)
+    along, first = np.unique(((seam - seam[0]) @ way).round(9), return_index=True)
+    line = rim[first]
+    here = (rest - seam[0]) @ way
+    out = np.column_stack([np.interp(here, along, line[:, i]) for i in range(3)])
+    for end, before, over in (
+        (0, 1, np.minimum(here - along[0], 0.0)),
+        (-1, -2, np.maximum(here - along[-1], 0.0)),
+    ):
+        slope = (line[end] - line[before]) / (along[end] - along[before])
+        out += np.outer(over, slope / max(float(np.linalg.norm(slope)), 1e-12))
+    beside = np.abs((rest - seam[0]) @ np.array([-way[1], way[0]]))
+    return out + np.outer(beside, away)
+
+
 def through(
     points: Points, depth: Points, opening: Points, axis: Points, share: float, *, end: float = 1.0
 ) -> Points:
