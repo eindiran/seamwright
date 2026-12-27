@@ -1,0 +1,347 @@
+//! Blocks: the built-in ones, and those of a project.
+
+use std::path::Path;
+
+use seamwright_kernel::{CutPattern, check, cut_patterns};
+use seamwright_lang::{evaluate, library};
+use seamwright_model::{Code, Design, Diagnostic};
+
+fn example(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
+    std::fs::read_to_string(path).expect("the example exists")
+}
+
+fn design(source: &str) -> Design {
+    evaluate("test.star", source).expect("the design runs")
+}
+
+/// Compares two designs, by the cut lines of their patterns in the order of `pieces`.
+fn assert_same_cut(ours: &Design, theirs: &Design, pieces: &[(&str, &str)]) {
+    let (ours, theirs) = (cut_patterns(ours), cut_patterns(theirs));
+    let of = |all: &[CutPattern], piece: &str| {
+        let found = all.iter().find(|p| p.pieces.iter().any(|n| n == piece));
+        found
+            .unwrap_or_else(|| panic!("no pattern for {piece}"))
+            .cut_line
+            .clone()
+    };
+    for (a, b) in pieces {
+        let (p, q) = (of(&ours, a), of(&theirs, b));
+        assert_eq!(p.len(), q.len(), "{a}");
+        let widest = p
+            .iter()
+            .zip(&q)
+            .map(|(p, q)| p.distance(*q))
+            .fold(0.0, f64::max);
+        assert!(widest < 1e-6, "{a}: {widest} mm apart");
+    }
+}
+
+/// The part of an example up to a text, with what a block makes of the rest.
+fn rest_from_blocks(name: &str, up_to: &str, load: &str, rest: &str) -> Design {
+    let source = example(name);
+    let head = &source[..source.find(up_to).expect("the example has this line")];
+    let design = design(&format!("{load}\n{head}\n{rest}"));
+    assert_eq!(check(&design), [], "{name}");
+    design
+}
+
+#[test]
+fn the_skirt_blocks_make_the_skirt() {
+    let ours = rest_from_blocks(
+        "skirt.star",
+        "waist_quarter = (waist",
+        "load(\"@blocks/skirt.star\", \"skirt\", \"waistband\")",
+        r"
+s = skirt(twill, waist = waist + waist_ease, hip = hip + hip_ease, length = length, hip_depth = hip_depth)
+b = waistband(twill, s.waist)
+hem(s.hems, depth = 2 * cm)
+steps(s.steps + b.steps + [turn(through = s.front.hem), work(s.hems)])
+",
+    );
+    let theirs = design(&example("skirt.star"));
+    let pieces = ["front", "back_right", "waistband"].map(|p| (p, p));
+    assert_same_cut(&ours, &theirs, &pieces);
+}
+
+#[test]
+fn the_bag_blocks_make_the_pouch() {
+    let ours = rest_from_blocks(
+        "pouch.star",
+        "# One side of the bag.",
+        "load(\"@blocks/bag.star\", \"bag\", \"line_with\")",
+        r#"
+finished = dict(width = width, height = height, depth = depth)
+shell = block("shell", bag, fabric = canvas, **finished)
+lining = block("lining", bag, fabric = cotton, opening = (30 * pct, 70 * pct), **finished)
+steps(line_with(shell, lining))
+"#,
+    );
+    let theirs = design(&example("pouch.star"));
+    let pieces = ["shell_front", "lining_back"].map(|p| (p, p));
+    assert_same_cut(&ours, &theirs, &pieces);
+}
+
+#[test]
+fn the_top_blocks_make_the_top() {
+    let shirt = example("shirt.star");
+    let sleeve = ", under = 20 * cm";
+    assert!(shirt.contains(sleeve));
+    let ours = design(&shirt.replace(sleeve, ""));
+    let theirs = design(&example("top.star"));
+    let pieces = ["front", "back", "sleeve_left"].map(|p| (p, p));
+    assert_same_cut(&ours, &theirs, &pieces);
+}
+
+/// Every built-in file says what it is for, and every function that a design can call says what it
+/// takes and returns.
+#[test]
+fn every_built_in_block_is_explained() {
+    for (file, source) in library() {
+        assert!(source.starts_with("\"\"\""), "{file}");
+        let lines: Vec<&str> = source.lines().collect();
+        for (i, line) in lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.starts_with("def "))
+        {
+            assert!(lines[i + 1].starts_with("    \"\"\""), "{file}: {line}");
+        }
+        design(&format!(
+            "load(\"@blocks/{file}\", \"{}\")",
+            first_function(source)
+        ));
+    }
+}
+
+fn first_function(source: &str) -> &str {
+    let start = source.find("\ndef ").expect("a function") + 5;
+    let end = source[start..].find('(').expect("its arguments");
+    &source[start..start + end]
+}
+
+const PAD: &str = r#"
+load("@blocks/shapes.star", "rectangle")
+def pad(fabric, size):
+    shape = rectangle("shape", fabric, size, size)
+    front, back = piece("front", shape), piece("back", shape)
+    seam("sides", [front.right, front.top, front.left], [back.left, back.top, back.right], allowance = 1 * cm)
+    seam("base", front.bottom, back.bottom, allowance = 1 * cm, opening = (25 * pct, 75 * pct))
+    require("size of the pad", front.right.length, equals = size)
+    return struct(front = front, steps = [sew("sides"), sew("base"), turn(through = "base"), close("base")])
+"#;
+
+const PADS: &str = r#"
+load("parts/pad.star", "pad")
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+small = block("small", pad, fabric = canvas, size = 20 * cm)
+large = block("large", pad, fabric = canvas, size = 30 * cm)
+steps(small.steps + large.steps + [insert(small.front, into = large.front), press("large_base")])
+"#;
+
+/// Runs a design from a folder with block files in it.
+fn in_folder(source: &str, files: &[(&str, &str)]) -> Result<Design, Diagnostic> {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("a writable directory");
+        std::fs::write(path, text).expect("a writable directory");
+    }
+    let file = dir.path().join("design.star");
+    evaluate(file.to_str().expect("a plain path"), source)
+}
+
+/// Each use has names of its own, and finds its own seams by the names that the block knows.
+#[test]
+fn a_block_can_be_used_twice() {
+    let design = in_folder(PADS, &[("parts/pad.star", PAD)]).expect("the design runs");
+    assert_eq!(check(&design), []);
+    let pieces: Vec<&str> = design.pieces.keys().map(String::as_str).collect();
+    assert_eq!(
+        pieces,
+        ["large_back", "large_front", "small_back", "small_front"]
+    );
+    let names: Vec<&str> = design
+        .requirements
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(names, ["small size of the pad", "large size of the pad"]);
+}
+
+#[test]
+fn errors_in_blocks_point_at_what_an_author_can_change() {
+    let line = |source: &str, files: &[(&str, &str)]| {
+        let found = in_folder(source, files).expect_err("the design is wrong");
+        let at = found.source.clone().expect("a place");
+        let file = Path::new(&at.file)
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        (file, at.line, found)
+    };
+    // In a file of the project, the line in it.
+    let files = [("parts/pad.star", PAD)];
+    let (file, at, found) = line(&PADS.replace("30 * cm", "30"), &files);
+    assert_eq!((file.as_str(), at), ("pad.star", 4));
+    assert!(
+        found.message.contains("(in @blocks/shapes.star"),
+        "{}",
+        found.message
+    );
+    // In a built-in one, the line that calls it.
+    let own =
+        "load(\"@blocks/shapes.star\", \"rectangle\")\nr = rectangle(\"r\", 5, 3 * cm, 4 * cm)\n";
+    let (file, at, _) = line(own, &[]);
+    assert_eq!((file.as_str(), at), ("design.star", 2));
+}
+
+#[test]
+fn files_that_cannot_be_loaded_are_explained() {
+    let load = |path: &str| format!("load(\"{path}\", \"x\")");
+    let circle = [("a.star", load("b.star")), ("b.star", load("a.star"))];
+    let circle: Vec<(&str, &str)> = circle.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let makes = "x = material(\"m\", construction = \"woven\", origin = given_by(\"t\"))";
+    for (path, files, says) in [
+        (
+            "../secret.star",
+            &[][..],
+            "outside the folder of the design",
+        ),
+        ("/etc/hosts", &[], "outside the folder of the design"),
+        ("none.star", &[], "none.star"),
+        ("@blocks/none.star", &[], "The built-in ones are"),
+        ("a.star", &circle, "load each other in a circle"),
+        ("m.star", &[("m.star", makes)], "Put them into a function"),
+    ] {
+        let found = in_folder(&load(path), files).expect_err("the file cannot be loaded");
+        assert_eq!(found.code, Code::Evaluation);
+        assert!(found.message.contains(says), "{path}: {}", found.message);
+    }
+}
+
+const POCKETS: &str = r#"
+load("@blocks/bag.star", "bag", "line_with")
+load("@blocks/pocket.star", "flap", "patch_pocket")
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+inside = dict(fabric = canvas, width = 30 * cm, height = 30 * cm, depth = 10 * cm)
+shell = block("shell", bag, **inside)
+lining = block("lining", bag, opening = (30 * pct, 70 * pct), **inside)
+pocket = block("a", patch_pocket, fabric = canvas, onto = shell.front, at = (12 * cm, 10 * cm), width = 16 * cm, height = 14 * cm)
+cover = block("a", flap, fabric = canvas, onto = shell.front, at = (11.7 * cm, 19 * cm), width = 16.6 * cm, height = 6 * cm)
+first = pocket.steps + cover.steps
+steps(first + line_with(shell, lining))
+"#;
+
+fn codes(source: &str) -> Vec<Code> {
+    let mut codes: Vec<Code> = match evaluate("test.star", source) {
+        Ok(design) => check(&design).iter().map(|d| d.code).collect(),
+        Err(error) => vec![error.code],
+    };
+    codes.dedup();
+    codes
+}
+
+/// A pocket lies on its panel, is finished before it is sewn on, and is sewn on before the lining
+/// is behind it.
+#[test]
+fn a_pocket_is_sewn_on_at_the_right_place_and_time() {
+    assert_eq!(codes(POCKETS), []);
+    for (right, wrong, code) in [
+        (
+            "at = (12 * cm, 10 * cm)",
+            "at = (30 * cm, 10 * cm)",
+            Code::TrimPlace,
+        ),
+        (
+            "width = 16 * cm, height = 14 * cm",
+            "width = 60 * cm, height = 14 * cm",
+            Code::TrimPlace,
+        ),
+        (
+            "first + line_with(shell, lining)",
+            "line_with(shell, lining) + first",
+            Code::StepOrder,
+        ),
+        (
+            "pocket.steps + cover.steps",
+            "pocket.steps[2:] + pocket.steps[:2] + cover.steps",
+            Code::StepOrder,
+        ),
+        (
+            "pocket.steps + cover.steps",
+            "pocket.steps + cover.steps[4:] + cover.steps[:4]",
+            Code::StepOrder,
+        ),
+        (
+            "line_with(shell, lining)",
+            "line_with(lining, shell)",
+            Code::Evaluation,
+        ),
+    ] {
+        assert!(POCKETS.contains(right), "{right}");
+        let found = codes(&POCKETS.replace(right, wrong));
+        assert!(found.contains(&code), "{wrong}: {found:?}");
+    }
+    let short = POCKETS.replace("opening = (30 * pct, 70 * pct), **inside", "opening = (30 * pct, 70 * pct), fabric = canvas, width = 30 * cm, height = 22 * cm, depth = 10 * cm");
+    assert!(codes(&short).contains(&Code::UnmetRequirement));
+}
+
+/// The pattern shows where a pocket goes: on a half for a pair of them, and on the whole for one.
+#[test]
+fn pockets_are_marked_on_the_pattern() {
+    let front = |pockets: &str| {
+        let source = r#"
+load("@blocks/pocket.star", "patch_pocket")
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+front = piece("front", panel("front", fabric = canvas, fold = "center",
+    points = {"a": (0 * cm, 0 * cm), "b": (30 * cm, 0 * cm), "c": (30 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"low": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "center": line("d", "a")}))
+def pocket(name, x):
+    return block(name, patch_pocket, fabric = canvas, onto = front, at = (x, 5 * cm), width = 12 * cm, height = 12 * cm).steps
+"#;
+        let design = design(&format!("{source}\nsteps({pockets})"));
+        let patterns = cut_patterns(&design);
+        patterns
+            .into_iter()
+            .find(|p| p.panel == "front")
+            .expect("the front")
+    };
+    let pair = front("pocket(\"right\", 6 * cm) + pocket(\"left\", -18 * cm)");
+    assert!(pair.fold.is_some());
+    let names: Vec<&str> = pair.marks.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["right_pocket / left_pocket"]);
+    for one in ["pocket(\"right\", 6 * cm)", "pocket(\"middle\", -6 * cm)"] {
+        let one = front(one);
+        assert!(one.fold.is_none());
+        assert_eq!(one.marks.len(), 1);
+    }
+}
+
+#[test]
+fn a_block_without_a_name_is_used_once() {
+    let twice = "load(\"@blocks/bag.star\", \"bag\")\nm = material(\"m\", construction = \"woven\", origin = given_by(\"t\"))\nfor i in range(2):\n    bag(m, 20 * cm, 20 * cm, 5 * cm)\n";
+    let found = evaluate("test.star", twice).expect_err("two panels have one name");
+    assert_eq!(found.source.expect("a place").line, 4);
+    assert!(found.help.expect("a hint").contains("block(\"left\""));
+}
+
+/// What a check finds in a built-in block is reported at the line that made the block.
+#[test]
+fn findings_in_blocks_point_at_the_line_that_made_them() {
+    let forgotten = POCKETS.replace("steps(first + line_with(shell, lining))", "steps(first)");
+    let found = check(&design(&forgotten));
+    assert_ne!(found, []);
+    let files = found
+        .iter()
+        .filter_map(|d| d.source.as_ref())
+        .map(|s| s.file.as_str());
+    assert!(
+        files.clone().all(|f| f == "test.star"),
+        "{:?}",
+        files.collect::<Vec<_>>()
+    );
+}

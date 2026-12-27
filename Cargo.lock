@@ -2189,6 +2189,7 @@ dependencies = [
  "seamwright-kernel",
  "seamwright-model",
  "starlark",
+ "tempfile",
 ]
 
 [[package]]

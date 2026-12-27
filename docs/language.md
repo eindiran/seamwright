@@ -1,10 +1,10 @@
 # Writing a design file
 
-A design file says what the pieces of a sewn product are, how they join, in which order, and
-what has to be true of the result. It is Starlark: Python syntax without `import`, `while`,
-classes, `try`, file access, type annotations, or format specs. Use `fmt(x, "cm", 1)`.
+A design file says what the pieces of a sewn product are, how they join, in which order, and what
+has to be true of the result. It is Starlark: Python syntax with `load()` for `import`, and without
+`while`, classes, `try`, type annotations, or format specs. Use `fmt(x, "cm", 1)`.
 
-Work in this loop:
+Look at `seamwright blocks` first: part of the design may be there. Then work in this loop:
 
 1. Write the file, and mark every number as given, measured, or assumed
 2. `seamwright check design.star`, and fix the first error. Later ones often follow from it
@@ -184,8 +184,8 @@ steps([
     close("base"),
     insert_zip("side"),                  # instead of close(). The zip is on the shopping list
     work([front.top, back.top]),         # sews the hem or finish of edges in one go
-    press("side", note = "toward the back"),
-    topstitch("side"),
+    press("side", note = "toward the back"), topstitch("side"),
+    sew_on(pocket, onto = front, at = (4 * cm, 9 * cm), edges = [pocket.left, pocket.bottom, pocket.right]),
     fuse(interfacing, onto = flap_outer),
     insert(lining, into = front),        # by one piece of each. The lining stays inside out
     manual("Attach the snap 2 cm below the rim"),
@@ -247,4 +247,4 @@ each curve square to the seam.
 - Snaps and buckles. Put them on the shopping list with `buy("snap", count = 1)`, and check with
   `front.distance("snap", "top_l")` that both halves meet
 
-`seamwright guide trims` is about straps, cords, elastic, bows, and stuffing, `guide sizes` about sizes.
+More pages: `seamwright guide trims` (straps, cords, elastic, bows, stuffing), `sizes`, and `blocks`.

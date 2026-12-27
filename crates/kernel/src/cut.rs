@@ -514,6 +514,32 @@ fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
         .collect()
 }
 
+/// The outlines of the pieces that are sewn onto another one, where they lie on it.
+pub(crate) fn patches(design: &Design, onto: &str) -> Vec<(String, Vec<Point>)> {
+    let lie = |operation: &Operation| match operation {
+        Operation::SewOn {
+            piece,
+            onto: other,
+            at,
+            ..
+        } if other == onto => {
+            let mirrored = design.pieces.get(piece)?.mirrored;
+            let way = if mirrored { -1.0 } else { 1.0 };
+            let line = sewing_line(design.panel_of(piece)?).into_iter();
+            let line = line.map(|p| Point::new(at.x_mm + way * p.x, at.y_mm + p.y));
+            let mut line: Vec<Point> = line.collect();
+            line.extend(line.first().copied());
+            Some((piece.clone(), line))
+        }
+        _ => None,
+    };
+    design
+        .steps
+        .iter()
+        .filter_map(|s| lie(&s.operation))
+        .collect()
+}
+
 fn darts(panel: &Panel) -> Vec<[Point; 3]> {
     let wedges = panel.darts.values().filter(|d| d.pleat.is_none());
     let lines = wedges.filter_map(|d| Mouth::new(panel, d));
@@ -548,7 +574,10 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             sewing_line: sewing_line(panel),
             notches: notches(design, name),
             labels: labels(design, &letters, name, panel),
-            marks: marks(panel),
+            marks: marks(panel)
+                .into_iter()
+                .chain(patches(design, name))
+                .collect(),
             darts: darts(panel),
             dart_hems: dart_hems(design, name, panel),
             pleats: pleats(panel),
@@ -568,10 +597,18 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
                 && close(&places(&p.labels), &places(&pattern.labels))
         };
         if let Some(shared) = out.iter_mut().find(same) {
+            let own = pattern.pieces.join(" and ");
             shared.pieces.extend(pattern.pieces);
             shared.mirrored += pattern.mirrored;
             for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
                 all.texts.extend(mine.texts);
+            }
+            // A patch can be on one of the pieces only.
+            for (name, line) in pattern.marks {
+                if shared.marks.iter().all(|(known, _)| *known != name) {
+                    let only = format!("{name}, on {own} only");
+                    shared.marks.push((only, line));
+                }
             }
             // The straps of two bodies are two straps in the same place.
             for mine in pattern.caught {

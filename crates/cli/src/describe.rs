@@ -490,6 +490,12 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             work(design, i),
             target(design, letters, through)
         ),
+        Operation::SewOn {
+            piece, onto, edges, ..
+        } => format!(
+            "Lay {piece} on {onto}, right side up, where its lines are on the pattern, and topstitch along {}, close to the edge",
+            edge_names(design, edges).join(" + ")
+        ),
         Operation::Stack { pieces } => format!(
             "Lay on each other, from the bottom: {}. Baste or quilt them together",
             pieces.join(", ")

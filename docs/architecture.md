@@ -50,8 +50,8 @@ flowchart LR
 
 [language.md](language.md) is the guide for authors, and `seamwright guide` prints it.
 
-- A design file is Starlark, evaluated in Rust. It cannot import, read files, or reach the
-  network. Evaluation stops at fixed limits on work, memory, and call depth. The limits catch
+- A design file is Starlark, evaluated in Rust. It cannot reach the network, or read files other than
+  with `load()`: from its own folder, or from the built-in blocks. Evaluation stops at fixed limits on work, memory, and call depth. The limits catch
   runaway designs. They are no sandbox for hostile code
 - Points and edges are named by the author. Nothing is addressed by index, so an edit does not
   silently move a reference to another edge
@@ -60,6 +60,15 @@ flowchart LR
 - `given`, `measured`, and `assumed` record where each number came from. The report lists the
   assumed ones, so that the agent can put them to the user
 - The `starlark` crate has a large dependency tree. Only `lang` depends on it
+
+## Blocks
+
+- `Loader` in `crates/lang` reads each file once per solve, because the solver runs a design many times.
+  A loaded file that makes pieces is refused: it would make them in no design
+- `block()` pushes a name onto the draft's scope, and every function that names something adds it. Steps
+  look for a seam in the innermost scope first
+- An error in a built-in block is reported at the author's own line, found on the call stack
+- The built-in blocks are taken from the examples, and a test compares their cut lines
 
 ## Seams
 
@@ -169,15 +178,9 @@ checks do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | `load()` from a built-in library and the project folder |
+| 1 | Manufacturing checks: each step is acted out in Blender, and rated impossible, difficult, or natural to sew |
 | 2 | Pictures in the instructions, a printed fabric layout, quilting lines |
-| 3 | Sewing the design in Blender |
-| 4 | DXF for pattern software |
-
-### Library blocks
-
-- A block names its unknowns, seams, and pieces under a prefix, so that a design can use it twice.
-  Its module is parsed once, because the solver runs a design many times
+| 3 | DXF for pattern software |
 
 ### Simulation
 

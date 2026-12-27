@@ -318,7 +318,7 @@ impl fmt::Display for Report {
                 self.design
             );
         }
-        let is_good = |s: &&SizeResult| s.ok && s.requirements.iter().all(|r| r.met);
+        let is_good = |s: &&SizeResult| s.requirements.iter().all(|r| r.met);
         let good = self.sizes.iter().filter(is_good).count();
         write!(
             f,

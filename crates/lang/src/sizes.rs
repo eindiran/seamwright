@@ -10,9 +10,9 @@ use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::{UnpackValue, Value};
 
 use crate::api::{edit, insert, one_or_many, origin, wrong};
-use crate::draft::Draft;
 use crate::item::{Item, ItemValue};
 use crate::number::Number;
+use crate::scope::draft;
 
 /// What `sizes()` returns has the name of its size beside the measurements.
 const NAME: &str = "name";
@@ -117,11 +117,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         if measurements.is_empty() {
             bail!("sizes() needs measurements, such as chest = [80, 88, 96] * cm");
         }
-        let draft = eval
-            .extra
-            .and_then(|extra| extra.downcast_ref::<Draft>())
-            .context("evaluate() sets the draft before it runs a file")?;
-        let current = draft.size.unwrap_or(base);
+        let current = draft(eval).size.unwrap_or(base);
         let (mut columns, mut values) = (Vec::new(), Vec::new());
         for (name, value) in measurements {
             if name == NAME {

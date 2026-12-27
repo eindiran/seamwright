@@ -317,7 +317,16 @@ fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Op
         String::new()
     } else {
         format!(
-            ", cut the piece the other way around with mirrored, or say layer([...], face = \"{other}\") if it lies the other way"
+            ", cut the piece the other way around with mirrored = {}, or say layer([...], face = \"{other}\") if it lies the other way",
+            if design
+                .pieces
+                .get(&first.run.piece)
+                .is_some_and(|p| p.mirrored)
+            {
+                "False"
+            } else {
+                "True"
+            }
         )
     };
     Some(format!(

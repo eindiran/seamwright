@@ -31,7 +31,7 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
         } else if p.is_strip {
             ". Measure this strip on the fabric. The PDF has no pages for it"
         } else if p.is_uneven {
-            ". It is printed whole, because its two sides differ in allowance or notches"
+            ". It is printed whole, because its two sides differ in allowance, notches, or what is sewn on"
         } else {
             ""
         };

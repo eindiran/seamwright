@@ -1,5 +1,5 @@
-//! Reads design files. A design file is Starlark: Python syntax, with no imports and no file or
-//! network access. Evaluation stops at fixed limits on work, memory, and call depth.
+//! Reads design files. A design file is Starlark: Python syntax, with no network access, and no file
+//! access but for `load()` from its own folder. Evaluation stops at fixed limits on work, memory, and call depth.
 //!
 //! The limits catch a runaway design. They are not a sandbox for hostile code: starlark checks
 //! them only from time to time, so a string that doubles in a loop can still take gigabytes.
@@ -7,7 +7,9 @@
 mod api;
 mod draft;
 mod item;
+mod load;
 mod number;
+mod scope;
 mod seams;
 mod sizes;
 mod trims;
@@ -23,6 +25,9 @@ use starlark::eval::Evaluator;
 use starlark::syntax::{AstModule, Dialect};
 
 use crate::draft::Draft;
+use crate::load::{LIBRARY, Loader};
+
+pub use crate::load::library;
 
 /// Function calls plus loop turns. The largest design here uses a few hundred.
 const MAX_TICKS: u64 = 200_000;
@@ -39,12 +44,21 @@ fn dialect() -> Dialect {
     }
 }
 
+/// Stops a runaway file, see the head of this module.
+fn limit(evaluator: &mut Evaluator) -> starlark::Result<()> {
+    evaluator.set_max_tick_count(MAX_TICKS)?;
+    evaluator.set_max_heap_size(MAX_HEAP_BYTES)?;
+    evaluator.set_max_callstack_size(MAX_CALL_DEPTH)?;
+    Ok(())
+}
+
 fn globals() -> Globals {
     let extensions = [LibraryExtension::StructType, LibraryExtension::Print];
     GlobalsBuilder::extended_by(&extensions)
         .with(api::functions)
         .with(trims::functions)
         .with(sizes::functions)
+        .with(scope::functions)
         .build()
 }
 
@@ -125,9 +139,10 @@ fn evaluate_for(
     near: Option<&[f64]>,
 ) -> Result<(Design, Vec<String>), Diagnostic> {
     let globals = globals();
+    let loader = Loader::new(&globals, file);
     let printed = RefCell::new(Vec::new());
     let run = |trial| {
-        let (design, lines) = run(file, source, &globals, size, trial)?;
+        let (design, lines) = run(file, source, &globals, &loader, size, trial)?;
         printed.replace(lines);
         Ok(design)
     };
@@ -151,6 +166,7 @@ fn run(
     file: &str,
     source: &str,
     globals: &Globals,
+    loader: &Loader,
     size: Option<usize>,
     trial: Option<Vec<(String, f64)>>,
 ) -> Result<(Design, Vec<String>), Diagnostic> {
@@ -163,10 +179,9 @@ fn run(
     let run = || {
         Module::with_temp_heap(|module| -> starlark::Result<()> {
             let mut evaluator = Evaluator::new(&module);
-            evaluator.set_max_tick_count(MAX_TICKS)?;
-            evaluator.set_max_heap_size(MAX_HEAP_BYTES)?;
-            evaluator.set_max_callstack_size(MAX_CALL_DEPTH)?;
+            limit(&mut evaluator)?;
             evaluator.set_print_handler(&draft);
+            evaluator.set_loader(loader);
             evaluator.extra = Some(&draft);
             evaluator.eval_module(ast, globals).map(|_| ())
         })
@@ -219,7 +234,19 @@ fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     if is_bare_number {
         found = found.with_help("give the plain number a unit, such as 18 * cm");
     }
-    found.at(error.span().map(source_span))
+    let span = error.span();
+    let Some(inside) = span.filter(|at| at.filename().starts_with(LIBRARY)) else {
+        return found.at(span.map(source_span));
+    };
+    // An author can change the call, and not the built-in block that it leads into.
+    let calls = error.call_stack().frames.iter().rev();
+    let mut calls = calls.filter_map(|frame| frame.location.as_ref());
+    let own = calls.find(|at| !at.filename().starts_with(LIBRARY));
+    if found.message.contains("there already is a") {
+        found = found.with_help("to use a block twice, give each a name of its own: block(\"left\", ...) and block(\"right\", ...)");
+    }
+    found.message = format!("{} (in {inside})", found.message);
+    found.at(own.or(span).map(source_span))
 }
 
 fn source_span(span: &starlark::codemap::FileSpan) -> SourceSpan {
