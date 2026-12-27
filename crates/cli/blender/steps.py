@@ -1,0 +1,1160 @@
+"""
+What happens in each kind of step.
+"""
+
+import math
+from collections.abc import Callable
+
+import numpy as np
+
+from play import CLOSE, FLAT, Play, Way, blend, slide
+from poses import Indices, Points, about, ease_in_out, fit, fit_space, fold_between, through
+from stage import Line
+from work import MM, Rider, Rows, Work
+
+# What is folded this far lies inside the work and is not seen.
+GONE = 2.0
+
+
+class Steps(Play):
+    """
+    Plays the steps of a design through.
+    """
+
+    def __init__(self, work: Work) -> None:
+        """
+        No step was played yet.
+        """
+        super().__init__(work)
+        # Steps whose picture is missing or may be wrong, and why.
+        self.missed: list[tuple[int, str]] = []
+        # A lining that waits to be pushed into its shell, and all that hangs together.
+        self.waiting: tuple[list[int], list[int]] | None = None
+
+    def play(self) -> None:
+        """
+        All steps in their order.
+        """
+        for i, step in enumerate(self.work.scene["steps"]):
+            self.step = i
+            operation = step["operation"]
+            act: Callable[[dict], None] = getattr(self, "_" + operation["type"], self._manual)
+            try:
+                act(operation)
+            except (
+                ArithmeticError,
+                LookupError,
+                StopIteration,
+                ValueError,
+                np.linalg.LinAlgError,
+            ) as error:
+                # One step that cannot be shown does not spoil the others.
+                self.missed.append((i, f"{type(error).__name__}: {error}"))
+                self.glow = []
+            else:
+                doubt = self.doubt()
+                if doubt:
+                    self.missed.append((i, doubt))
+            if not self.shown:
+                self.shown = [0]
+            self.wait(10)
+            self.pictures.setdefault(i, len(self.frames) - 1)
+        self.go_around(96)
+
+    # Seams.
+
+    def _sew(self, operation: dict) -> None:
+        seam = operation["seam"]
+        data = self.work.scene["seams"][seam]
+        rows = self.work.rows(seam)
+        groups = self._groups(rows)
+        self.enter(groups)
+        if data["kind"] == "pleat":
+            self._pleat(seam, rows)
+            return
+        if len(groups) == 1:
+            self._bring_together(rows)
+            self._catch(data["caught"], seam, rows)
+        else:
+            self._lay_on(rows, groups, data["caught"], seam)
+        self.face(rows.points[:, 0])
+        self._stitch(seam, rows)
+        self._open_out(rows)
+
+    def _groups(self, rows: Rows) -> list[list[int]]:
+        groups: list[list[int]] = []
+        for part in dict.fromkeys(self.work.owner[rows.points.T.ravel()].tolist()):
+            if not any(part in group for group in groups):
+                groups.append(self.work.group(part))
+        # The largest part stays where it is.
+        return sorted(groups, key=lambda g: -self.work.size(g))
+
+    def _bring_together(self, rows: Rows) -> None:
+        """
+        Bring both sides of a seam within one part of the work together.
+        """
+        work = self.work
+        a, b = rows.points[:, 0], rows.points[:, 1]
+        group = work.group(int(work.owner[a[0]]))
+        if self.rows_now(rows) < CLOSE:
+            return
+        lit = self._lines_of(a) + self._lines_of(b)
+        if self.is_flat(group):
+            # Right sides together means that they face each other when one half is folded over.
+            flat, _ = self.laid(group, right_side_up=not rows.flips[0])
+            _, miss = fold_between(flat[a], flat[b], flat[work.points_of(group)].mean(axis=0))
+            if miss < 0.12 * work.size(group):
+                self.go(group, flat, 16, flaps=self.pressed(group))
+                self.glow = lit
+                self.wait(6)
+                self.fold(group, a, b)
+                self.glow = []
+                if self.rows_now(rows) > CLOSE:
+                    self._pull(group, rows, is_flat=True)
+                return
+        if not set(group) & self.solid:
+            self.inflate(group)
+        self.glow = lit
+        self.face(a)
+        self.wait(6)
+        self._pull(group, rows)
+        self.glow = []
+
+    def _pull(self, group: list[int], rows: Rows, *, is_flat: bool = False) -> None:
+        """
+        Let the cloth close a seam.
+        """
+        held = rows.points[~rows.gap]
+        new = np.concatenate([held[:, i : i + 2] for i in range(held.shape[1] - 1)])
+        self.simulate(group, 30, extra=new, pressure=0.0 if is_flat else 0.4, is_flat=is_flat)
+
+    def _lay_on(self, rows: Rows, groups: list[list[int]], caught: list[dict], seam: str) -> None:
+        """
+        Lay the other parts of the work on the first one, along their seam.
+        """
+        work = self.work
+        if self.rows_now(rows) < 2 * CLOSE:
+            return
+        base = groups[0]
+        columns = work.owner[rows.points]
+        for group in groups[1:]:
+            self._fold_double(rows, group)
+            a, b = _facing(rows.points, np.isin(columns, base), np.isin(columns, group))
+            goal, miss = self._best(base, group, a, b, rows)
+            if miss > FLAT * work.size(base):
+                if set(base) & self.tube:
+                    self._meet(base, group, a, b)
+                    base = base + group
+                    continue
+                if self._is_strip(b):
+                    self._wall(base, group, a, b, is_inside=rows.flips[0] != rows.flips[1])
+                    base = base + group
+                    continue
+            if np.abs(goal[work.points_of(base)] - work.at[work.points_of(base)]).max() > 1e-4:
+                self.go(base, goal, 18, flaps=self.pressed(base))
+            if caught and group is groups[1]:
+                heights = [
+                    work.at[rows.points[:, i], 2].mean() if columns[0, i] in base else -1.0
+                    for i in range(columns.shape[1])
+                ]
+                self._catch(caught, seam, rows, int(np.argmax(heights)))
+                base = work.group(base[0])
+                goal[work.points_of(base)] = work.at[work.points_of(base)]
+                goal[work.points_of(group), 2] += 2 * self.gap()
+            self.glow = self._lines_of(a) + self._lines_of(b)
+            self.wait(8)
+            # What lies between the layers is seen best before the second one covers it.
+            self.go(group, goal, 26, best=0.42 if caught else None)
+            if set(base) & self.tube and miss > CLOSE * work.size(base):
+                # Nothing opens out after this one, so a band is stretched to its place now.
+                self.simulate(base + group, 14, extra=np.column_stack([a, b]), is_flat=True)
+            self.glow = []
+            base = base + group
+
+    def _best(
+        self, base: list[int], group: list[int], a: Indices, b: Indices, rows: Rows
+    ) -> tuple[Points, float]:
+        """
+        Where both parts are when their seam lines meet: as they lie, or spread flat first.
+        """
+        work = self.work
+        are_bodies = bool(set(base) & self.tube) and bool(set(group) & self.tube)
+        layer = {
+            int(p): rows.flips[i] for i in range(rows.points.shape[1]) for p in rows.points[:, i]
+        }
+        is_turned = layer[int(a[0])] != layer[int(b[0])]
+        size, points, below = work.size(base), work.points_of(group), work.points_of(base)
+        options = []
+        for first, first_cost in self._poses(base):
+            for second, second_cost in self._poses(group):
+                for flip in (True, False):
+                    lay, miss = fit(second[b], first[a], flip=flip)
+                    goal = first.copy()
+                    goal[points] = lay.of(second[points])
+                    cost = miss / size + first_cost + second_cost
+                    seam = goal[a].mean(axis=0)
+                    if are_bodies:
+                        # Mouth to mouth, with the same layer on top.
+                        ways = [goal[p].mean(axis=0) - seam for p in (below, points)]
+                        heights = goal[a, 2] - goal[a, 2].mean(), goal[b, 2] - goal[b, 2].mean()
+                        cost += 0.5 * (float(ways[0][:2] @ ways[1][:2]) > 0)
+                        cost += 0.2 * (float(heights[0] @ heights[1]) < 0)
+                    else:
+                        faces = self._up(goal, int(a[len(a) // 2])) != self._up(
+                            goal, int(b[len(b) // 2])
+                        )
+                        cost += 0.5 * (faces != is_turned)
+                        goal[points, 2] += (
+                            goal[below][:, 2].max() - goal[points, 2].min() + self.gap()
+                        )
+                    options.append((cost, goal, miss))
+        best = min(options, key=lambda option: option[0])
+        return best[1], best[2]
+
+    def _poses(self, group: list[int]) -> list[tuple[Points, float]]:
+        out = [(self.work.at.copy(), 0.0)]
+        if len(group) > 1 and self.is_flat(group):
+            flat, apart = self.laid(group)
+            out.append((flat, 0.01 + apart / self.work.size(group)))
+        return out
+
+    def _up(self, at: Points, point: int) -> bool:
+        """
+        True where the right side of a piece faces up.
+        """
+        faces = self.work.faces[(self.work.faces == point).any(axis=1)]
+        a, b, c = (at[faces[:, i]] for i in range(3))
+        return float(np.cross(b - a, c - a)[:, 2].sum()) > 0
+
+    def _fold_double(self, rows: Rows, group: list[int]) -> None:
+        """
+        Fold a band whose two edges are in the same seam.
+        """
+        work = self.work
+        own = [i for i in range(rows.points.shape[1]) if work.owner[rows.points[0, i]] in group]
+        if len(own) != 2 or not self.is_flat(group):
+            return
+        a, b = rows.points[:, own[0]], rows.points[:, own[1]]
+        if np.linalg.norm(work.at[a] - work.at[b], axis=1).max() < CLOSE * work.size(group):
+            return
+        flat, _ = self.laid(group, right_side_up=not rows.flips[own[0]])
+        self.go(group, flat, 10)
+        self.fold(group, a, b)
+        self.fixed.update(group)
+
+    def _meet(self, base: list[int], group: list[int], a: Indices, b: Indices) -> None:
+        """
+        Bring something to a closed form: another body or a lid at its rim, or a band around it.
+        """
+        work = self.work
+        for part in (base, group):
+            if set(part) & self.tube and not set(part) & self.solid:
+                self.inflate(part)
+        points = work.points_of(group)
+        goal = work.at.copy()
+        lay = fit_space(work.at[b], work.at[a])
+        miss = np.linalg.norm(lay.of(work.at[b]) - work.at[a], axis=1).max()
+        if miss > 0.12 * work.size(base):
+            # A band goes on from the rim, away from the form.
+            wide = 0.2 * work.size(group)
+            away = _unit(work.at[a].mean(axis=0) - work.at[work.points_of(base)].mean(axis=0))
+            into = _unit(work.at[points].mean(axis=0) - work.at[b].mean(axis=0))
+            src = np.concatenate([work.at[b], work.at[b] + wide * into])
+            dst = np.concatenate([work.at[a], work.at[a] + wide * away])
+            lay = fit_space(src, dst)
+        goal[points] = lay.of(work.at[points])
+        self.go(group, goal, 20)
+        self._settle(base + group, a, b)
+
+    def _is_strip(self, points: Indices) -> bool:
+        """
+        True when a seam runs straight along each of its pieces, such as the side of a box.
+        """
+        work = self.work
+        for part in set(work.owner[points].tolist()):
+            line = work.rest[points[work.owner[points] == part]]
+            chord = line[-1] - line[0]
+            long = float(np.linalg.norm(chord))
+            away = np.abs(chord[0] * (line - line[0])[:, 1] - chord[1] * (line - line[0])[:, 0])
+            if away.max() > 0.04 * long * long:
+                return False
+        return True
+
+    def _wall(
+        self, base: list[int], group: list[int], a: Indices, b: Indices, *, is_inside: bool
+    ) -> None:
+        """
+        Set a strip up along the edge of a flat piece, such as the side of a box cushion.
+        """
+        work = self.work
+        up = 1.0 if self._up(work.at, int(a[0])) == is_inside else -1.0
+        ways: dict[int, Way] = {}
+        for part in group:
+            points = work.parts[part].points
+            here = work.owner[b] == part
+            if here.sum() < 2:
+                start = work.at[points].copy()
+                ways[part] = blend(start, start)
+                continue
+            foot, away = _nearest(work.rest[points], work.rest[b[here]], work.at[a[here]])
+            goal = foot + np.outer(away, (0.0, 0.0, up))
+            start = work.at[points].copy()
+            ways[part] = blend(start, goal)
+        self.glow = self._lines_of(a) + self._lines_of(b)
+        self.wait(6)
+        self.move(ways, 30)
+        self._settle(base + group, a, b)
+
+    def _settle(self, group: list[int], a: Indices, b: Indices) -> None:
+        """
+        Let the cloth close a seam between two parts that are where they belong.
+        """
+        for part in group:
+            self.lying.setdefault(part, self.work.at[self.work.parts[part].points].copy())
+        self.glow = self._lines_of(a) + self._lines_of(b)
+        self.simulate(group, 44, extra=np.column_stack([a, b]), pressure=0.5, stand=1.0)
+        self.glow = []
+        self.solid.update(group)
+        self.tube.update(group)
+
+    def _stitch(self, seam: str, rows: Rows) -> None:
+        """
+        Sew along a seam.
+        """
+        work = self.work
+        top = rows.points[:, 0]
+        if self.stand < 0.5:
+            top = rows.points[:, int(np.argmax(work.at[rows.points][:, :, 2].mean(axis=0)))]
+        runs = [run for run in _held(top, ~rows.gap) if len(run) > 1]
+        self._run(runs, 34, is_hidden=True)
+        work.sewn.append(seam)
+        whole = work.group(int(work.owner[top[0]]))
+        if set(whole) & self.tube or not self.is_flat(whole):
+            self.tube.update(whole)
+        if set(whole) & self.solid:
+            self.solid.update(whole)
+        if len(set(rows.flips)) > 1:
+            for part in whole:
+                self.outward.setdefault(part, 1.0 if rows.flips[0] else -1.0)
+
+    def _run(
+        self, runs: list[Indices], frames: int, *, inset: float = 0.0, is_hidden: bool = False
+    ) -> None:
+        """
+        Stitch along some lines one after the other. The stitches stay on their parts.
+        """
+        total = sum(len(run) for run in runs)
+        done: list[Line] = []
+        if self.stand > 0.5:
+            # The one that is closest to the camera comes first, and is in the picture.
+            way = np.array([math.sin(self.turn), 0.0, math.cos(self.turn)])
+            runs = sorted(runs, key=lambda run: -float((self.work.at[run] @ way).mean()))
+        for k, run in enumerate(runs):
+            count = max(8, round(frames * len(run) / total))
+            for i in range(1, count + 1):
+                self.snap([*done, Line(run, i / count, is_active=True, inset=inset)])
+                if k == 0 and i == round(0.7 * count):
+                    self.pictures.setdefault(self.step, len(self.frames) - 1)
+            done.append(Line(run, inset=inset, is_hidden=is_hidden))
+        for line in done:
+            self.lines.setdefault(int(self.work.owner[line.points[0]]), []).append(line)
+
+    def _open_out(self, rows: Rows) -> None:
+        """
+        Spread the work out after a seam, unless the next one is sewn while it lies as it is.
+        """
+        work = self.work
+        group = work.group(int(work.owner[rows.points[0, 0]]))
+        if not self.is_flat(group):
+            return
+        for step in work.scene["steps"][self.step + 1 :]:
+            operation = step["operation"]
+            if operation["type"] != "sew":
+                continue
+            after = work.rows(operation["seam"])
+            if not np.isin(work.owner[after.points], group).any():
+                continue
+            if self._groups(after) == [group] and self.rows_now(after) < CLOSE:
+                return
+            break
+        flat, _ = self.laid(group)
+        self.wait(4)
+        self.go(group, flat, 22, flaps=self.pressed(group))
+
+    def _pleat(self, seam: str, rows: Rows) -> None:
+        """
+        Fold a pleat across a piece, and in one go the same pleat in the layer below it.
+        """
+        work = self.work
+        if seam in work.sewn:
+            self.glow = self._lines_of(rows.points[:, 0]) + self._lines_of(rows.points[:, 1])
+            self.wait(14)
+            self.picture()
+            self.glow = []
+            return
+        part = int(work.owner[rows.points[0, 0]])
+        seams = {part: (seam, rows)}
+        for step in work.scene["steps"][self.step + 1 : self.step + 2]:
+            after = step["operation"].get("seam")
+            if after and work.scene["seams"][after]["kind"] == "pleat":
+                below = int(work.owner[work.rows(after).points[0, 0]])
+                if below != part and below in work.group(part):
+                    seams[below] = after, work.rows(after)
+        ways = {below: self._pleated(below, here) for below, (_, here) in seams.items()}
+        self.move(ways, 26, best=0.6)
+        work.sewn += [name for name, _ in seams.values()]
+        self.fixed.update(work.group(part))
+
+    def _pleated(self, part: int, rows: Rows) -> Way:
+        """
+        The way of a piece whose fold is laid over, while the rest follows.
+        """
+        work = self.work
+        points = work.parts[part].points
+        tip = work.rest[rows.points[-1, 0]]
+        ends = work.rest[rows.points[0, 0]], work.rest[rows.points[0, 1]]
+        if np.linalg.norm(ends[0] - tip) < 1e-6:
+            tip = work.rest[rows.points[0, 0]]
+            ends = work.rest[rows.points[-1, 0]], work.rest[rows.points[-1, 1]]
+        way = _unit(ends[1] - ends[0])
+        deep = float((ends[1] - tip) @ way)
+        reach = (work.rest[points] - tip) @ way
+        start = work.at[points].copy()
+        # The part before the first pleat tells how the piece lies.
+        still = reach < reach.min() + 0.25 * max(-float(reach.min()), 1e-6)
+        lay = fit_space(
+            np.column_stack([work.rest[points][still], np.zeros(still.sum())]), start[still]
+        )
+        along = lay.turn @ np.append(way, 0.0)
+        up = 1.0 if lay.turn[2, 2] > 0 else -1.0
+        gap = 0.5 * self.gap() * (reach > 0) * (1 + (reach > deep))
+        near = np.clip(reach, 0, deep)
+
+        def at(share: float) -> Points:
+            angle = math.pi * share
+            shift = near * math.cos(angle) + np.maximum(reach - deep, 0) - np.maximum(reach, 0)
+            lift = near * math.sin(angle) + gap * share
+            return start + np.outer(shift, along) + np.outer(lift, (0.0, 0.0, up))
+
+        return at
+
+    # Straps.
+
+    def _catch(self, caught: list[dict], seam: str, rows: Rows, layer: int = 0) -> None:
+        """
+        Lay the ends of straps on the seam line, with the rest of them on the piece.
+        """
+        work = self.work
+        at = np.array(work.scene["seams"][seam]["at"])
+        line = rows.points[:, layer]
+        for name in dict.fromkeys(c["trim"] for c in caught):
+            ends = {c["end"]: c["at"] for c in caught if c["trim"] == name}
+            places = {
+                end: np.array([np.interp(f, at, work.at[line][:, i]) for i in range(3)])
+                for end, f in ends.items()
+            }
+            host = work.parts[int(work.owner[line[len(line) // 2]])]
+            self._lead(
+                work.ribbon[name],
+                places,
+                work.at[host.points].mean(axis=0) - next(iter(places.values())),
+            )
+            is_smooth = int(work.owner[host.points[0]]) not in self.fixed
+            if is_smooth and len(ends) == self._ends_fastened(name):
+                self._lay_flat(work.ribbon[name], int(work.owner[host.points[0]]))
+            else:
+                for end in ends:
+                    work.hold(work.ribbon[name], end, line)
+
+    def _ends_fastened(self, name: str) -> int:
+        """
+        How many ends of a strap are fastened to something in all.
+        """
+        scene = self.work.scene
+        caught = sum(c["trim"] == name for seam in scene["seams"].values() for c in seam["caught"])
+        attached = [
+            s["operation"]["what"] for s in scene["steps"] if s["operation"]["type"] == "attach"
+        ]
+        return caught + sum(w.get("trim") == name and w.get("end") is not None for w in attached)
+
+    def _lay_flat(self, ribbon: int, host: int) -> None:
+        """
+        Let a strap lie on the right side of a piece from now on, wherever that goes.
+        """
+        work = self.work
+        points, below = work.parts[ribbon].points, work.parts[host].points
+        rest = np.column_stack([work.rest[below], np.zeros(len(below))])
+        back = fit_space(work.at[below], rest).of(work.at[points])
+        rider = work.on(host, back[:, :2])
+        if rider.shares.min() < -0.5:
+            # It reaches far beyond the piece, and hangs by its end.
+            for end, mine in work.parts[ribbon].ends.items():
+                near = work.at[work.parts[host].ring]
+                away = np.linalg.norm(near - work.at[mine].mean(axis=0), axis=1).min()
+                if away < 2 * work.step:
+                    work.hold(ribbon, end, work.parts[host].ring)
+            return
+        rider.points, rider.above = points, self.gap()
+        work.riders.append(rider)
+
+    def _lead(self, ribbon: int, places: dict[str, Points], toward: Points) -> None:
+        """
+        Bring a strap to where one or both of its ends are, and lay the rest in some direction.
+        """
+        work = self.work
+        part = work.parts[ribbon]
+        rest = work.rest[part.points]
+        long = float(rest[:, 0].max())
+        inward = _unit(toward * (1.0, 1.0, 0.0))
+        if len(places) == 2:
+            across = _unit(np.cross((0.0, 0.0, 1.0), places["end"] - places["start"]))
+            inward = across if across @ inward > 0 else -across
+            line = _loop(places["start"], places["end"], inward, long)
+        else:
+            way = np.linspace(0, 1, 200)[:, None] * long * inward
+            line = next(iter(places.values())) + (way if "start" in places else way[::-1])
+        beside = np.cross((0.0, 0.0, 1.0), np.gradient(line, axis=0))
+        beside /= np.maximum(np.linalg.norm(beside, axis=1), 1e-12)[:, None]
+        spots, whole = rest[:, 0] / long * (len(line) - 1), np.arange(len(line))
+        goal = np.column_stack([np.interp(spots, whole, line[:, i]) for i in range(3)])
+        goal += (
+            np.column_stack([np.interp(spots, whole, beside[:, i]) for i in range(3)])
+            * rest[:, 1:2]
+        )
+        goal[:, 2] += self.gap()
+        if ribbon in self.shown:
+            self.move({ribbon: blend(work.at[part.points].copy(), goal)}, 16)
+            return
+        size = work.size(self.shown) if self.shown else long
+        self.shown.append(ribbon)
+        self.move({ribbon: slide(goal, np.array([0.0, 0.5, 0.2]) * size)}, 14)
+
+    def _make(self, operation: dict) -> None:
+        name, work = operation["trim"], self.work
+        strip, ribbon = work.strip[name], work.ribbon[name]
+        trim = work.scene["trims"][name]
+        is_in_four = trim["made"]["fold"] == "in_four"
+        part = work.parts[strip]
+        rest = work.rest[part.points]
+        wide = 2 * float(rest[:, 1].max())
+        flat = np.column_stack([rest, np.zeros(len(rest))])
+        if is_in_four:
+            # Its wrong side is up, and ends up inside.
+            flat = flat * (1.0, -1.0, -1.0)
+        self.shown = [strip]
+        work.at[part.points] = flat
+        gap = 0.05 * wide
+        self.move(
+            {strip: slide(flat, np.array([0.0, 2.5 * wide, wide]))},
+            10,
+            stand=0.0,
+        )
+        self.wait(4)
+        zero = np.zeros((1, 3))
+        if is_in_four:
+            quarter = np.array([[0.0, wide / 4, 0.0]])
+            for side in (1.0, -1.0):
+                fold, _ = fold_between(quarter * side, quarter * side, 2 * quarter[0] * side)
+                self._fold_strip(
+                    part.points, lambda at, share, fold=fold: fold.apply(at, share, gap), 14
+                )
+        fold, _ = fold_between(zero, zero, np.array([0.0, 1.0, 0.0]))
+        self._fold_strip(
+            part.points, lambda at, share: fold.apply(at, share, 2 * gap), 20, best=0.55
+        )
+        rows = part.points.reshape(-1, 9)
+        if not is_in_four:
+            self._run([rows[::-1, 8]], 14, inset=trim["made"]["allowance_mm"] * MM)
+            self.picture()
+            self.lines.pop(strip, None)
+        self.wait(4)
+        grid = work.parts[ribbon]
+        rest = work.rest[grid.points]
+        goal = np.column_stack(
+            [
+                rest[:, 0] - rest[:, 0].max() / 2,
+                rest[:, 1] - wide / (8 if is_in_four else 4),
+                0 * rest[:, 0],
+            ]
+        )
+        work.at[grid.points] = goal
+        self.shown = [ribbon]
+        if is_in_four:
+            rows = grid.points.reshape(-1, 3)
+            self._run([rows[:, 0], rows[::-1, 2]], 22, inset=0.1 * trim["width_mm"] * MM)
+
+    def _fold_strip(
+        self,
+        points: Indices,
+        way: Callable[[Points, float], Points],
+        frames: int,
+        best: float = -1.0,
+    ) -> None:
+        start = self.work.at[points].copy()
+        for i in range(1, frames + 1):
+            self.work.at[points] = way(start, ease_in_out(i / frames))
+            self.snap()
+            if i == round(best * frames):
+                self.picture()
+
+    def _make_bow(self, operation: dict) -> None:
+        work = self.work
+        bow = work.ribbon[operation["bow"]]
+        shape = work.bows[operation["bow"]]
+        points = work.parts[bow].points
+        work.at[points] = shape
+        self.shown = [bow]
+        size = work.size([bow])
+        flat = shape * (1.0, 1.0, 0.02)
+        begin = flat + np.array([0.0, 0.0, 0.1 * size])
+        self.move({bow: blend(begin, shape)}, 20, stand=0.0)
+        self.picture()
+
+    def _attach(self, operation: dict) -> None:
+        work, what = self.work, operation["what"]
+        host = work.number[operation["piece"]]
+        mark = work.scene["pieces"][host]["marks"][operation["mark"]]
+        place = np.array([(p["x_mm"], p["y_mm"]) for p in mark]).mean(axis=0) * MM
+        ribbon = work.ribbon[what.get("trim") or what["bow"]]
+        self.enter([work.group(host)])
+        spot = work.on(host, place[None])
+        if what["what"] == "bow" or what.get("end") is None:
+            shape = work.bows.get(
+                what.get("bow", ""),
+                np.column_stack(
+                    [work.rest[work.parts[ribbon].points], np.zeros(len(work.parts[ribbon].points))]
+                ),
+            )
+            self._ride(
+                ribbon,
+                host,
+                spot,
+                place + shape[:, :2] - (0 if "bow" in what else shape[:, :2].mean(axis=0)),
+                shape[:, 2],
+            )
+            return
+        here = spot.place(work.at)[0]
+        self.face(spot.corners[0])
+        near = work.parts[host].points[
+            np.argsort(np.linalg.norm(work.rest[work.parts[host].points] - place, axis=1))[:6]
+        ]
+        end = what["end"]
+        other = "end" if end == "start" else "start"
+        places = {end: here}
+        fixed = [b for a, b in work.held if a in work.parts[ribbon].ends[other]]
+        if fixed:
+            places[other] = work.at[fixed].mean(axis=0)
+        self._lead(ribbon, places, np.array([0.0, 1.0, 0.0]))
+        work.hold(ribbon, end, near)
+        self.wait(6)
+        self.picture()
+
+    def _ride(self, part: int, host: int, spot: Rider, places: Points, above: Points) -> None:
+        """
+        Bring a part to its host, and fasten it flat there, all from one place.
+        """
+        work = self.work
+        a, b, c = (work.rest[spot.corners[0, i]] for i in range(3))
+        shares = np.linalg.solve(
+            np.array([[*a, 1.0], [*b, 1.0], [*c, 1.0]]).T,
+            np.column_stack([places, np.ones(len(places))]).T,
+        ).T
+        points = work.parts[part].points
+        rider = Rider(
+            points,
+            np.repeat(spot.corners, len(points), axis=0),
+            shares,
+            above[:, None] + self.gap(),
+        )
+        self.face(spot.corners[0])
+        goal = rider.place(work.at)
+        normal = goal.mean(axis=0) - work.at[spot.corners[0]].mean(axis=0)
+        off = 0.5 * work.size(work.group(host)) * _unit(normal)
+        self.shown.append(part)
+        self.move({part: slide(goal, off)}, 22)
+        work.riders.append(rider)
+        self.wait(6)
+        self.picture()
+
+    def _sew_on(self, operation: dict) -> None:
+        work = self.work
+        patch, host = work.number[operation["piece"]], work.number[operation["onto"]]
+        lies = self.work.scene["steps"][self.step]["lies"]
+        ring = np.array([(p["x_mm"], p["y_mm"], 0.0) for p in lies]) * MM
+        self.enter([work.group(host)])
+        for part in work.group(patch):
+            points = work.parts[part].points
+            rest = np.column_stack([work.rest[points], np.zeros(len(points))])
+            if part == patch:
+                own = np.column_stack([work.rest[work.parts[part].ring], np.zeros(len(ring))])
+                lay, _ = fit(own, ring, flip=False)
+                rider = work.on(host, lay.of(rest)[:, :2])
+                rider.points, rider.above = points, self.gap()
+                self.face(rider.corners.ravel())
+                goal = rider.place(work.at)
+                size = work.size(work.group(host))
+                off = np.array([0.6 * size, 0.0, 0.15 * size])
+                self.shown.append(part)
+                self.move(
+                    {part: slide(goal, off)},
+                    18,
+                    flaps=self._hemmed(part),
+                )
+                work.riders.append(rider)
+        named = {e["edge"] for e in operation["edges"]}
+        names = work.scene["pieces"][patch]["edges"]
+        strips = [(patch, i) for i, name in enumerate(names) if name in named]
+        self._run(self.along(strips), 26, inset=0.004)
+
+    def _hemmed(self, part: int) -> dict[tuple[int, int], float]:
+        return {(part, i): 0.97 for i in range(len(self.work.parts[part].ring))}
+
+    # Turning and filling.
+
+    def _turn(self, operation: dict) -> None:
+        work = self.work
+        opening = self._points_at(operation["through"])
+        group = work.group(int(work.owner[opening[0]]))
+        self.enter([group])
+        if not set(group) & self.solid:
+            self.inflate(group)
+        self.wait(4)
+        points = work.points_of(group)
+        start = work.at[points].copy()
+        door, middle = work.at[opening].mean(axis=0), start.mean(axis=0)
+        axis = _unit(door - middle)
+        depth = (door - start) @ axis
+        depth = np.clip(depth / depth.max(), 0, 1)
+        before = self.pressed(group)
+        for i in range(1, 49):
+            work.at[points] = through(start, depth, door, axis, i / 48)
+            if i == 8:
+                # The allowances are inside from now on.
+                self.folded.update(dict.fromkeys(before, GONE))
+            self.snap()
+            if i == 25:
+                self.picture()
+        for part in group:
+            self.outward[part] = -self.outward.get(part, -1.0)
+        # What was up before is up again.
+        up = np.array([0.0, 1.0, 0.0])
+        now_up = up - 2 * float(up @ axis) * axis
+        across = np.cross(now_up, up)
+        if np.linalg.norm(across) < 1e-6:
+            across = (
+                np.cross(axis, (0.0, 0.0, 1.0)) if abs(axis[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+            )
+        angle = math.acos(max(-1.0, min(1.0, float(now_up @ up))))
+        now = work.at[points].copy()
+        frames = 22 if angle > 0.1 else 1
+        for i in range(1, frames + 1):
+            turned = about(_unit(across), angle * ease_in_out(i / frames))
+            work.at[points] = (now - door) @ turned.T + door
+            self.snap()
+        if self._is_sewn_later(group):
+            self.lie_down(group)
+        else:
+            self.simulate(group, 12, pressure=0.7)
+            self.show_front()
+
+    def _is_sewn_later(self, group: list[int]) -> bool:
+        for step in self.work.scene["steps"][self.step + 1 :]:
+            operation = step["operation"]
+            if (
+                operation["type"] == "sew"
+                and np.isin(self.work.owner[self.work.rows(operation["seam"]).points], group).any()
+            ):
+                return True
+        return False
+
+    def _stuff(self, operation: dict) -> None:
+        group = self.work.group(int(self.work.owner[self._points_at(operation["through"])[0]]))
+        self.enter([group])
+        self.simulate(group, 34, pressure=4.0)
+        self.picture()
+
+    def _close(self, operation: dict) -> None:
+        work, seam = self.work, operation["seam"]
+        before = work.rows(seam)
+        work.closed.add(seam)
+        gap = np.flatnonzero(before.gap)
+        gap = np.arange(max(gap[0] - 1, 0), min(gap[-1] + 2, len(before.gap)))
+        line = before.points[gap]
+        group = work.group(int(work.owner[line[0, 0]]))
+        self.enter([group])
+        self.face(line[:, 0])
+        self.simulate(group, 12, pressure=0.6)
+        self._run([line[:, 0]], 20)
+        self.waiting = self._halves(seam, group)
+
+    def _halves(self, seam: str, group: list[int]) -> tuple[list[int], list[int]] | None:
+        """
+        A lining that hangs out of its shell, and all that hangs together. The parts at a closed gap
+        have another fabric than the rest then.
+        """
+        work = self.work
+        fabric = work.parts[int(work.owner[work.rows(seam).points[0, 0]])].fabric
+        pieces = [part for part in group if not work.parts[part].kind]
+        inner = [part for part in pieces if work.parts[part].fabric == fabric]
+        if len(inner) == len(pieces):
+            return None
+        return inner, group
+
+    def _insert(self, operation: dict) -> None:
+        work = self.work
+        inner, outer = (work.group(work.number[operation[k]]) for k in ("piece", "into"))
+        if inner == outer:
+            fabric = work.parts[work.number[operation["piece"]]].fabric
+            pieces = [part for part in inner if not work.parts[part].kind]
+            self.enter([inner])
+            self._tuck([part for part in pieces if work.parts[part].fabric == fabric], inner)
+            return
+        self.enter([outer, inner])
+        for group in (outer, inner):
+            if not set(group) & self.solid:
+                self.inflate(group)
+        rows = [work.rows(seam).points for seam in work.scene["seams"]]
+        facing = [
+            _facing(r, np.isin(work.owner[r], outer), np.isin(work.owner[r], inner)) for r in rows
+        ]
+        a, b = (np.concatenate([f[i] for f in facing]) for i in (0, 1))
+        goal, points = work.at.copy(), work.points_of(inner)
+        shell = work.at[work.points_of(outer)]
+        lay = fit_space(work.at[b], work.at[a]) if len(a) > 2 else None
+        if lay is not None and np.linalg.norm(
+            lay.of(work.at[b]) - work.at[a], axis=1
+        ).max() < FLAT * work.size(outer):
+            goal[points] = lay.of(work.at[points])
+            door = work.at[a].mean(axis=0)
+        else:
+            door = shell.mean(axis=0) + np.array([0.0, np.ptp(shell[:, 1]) / 2, 0.0])
+            goal[points] += shell.mean(axis=0) - work.at[points].mean(axis=0)
+        goal[points] = door + (goal[points] - door) * 0.94
+        above = work.at.copy()
+        out = _unit(door - shell.mean(axis=0)) * 1.15 * np.ptp(goal[points], axis=0).max()
+        above[points] = goal[points] + out
+        self.go(inner, above, 24)
+        start = above[points].copy()
+        for i in range(1, 31):
+            work.at[points] = start + (goal[points] - start) * ease_in_out(i / 30)
+            self.snap()
+            if i == 14:
+                self.picture()
+
+    def _tuck(self, inner: list[int], group: list[int]) -> None:
+        """
+        Push one half of the work into the other, such as a lining into its shell.
+        """
+        work = self.work
+        self.waiting = None
+        self.enter([group])
+        if not set(group) & self.solid:
+            self.inflate(group)
+        pairs = work.pairs()
+        sides = np.isin(work.owner[pairs], inner)
+        rim = np.unique(pairs[sides[:, 0] != sides[:, 1]])
+        moving = np.setdiff1d(work.points_of(inner), rim)
+        self.move({}, 10, turn=-0.55)
+        start, door = work.at[moving].copy(), work.at[rim].mean(axis=0)
+        axis = _unit(door - start.mean(axis=0))
+        depth = (door - start) @ axis
+        depth = np.clip(depth / depth.max(), 0, 1)
+        for i in range(1, 41):
+            work.at[moving] = through(start, depth, door, axis, i / 40, end=0.9)
+            self.snap()
+            if i == 20:
+                self.picture()
+        # The mouth is up then, and the camera looks into it.
+        points = work.points_of(group)
+        now, middle = work.at[points].copy(), work.at[points].mean(axis=0)
+        angle = math.atan2(axis[0], axis[1]) - math.pi
+        angle = math.atan2(math.sin(angle), math.cos(angle))
+        rise = self.rise
+        for i in range(1, 21):
+            share = ease_in_out(i / 20)
+            work.at[points] = (now - middle) @ about(
+                np.array([0.0, 0.0, 1.0]), angle * share
+            ).T + middle
+            self.rise = rise + (0.5 - rise) * share
+            self.snap()
+        self._raise_handles(group)
+
+    def _raise_handles(self, group: list[int]) -> None:
+        """
+        Straps that hold on to the rim with both ends stand up from it.
+        """
+        work = self.work
+        for rider in list(work.riders):
+            part = int(work.owner[rider.points[0]])
+            if part not in group or work.parts[part].kind != "ribbon":
+                continue
+            ends = {
+                end: work.at[points].mean(axis=0) for end, points in work.parts[part].ends.items()
+            }
+            top = work.at[work.points_of([p for p in group if not work.parts[p].kind])][:, 1]
+            if any(top.max() - at[1] > 0.12 * np.ptp(top) for at in ends.values()):
+                continue
+            work.riders.remove(rider)
+            host = work.parts[int(work.owner[rider.corners[0, 0]])]
+            self._lead(part, ends, np.array([0.0, 1.0, 0.0]))
+            for end in ends:
+                work.hold(part, end, host.ring)
+
+    # Edges.
+
+    def _finish(self, operation: dict) -> None:
+        work = self.work
+        strips: dict[str, list[tuple[int, int]]] = {}
+        depth = 0.0
+        for edge in operation["edges"]:
+            part = work.number[edge["piece"]]
+            piece = work.scene["pieces"][part]
+            finish = piece["finishes"].get(edge["edge"], {"type": "raw"})
+            depth = max(depth, finish.get("depth_mm", 0.0) * MM)
+            here = [(part, i) for i, name in enumerate(piece["edges"]) if name == edge["edge"]]
+            strips.setdefault(finish["type"], []).extend(here)
+        parts = list(dict.fromkeys(part for here in strips.values() for part, _ in here))
+        groups: list[list[int]] = []
+        for part in parts:
+            if not any(part in group for group in groups):
+                groups.append(work.group(part))
+        self.enter(groups)
+        lines = self.along([s for here in strips.values() for s in here])
+        self.face(np.concatenate(lines))
+        self.glow = lines
+        self.wait(8)
+        self.glow = []
+        if "hem" in strips:
+            self.move({}, 18, flaps=dict.fromkeys(strips["hem"], 0.97))
+        for kind, here in strips.items():
+            runs = self.along(here)
+            if kind == "bound":
+                for run in runs:
+                    self.bands.setdefault(int(work.owner[run[0]]), []).append((run, 0.0, "binding"))
+            if kind != "raw":
+                self._run(runs, 30, inset=0.8 * depth if kind == "hem" else 0.003)
+
+    def _topstitch(self, operation: dict) -> None:
+        self._go_on()
+        work, target = self.work, operation["target"]
+        if "seam" in target:
+            column = work.rows(target["seam"]).points[:, 0]
+            strips = self.strips_at(column)
+        else:
+            strips = self._strips_of(target)
+        group = work.group(strips[0][0])
+        self.enter([group])
+        runs = self.along(strips)
+        self.face(np.concatenate(runs))
+        self._run(runs, 30, inset=0.012 * work.size(group))
+
+    def _strips_of(self, target: dict) -> list[tuple[int, int]]:
+        work = self.work
+        if "piece" in target:
+            part = work.number[target["piece"]]
+            return [(part, i) for i in range(len(work.parts[part].ring))]
+        out = []
+        for edge in target["edges"]:
+            part = work.number[edge["piece"]]
+            out += [
+                (part, i)
+                for i, name in enumerate(work.scene["pieces"][part]["edges"])
+                if name == edge["edge"]
+            ]
+        return out
+
+    def _zip(self, operation: dict) -> None:
+        work = self.work
+        rows = work.rows(operation["seam"])
+        gap = np.flatnonzero(rows.gap)
+        gap = np.arange(max(gap[0] - 1, 0), min(gap[-1] + 2, len(rows.gap)))
+        group = work.group(int(work.owner[rows.points[0, 0]]))
+        self.enter([group])
+        self.face(rows.points[gap, 0])
+        for line in (rows.points[gap, 0], rows.points[gap, 1]):
+            for run in self.along(self.strips_at(line)):
+                self.bands.setdefault(int(work.owner[run[0]]), []).append((run, 0.0, "zip"))
+        runs = [run for i in (0, 1) for run in self.along(self.strips_at(rows.points[gap, i]))]
+        self._run(runs, 30, inset=0.006)
+
+    def _thread(self, operation: dict) -> None:
+        work = self.work
+        strips = self._strips_of({"edges": operation["through"]})
+        group = work.group(strips[0][0])
+        self.enter([group])
+        runs = self.along(strips)
+        self.face(np.concatenate(runs))
+        finish = [
+            f for f in work.scene["pieces"][strips[0][0]]["finishes"].values() if f["type"] == "hem"
+        ]
+        inset = 0.45 * finish[0]["depth_mm"] * MM if finish else 0.006
+        for run in runs:
+            whole = self.bands.setdefault(int(work.owner[run[0]]), [])
+            whole.append((run[:2], inset, "cord"))
+            for i in range(2, len(run) + 1):
+                whole[-1] = (run[:i], inset, "cord")
+                self.snap()
+        self.picture()
+
+    # Layers and the rest.
+
+    def _stack(self, operation: dict) -> None:
+        self._pile([self.work.number[name] for name in operation["pieces"]])
+
+    def _fuse(self, operation: dict) -> None:
+        self._pile([self.work.number[operation[k]] for k in ("onto", "piece")])
+
+    def _pile(self, parts: list[int]) -> None:
+        """
+        Lay pieces on each other, by a seam that they share later or by their middles.
+        """
+        work = self.work
+        self.enter([work.group(parts[0])])
+        for part in parts[1:]:
+            group = work.group(part)
+            if parts[0] in group:
+                continue
+            points = work.points_of(group)
+            goal = work.at.copy()
+            shared = self._shared(parts[0], part)
+            if shared is None:
+                lay = fit_space(
+                    work.at[points],
+                    work.at[points]
+                    - work.at[points].mean(axis=0)
+                    + work.at[work.parts[parts[0]].points].mean(axis=0),
+                )
+            else:
+                (a, b), is_same = shared
+                lay, _ = fit(work.at[b], work.at[a], flip=not is_same)
+            goal[points] = lay.of(work.at[points])
+            goal[points, 2] += (
+                work.at[work.points_of(self.shown)][:, 2].max() - goal[points, 2].min() + self.gap()
+            )
+            self.shown += group
+            off = np.array([0.7, 0.0, 0.2]) * work.size(self.shown)
+            work.at[points] = goal[points]
+            ways = {p: slide(work.at[work.parts[p].points].copy(), off) for p in group}
+            self.move(ways, 18)
+            below = work.parts[parts[0]].points
+            for mine in work.parts[part].ring[::6].tolist():
+                away = np.linalg.norm((work.at[below] - work.at[mine])[:, :2], axis=1)
+                work.held.append((mine, int(below[int(np.argmin(away))])))
+        self.fixed.update(work.group(parts[0]))
+        self.picture()
+
+    def _shared(self, first: int, second: int) -> tuple[tuple[Indices, Indices], bool] | None:
+        """
+        The points of a seam that holds two parts, and whether their right sides face the same way.
+        """
+        for name in self.work.scene["seams"]:
+            rows = self.work.rows(name)
+            owner = self.work.owner[rows.points]
+            if (owner == first).any() and (owner == second).any():
+                a, b = _facing(rows.points, owner == first, owner == second)
+                flips = [
+                    rows.flips[int(np.argmax((owner == p).any(axis=0)))] for p in (first, second)
+                ]
+                return (a, b), flips[0] == flips[1]
+        return None
+
+    def _press(self, operation: dict) -> None:
+        self._go_on()
+        target = operation["target"]
+        points = self._points_at(target)
+        self.enter([self.work.group(int(self.work.owner[points[0]]))])
+        self.face(points)
+        self.glow = (
+            self._lines_of(points)
+            if "seam" not in target
+            else self._lines_of(self.work.rows(target["seam"]).points[:, 0])
+        )
+        self.wait(16)
+        self.picture()
+        self.glow = []
+
+    def _manual(self, _operation: dict) -> None:
+        self._go_on()
+        self.wait(14)
+
+    def _go_on(self) -> None:
+        """
+        Push in the lining that hangs out after its gap was closed.
+        """
+        if self.waiting:
+            self._tuck(*self.waiting)
+
+    def _points_at(self, target: dict) -> Indices:
+        """
+        The points of a gap in a seam, or of some edges.
+        """
+        if "seam" in target:
+            rows = self.work.rows(target["seam"])
+            return rows.points[rows.gap].ravel() if rows.gap.any() else rows.points[:, 0]
+        return np.concatenate(self.along(self._strips_of(target)))
+
+    def _lines_of(self, points: Indices) -> list[Indices]:
+        """
+        Lines of points, split where they go to another part.
+        """
+        cuts = np.flatnonzero(np.diff(self.work.owner[points])) + 1
+        return [run for run in np.split(points, cuts) if len(run) > 1]
+
+
+def _facing(points: Indices, first: Indices, second: Indices) -> tuple[Indices, Indices]:
+    """
+    For each place of a seam that has both, a point of the first and one of the second part.
+    """
+    rows = first.any(axis=1) & second.any(axis=1)
+    a = points[rows, np.argmax(first[rows], axis=1)]
+    b = points[rows, np.argmax(second[rows], axis=1)]
+    return a, b
+
+
+def _nearest(points: Points, line: Points, there: Points) -> tuple[Points, Points]:
+    """
+    For each point the place on a line that is closest to it, as it is in `there`, and how far.
+    """
+    a, b = line[:-1], line[1:]
+    along = b - a
+    share = ((points[:, None] - a) * along).sum(axis=2) / np.maximum((along**2).sum(axis=1), 1e-15)
+    share = np.clip(share, 0, 1)
+    away = np.linalg.norm(points[:, None] - (a + share[:, :, None] * along), axis=2)
+    best = np.argmin(away, axis=1)
+    rows = np.arange(len(points))
+    part = share[rows, best][:, None]
+    return there[best] * (1 - part) + there[best + 1] * part, away[rows, best]
+
+
+def _held(points: Indices, held: Indices) -> list[Indices]:
+    """
+    The parts of a line that are held.
+    """
+    cuts = np.flatnonzero(np.diff(held.astype(int))) + 1
+    pieces, flags = np.split(points, cuts), np.split(held, cuts)
+    return [p for p, f in zip(pieces, flags, strict=True) if f[0]]
+
+
+def _unit(way: Points) -> Points:
+    return way / max(float(np.linalg.norm(way)), 1e-12)
+
+
+def _loop(start: Points, end: Points, inward: Points, length: float) -> Points:
+    """
+    A line of a given length from one place to another, that bends toward one side.
+    """
+    t = np.linspace(0, 1, 200)[:, None]
+    low, high = 0.0, length
+    line = start + (end - start) * t
+    for _ in range(30):
+        deep = (low + high) / 2
+        line = (
+            start
+            + (end - start) * (t - 0.6 * np.sin(2 * math.pi * t) / (2 * math.pi))
+            + inward * deep * np.sin(math.pi * t) ** 0.7
+        )
+        if np.linalg.norm(np.diff(line, axis=0), axis=1).sum() < length:
+            low = deep
+        else:
+            high = deep
+    return line

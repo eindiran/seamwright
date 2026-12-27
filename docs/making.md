@@ -30,7 +30,22 @@ save `seamwright machine > mine.toml`, measure it, and pass `--machine mine.toml
 
 The limits of what fits come from the machine. The limits of what is difficult are rules of thumb.
 
-Not rated:
+## Seeing it
+
+`seamwright film design.star -o out` has [Blender](https://www.blender.org) act the steps out. It writes
+a picture of each step, `finished.png`, and `steps.mp4`. `--no-film` leaves the film out, and takes
+seconds.
+
+- Look at the pictures before you hand a design over: a piece that is sewn on upside down, or work that
+  stays inside out, is easier to see than to read
+- The right side of a fabric has the full color, and its wrong side is pale. A step that is not natural
+  to sew has its rating below it
+- `the picture of step N may be wrong` is about the picture. `check` decides about the design
+- The cloth shows how the pieces lie. It is no fitting: it has no weight and no body in it, and folds of
+  thick fabric look like thin ones
+- What only a `manual()` says is not acted out
+
+## Not rated
 
 - Steps by hand, such as `close()`, stitching a bow onto a stuffed toy, and what `manual()` says
 - Slippery or stretching fabric, and turning at corners inside a tube

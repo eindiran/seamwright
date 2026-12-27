@@ -8,10 +8,11 @@ help:
 	@printf '  all           Build all targets\n'
 	@printf '  test          Run the tests\n'
 	@printf '  lint          Run clippy and cargo audit (read-only)\n'
+	@printf '  types         Check the types in the scripts for Blender\n'
 	@printf '  deny          Check licenses, sources, and advisories\n'
 	@printf '  format        Apply cargo fmt in place\n'
 	@printf '  format-check  Check formatting without changing files\n'
-	@printf '  check         format-check, lint, deny, test, pre-commit\n'
+	@printf '  check         format-check, lint, types, deny, test, pre-commit\n'
 	@printf '  clean         Remove build artifacts and generated output\n'
 
 .PHONY: all
@@ -27,6 +28,10 @@ lint:
 	cargo clippy --all-targets --all-features -- -D warnings
 	cargo audit
 
+.PHONY: types
+types:
+	cd crates/cli/blender && ty check
+
 .PHONY: deny
 deny:
 	cargo deny check
@@ -40,7 +45,7 @@ format-check:
 	cargo fmt --check
 
 .PHONY: check
-check: format-check lint deny test
+check: format-check lint types deny test
 	pre-commit run --all-files
 
 .PHONY: clean

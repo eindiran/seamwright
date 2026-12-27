@@ -14,6 +14,7 @@ mod mouth;
 mod order;
 mod outline;
 mod path;
+mod ring;
 mod solve;
 mod surface;
 mod svd;
@@ -32,6 +33,7 @@ pub use path::{
     Bends, LayerLength, SeamEnd, bends, edge_around, edge_names, layer_lengths, run_names,
     seam_ends,
 };
+pub use ring::{Ring, SeamPoints, rings};
 pub use solve::solve;
 pub use trims::{
     Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,

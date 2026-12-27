@@ -13,7 +13,8 @@ cargo run -- check examples/pouch.star
 `seamwright guide` prints how to write a design. `render` draws it as a PNG, and `export`
 writes an SVG and a PDF that prints at true size on A4 or letter paper. Every command that
 reads a design takes `--json`. `--style` takes a look, `studio`, `mono`, or `blueprint`, or a
-file with your own colors, fonts, and boxes. `seamwright style` prints every setting.
+file with your own colors, fonts, and boxes. `seamwright style` prints every setting. `film` shows the
+steps in motion, and needs [Blender](https://www.blender.org).
 
 | Example | Shows |
 | --- | --- |
@@ -34,13 +35,13 @@ file with your own colors, fonts, and boxes. `seamwright style` prints every set
 | `crates/model` | The design as data: panels, pieces, seams, materials, steps, diagnostics |
 | `crates/kernel` | Curves, cut lines, notches, checks, and the solver |
 | `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end, and the built-in blocks |
-| `crates/cli` | The command, the styles, the sewing machines, and the SVG, PNG, and PDF writers |
+| `crates/cli` | The command, the styles, the sewing machines, the SVG, PNG, and PDF writers, and the scripts for Blender |
 | `docs/language.md`, `docs/trims.md`, `docs/sizes.md`, `docs/blocks.md`, `docs/making.md` | The guide for authors of designs |
 | `docs/architecture.md` | The stages, the rules between them, and what comes next |
 
 ## Building
 
 Install [rustup](https://rustup.rs), `cargo-audit`, `cargo-deny`,
-[checkmake](https://github.com/checkmake/checkmake), and
+[checkmake](https://github.com/checkmake/checkmake), [ty](https://github.com/astral-sh/ty), and
 [pre-commit](https://pre-commit.com). Then run `make` for the list of targets.
 `make check` runs everything.

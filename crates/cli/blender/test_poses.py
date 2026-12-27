@@ -1,0 +1,126 @@
+"""
+Tests of the placements and of the cloth. Blender runs them, as in `crates/cli/tests/film.rs`.
+"""
+
+import math
+import sys
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from cloth import Cloth, neighbors
+from poses import carry, fit, fit_space, fold_between, through
+
+SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+
+
+def test_a_piece_is_laid_on_another_by_turning_it_over() -> None:
+    """
+    The right edge of one lies on the left edge of the other, and the rest on the same side.
+    """
+    lay, miss = fit(SQUARE[[1, 2]], SQUARE[[0, 3]], flip=True)
+    assert miss < 1e-9
+    assert np.allclose(lay.of(SQUARE)[:, 0], [2.0, 0.0, 0.0, 2.0])
+    beside, _ = fit(SQUARE[[1, 2]], SQUARE[[0, 3]], flip=False)
+    assert np.allclose(beside.of(SQUARE)[:, 0], [-2.0, 0.0, 0.0, -2.0])
+
+
+def test_a_fold_brings_two_edges_together() -> None:
+    """
+    The side that moves goes over the table, and a point close to the line ends up on it.
+    """
+    fold, miss = fold_between(SQUARE[[0, 3]], SQUARE[[1, 2]], SQUARE.mean(axis=0))
+    assert miss < 1e-9
+    half = fold.apply(SQUARE, 0.5, 0.0)
+    assert half[1, 2] > 0.9
+    done = fold.apply(np.vstack([SQUARE, [1.04, 0.5, 0.0]]), 1.0, 0.01, snap=0.1)
+    assert np.allclose(done[1, :2], SQUARE[0, :2])
+    assert math.isclose(done[4, 0], 1.0)
+
+
+def test_a_stiff_piece_keeps_its_shape_on_its_way() -> None:
+    """
+    Also while it turns over.
+    """
+    lay, _ = fit(SQUARE[[1, 2]], SQUARE[[0, 3]], flip=True)
+    way = carry(SQUARE, lay.of(SQUARE))
+    side = np.linalg.norm(SQUARE[1] - SQUARE[0])
+    for share in (0.0, 0.3, 0.7, 1.0):
+        now = way(share)
+        assert math.isclose(float(np.linalg.norm(now[1] - now[0])), side)
+    assert np.allclose(way(1.0), lay.of(SQUARE))
+
+
+def test_turning_ends_in_the_mirror_image() -> None:
+    """
+    A shape that is turned right side out through an opening is its own mirror image beyond it.
+    """
+    rng = np.random.default_rng(1)
+    cloud = rng.random((40, 3)) - np.array([0.5, 1.5, 0.5])
+    axis, door = np.array([0.0, 1.0, 0.0]), np.zeros(3)
+    depth = -cloud[:, 1] / 1.5
+    done = through(cloud, depth, door, axis, 1.0)
+    assert np.allclose(done, cloud * (1.0, -1.0, 1.0))
+    placed = fit_space(cloud, done)
+    assert np.abs(placed.of(cloud) - done).max() > 0.1
+
+
+def test_cloth_opens_to_a_tube_and_hardly_stretches() -> None:
+    """
+    Two layers that are sewn at both sides, with pressure between them.
+    """
+    n = 12
+    grid = np.array([(x, y) for y in range(n + 1) for x in range(n + 1)], dtype=float) / n
+    cell = np.array([y * (n + 1) + x for y in range(n) for x in range(n)])
+    faces = np.concatenate(
+        [
+            np.column_stack([cell, cell + 1, cell + n + 2]),
+            np.column_stack([cell, cell + n + 2, cell + n + 1]),
+        ]
+    )
+    count = len(grid)
+    rest = np.concatenate([grid, grid])
+    start = np.column_stack([rest, np.repeat([0.0, 0.01], count)])
+    both = np.concatenate([faces[:, ::-1], faces + count])
+    side = np.flatnonzero((grid[:, 0] == 0.0) | (grid[:, 0] == 1.0))
+    cloth = Cloth(rest, both, np.column_stack([side, side + count]))
+    end = cloth.run(start, frames=40, push=0.001)[-1]
+    assert np.allclose(end[side], end[side + count])
+    # A circle of the same way around is 2 / pi across.
+    middle = (n // 2) * (n + 1) + n // 2
+    assert 0.4 < end[middle + count, 2] - end[middle, 2] < 0.7
+    pairs = both[:, :2]
+    now = np.linalg.norm(end[pairs[:, 0]] - end[pairs[:, 1]], axis=1)
+    flat = np.linalg.norm(rest[pairs[:, 0]] - rest[pairs[:, 1]], axis=1)
+    assert np.percentile(np.abs(now / flat - 1), 90) < 0.1
+
+
+def test_neighbors_share_a_side() -> None:
+    """
+    Two triangles of a square are neighbors once.
+    """
+    found = neighbors(np.array([[0, 1, 2], [0, 2, 3]]))
+    assert np.sort(found, axis=1).tolist() == [[0, 1]]
+
+
+def main() -> None:
+    """
+    Run all tests, and end with an error when one fails.
+    """
+    failed = 0
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            try:
+                test()
+            except AssertionError:
+                failed += 1
+                traceback.print_exc()
+            print(("FAILED " if failed else "passed ") + name, flush=True)
+    if failed:
+        sys.exit(1)
+
+
+main()

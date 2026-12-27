@@ -1,0 +1,189 @@
+//! A design as Blender needs it: the pieces as rings of points, what each seam brings together, and
+//! the steps with their text and their rating.
+
+use std::collections::BTreeMap;
+
+use seamwright_kernel::{Ring, obstacles, rings, seam_letters};
+use seamwright_model::{
+    Construction, Dart, Design, Ease, Finish, Machine, Operation, Panel, Point, Seam, Trim,
+};
+use serde::Serialize;
+
+use crate::describe::instructions;
+
+#[derive(Debug, Serialize)]
+pub struct Scene<'a> {
+    name: &'a str,
+    /// The distance between points inside the pieces.
+    step_mm: f64,
+    pieces: Vec<ScenePiece<'a>>,
+    seams: BTreeMap<String, SceneSeam<'a>>,
+    trims: &'a BTreeMap<String, Trim>,
+    bows: &'a BTreeMap<String, seamwright_model::Bow>,
+    steps: Vec<SceneStep<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct ScenePiece<'a> {
+    piece: String,
+    points: Vec<Point>,
+    /// For the line from each point to the next one: its edge, and the fabric outside it.
+    edges: Vec<String>,
+    allowance_mm: Vec<f64>,
+    fabric: &'a str,
+    /// Batting and the like, which nobody sees once the work is closed.
+    is_filling: bool,
+    /// A strip that a strap is made from.
+    is_strap: bool,
+    finishes: &'a BTreeMap<String, Finish>,
+    /// Lines that the piece is folded along: those of its pleats.
+    creases: Vec<[Point; 2]>,
+    /// Seen from the right side, like the ring.
+    marks: BTreeMap<&'a str, Vec<Point>>,
+}
+
+#[derive(Debug, Serialize)]
+struct SceneSeam<'a> {
+    /// For each place along the seam, a piece and a point of it for each layer.
+    places: Vec<Vec<(usize, usize)>>,
+    /// Where each place is, as a fraction of the seam.
+    at: Vec<f64>,
+    letter: Option<String>,
+    #[serde(flatten)]
+    seam: &'a Seam,
+}
+
+#[derive(Debug, Serialize)]
+struct SceneStep<'a> {
+    text: String,
+    ease: Ease,
+    reason: Option<String>,
+    operation: &'a Operation,
+    /// For a patch: its ring where it lies on the other piece.
+    lies: Option<Vec<Point>>,
+}
+
+/// The design must have no errors.
+#[must_use]
+pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
+    let step_mm = step(design);
+    let (rings, mut points) = rings(design, step_mm);
+    let found = obstacles(design, machine);
+    let letters = seam_letters(design);
+    let steps = design.steps.iter().zip(instructions(design)).enumerate();
+    let steps = steps.map(|(i, (step, text))| {
+        let here = found.iter().filter(|o| o.step == i);
+        let worst = here.max_by_key(|o| o.ease);
+        SceneStep {
+            text,
+            ease: worst.map_or(Ease::Natural, |o| o.ease),
+            reason: worst.map(|o| o.reason.clone()),
+            operation: &step.operation,
+            lies: lies(design, &rings, &step.operation),
+        }
+    });
+    let steps = steps.collect();
+    let seams = design.seams.iter().filter_map(|(name, seam)| {
+        let points = points.remove(name)?;
+        let seam = SceneSeam {
+            places: points.places,
+            at: points.at,
+            letter: letters.get(name).cloned(),
+            seam,
+        };
+        Some((name.clone(), seam))
+    });
+    let seams = seams.collect();
+    let pieces = rings.into_iter().map(|ring| {
+        let piece = &design.pieces[&ring.piece];
+        let panel = &design.panels[&piece.panel];
+        let seen = |p: &Point| flipped(*p, piece.mirrored);
+        let marks = panel.marks.iter();
+        let marks = marks.map(|(name, at)| (name.as_str(), at.iter().map(seen).collect()));
+        ScenePiece {
+            fabric: &panel.material,
+            is_filling: design.materials[&panel.material].construction == Construction::Nonwoven,
+            is_strap: design.is_strap(&ring.piece),
+            marks: marks.collect(),
+            creases: creases(panel, seen),
+            finishes: &piece.finishes,
+            piece: ring.piece,
+            points: ring.points,
+            edges: ring.edges,
+            allowance_mm: ring.allowance_mm,
+        }
+    });
+    Scene {
+        name: &design.name,
+        step_mm,
+        pieces: pieces.collect(),
+        seams,
+        trims: &design.trims,
+        bows: &design.bows,
+        steps,
+    }
+}
+
+/// The fold and both edges of each pleat that runs across a panel.
+fn creases(panel: &Panel, seen: impl Fn(&Point) -> Point) -> Vec<[Point; 2]> {
+    let ends = |dart: &Dart| {
+        let [first, last] = [0, 1].map(|i| &panel.edges[&dart.legs[i]]);
+        [&first.from, &dart.tip, &last.to].map(|name| panel.points[name])
+    };
+    let across = panel.darts.values().filter_map(|dart| {
+        let partner = panel.darts.get(dart.pleat.as_ref()?.partner.as_ref()?)?;
+        let (here, there) = (ends(dart), ends(partner));
+        // The other end runs the other way around the outline.
+        (dart.tip < partner.tip).then_some([0, 1, 2].map(|i| [here[i], there[2 - i]]))
+    });
+    let lines = across.flatten();
+    lines.map(|line| line.map(|p| seen(&p))).collect()
+}
+
+fn flipped(p: Point, mirrored: bool) -> Point {
+    Point {
+        x_mm: if mirrored { -p.x_mm } else { p.x_mm },
+        y_mm: p.y_mm,
+    }
+}
+
+/// Fine enough for the curves of a small piece, and coarse enough for a quick simulation of a large
+/// one.
+fn step(design: &Design) -> f64 {
+    const POINTS: f64 = 2600.0;
+    let area = |piece: &seamwright_model::Piece| {
+        let points = design.panels[&piece.panel].points.values();
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in points {
+            low = [low[0].min(p.x_mm), low[1].min(p.y_mm)];
+            high = [high[0].max(p.x_mm), high[1].max(p.y_mm)];
+        }
+        (high[0] - low[0]) * (high[1] - low[1])
+    };
+    let pieces = design
+        .pieces
+        .iter()
+        .filter(|(name, _)| !design.is_strap(name));
+    let area: f64 = pieces.map(|(_, piece)| area(piece)).sum();
+    (area / POINTS).sqrt().clamp(4.0, 30.0)
+}
+
+fn lies(design: &Design, rings: &[Ring], operation: &Operation) -> Option<Vec<Point>> {
+    let Operation::SewOn {
+        piece, onto, at, ..
+    } = operation
+    else {
+        return None;
+    };
+    let ring = rings.iter().find(|r| r.piece == *piece)?;
+    let (patch, below) = (design.pieces[piece].mirrored, design.pieces[onto].mirrored);
+    let place = |p: &Point| {
+        let drawn = flipped(*p, patch);
+        let on = Point {
+            x_mm: drawn.x_mm + at.x_mm,
+            y_mm: drawn.y_mm + at.y_mm,
+        };
+        flipped(on, below)
+    };
+    Some(ring.points.iter().map(place).collect())
+}

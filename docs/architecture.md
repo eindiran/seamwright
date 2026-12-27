@@ -138,6 +138,22 @@ sees it, so checks and the solver have no rules of their own for either.
 - The expected ratings of known steps are a table in `crates/lang/tests/handling.rs`. A wrong rating from
   practice is added there first
 
+## Film
+
+- `ring.rs` in the kernel samples the outlines so that the layers of a seam have points at the same
+  places. `scene.rs` writes them for Blender with the steps, their text, and their rating
+- The scripts in `crates/cli/blender` are part of the program. `steps.py` acts each step out on `play.py`,
+  which moves the pieces and collects frames. `stage.py` draws them. Only `stage.py`, `film.py`, and the
+  triangulation in `work.py` use Blender
+- Work that can be spread flat is laid, folded, and opened out stiffly. Closed work goes through `cloth.py`,
+  where the points that a seam holds are one point. Blender's own cloth pulls them together with springs,
+  which crumple a small piece
+- Turning is a motion toward the mirror image, with the deepest part first. Bought trims, handles, and
+  patches ride on their piece
+- The scripts use Blender's API, which is under the GPL. They are separate files, and MIT is compatible
+- After each step the cloth is checked for strain, open seams, and sharp folds, and the step is named when
+  the picture may be wrong
+
 ## Style
 
 - `crates/cli/styles/studio.toml` is the default look and the list of every setting, with its
@@ -196,18 +212,16 @@ checks do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | Steps in Blender: how far the work has to crumple around the machine, and how much of it lies near the needle |
+| 1 | How far the work has to crumple around the machine, and how much of it lies near the needle |
 | 2 | Pictures in the instructions, a printed fabric layout, quilting lines |
 | 3 | DXF for pattern software |
 
 ### Simulation
 
 - Blender runs as a separate headless process, and seamwright works without it
-- The claim is that seams close, and where the pieces strain compared with each other. The
-  Cloth modifier has one mass and one isotropic stiffness for each object, so it cannot compare
-  strain with a real fabric's limit, or sew two weights of fabric together
-- Pieces need a starting position in space, which the model does not have
-- The job format is settled after the pouch has been sewn in Blender by hand-written script
+- `cloth.py` knows no contact. To rate a step, the cloth must not pass through itself or the machine, and
+  the layers near the needle have to be counted
+- A result is compared with steps of known difficulty before it changes a rating
 
 ## Tests
 
@@ -228,4 +242,3 @@ checks do not know whether a seam can still be reached under a presser foot.
   into parts
 - Whether stretch fabrics need negative ease in the solver or only in the inputs
 - How ease is spread along a seam. Today it is even, and a set-in sleeve wants it near the peak
-- The license. A Blender script uses Blender's GPL API and has to stay a separate file

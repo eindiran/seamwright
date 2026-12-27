@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use seamwright::{
-    Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_machine, built_in_names,
-    load_machine, pdf, picture, png, sheet, svg,
+    Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_machine,
+    built_in_names, load_machine, pdf, picture, png, sheet, svg,
 };
 use seamwright_lang::{evaluate, evaluate_sizes, library};
 
@@ -106,6 +106,20 @@ enum Command {
         output: PathBuf,
         #[arg(long, value_enum, default_value_t = PaperSize::A4)]
         paper: PaperSize,
+    },
+    /// Show the steps in motion: a picture of each and a film. Blender has to be installed
+    Film {
+        #[command(flatten)]
+        input: Input,
+        /// The directory to write to
+        #[arg(short, long, default_value = "out")]
+        output: PathBuf,
+        /// Only the pictures, which takes seconds. A film takes a minute or two
+        #[arg(long)]
+        no_film: bool,
+        /// The Blender program, when it is not on the PATH or in /Applications
+        #[arg(long)]
+        blender: Option<PathBuf>,
     },
 }
 
@@ -337,7 +351,44 @@ fn run(command: Command) -> anyhow::Result<bool> {
             )?;
             Ok(true)
         }
+        Command::Film {
+            input,
+            output,
+            no_film,
+            blender,
+        } => film(&input, &output, !no_film, blender),
     }
+}
+
+fn film(
+    input: &Input,
+    output: &Path,
+    has_film: bool,
+    blender: Option<PathBuf>,
+) -> anyhow::Result<bool> {
+    let (report, range) = load(input)?;
+    print(&report, input.json)?;
+    let Some(range) = range.filter(|_| report.ok) else {
+        eprintln!("nothing was drawn, because the design has errors");
+        return Ok(false);
+    };
+    let design = &range.base().design;
+    if design.steps.is_empty() {
+        eprintln!("there is nothing to show, because the design has no steps");
+        return Ok(false);
+    }
+    let machine = load_machine(&input.machine)?;
+    let doubts = Film::new(blender, has_film)?.shoot(design, &machine, output)?;
+    for Doubt { step, reason } in &doubts {
+        eprintln!("the picture of step {step} may be wrong: {reason}");
+    }
+    let film = if has_film { ", and steps.mp4" } else { "" };
+    eprintln!(
+        "wrote a picture of each of the {} steps, finished.png{film} to {}",
+        design.steps.len(),
+        output.display()
+    );
+    Ok(true)
 }
 
 /// What a block file is for, and the functions that it defines with their first line of help.

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use seamwright_kernel::{EdgeShape, Notch, check, cut_patterns};
+use seamwright_kernel::{EdgeShape, Notch, check, cut_patterns, layer_lengths, rings, signed_area};
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Diagnostic, Origin};
 
@@ -356,4 +356,56 @@ fn an_unknown_starts_between_its_limits() {
         "{}",
         found[0].message
     );
+}
+
+/// The points that a seam brings together lie along the whole of each layer, in its order. Mirrored
+/// pieces are turned over, so every ring runs counterclockwise.
+#[test]
+fn rings_have_points_along_every_seam() {
+    for name in ["pouch.star", "top.star", "skirt.star", "mask.star"] {
+        let design = evaluate(name, &example(name)).expect("the example runs");
+        let (all, seams) = rings(&design, 10.0);
+        for ring in &all {
+            let points = ring.points.iter();
+            let points: Vec<_> = points.map(|p| kurbo::Point::new(p.x_mm, p.y_mm)).collect();
+            assert!(signed_area(&points) > 0.0, "{name}: {}", ring.piece);
+            assert_eq!(ring.points.len(), ring.edges.len());
+        }
+        assert_eq!(seams.len(), design.seams.len());
+        for (seam, along) in &seams {
+            let others = layer_lengths(&design, &design.seams[seam]);
+            let first = others.first().map(|l| (0, l.first_mm));
+            let others = others.iter().map(|l| (l.layer, l.actual_mm));
+            for (layer, known) in first.into_iter().chain(others) {
+                let places: Vec<(usize, usize)> =
+                    along.places.iter().map(|row| row[layer]).collect();
+                // A seam goes on over a joint between two pieces, and over the mouth of a dart.
+                let is_along = |pair: &&[(usize, usize)]| {
+                    let (ring, count) = (&all[pair[0].0], all[pair[0].0].points.len());
+                    let (from, to) = (pair[0].1, pair[1].1);
+                    let ahead = (to + count - from) % count;
+                    let (from, steps) = if ahead <= count / 2 {
+                        (from, ahead)
+                    } else {
+                        (to, count - ahead)
+                    };
+                    let mut edges = (0..steps).map(|k| &ring.edges[(from + k) % count]);
+                    pair[0].0 == pair[1].0 && edges.all(|e| *e == ring.edges[from])
+                };
+                let step = |pair: &[(usize, usize)]| {
+                    let [a, b] = [pair[0], pair[1]].map(|(ring, i)| all[ring].points[i]);
+                    (a.x_mm - b.x_mm).hypot(a.y_mm - b.y_mm)
+                };
+                let steps = || places.windows(2);
+                let length: f64 = steps().filter(is_along).map(step).sum();
+                let joints = steps().filter(|pair| !is_along(pair));
+                let short = joints.map(|_| 14.0).sum::<f64>() + 0.01 * known + 1.0;
+                let off = known - length;
+                assert!(
+                    (-1.0..=short).contains(&off),
+                    "{name}: {seam} is off by {off} mm"
+                );
+            }
+        }
+    }
 }
