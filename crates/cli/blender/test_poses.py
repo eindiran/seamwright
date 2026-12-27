@@ -300,6 +300,25 @@ def test_a_mat_lies_flat_with_its_batting_inside() -> None:
     assert played.frames[-1].shown == [0, 1]
 
 
+def test_embroidery_stays_on_its_piece() -> None:
+    """
+    A motif is on the table with its piece from its step on, at its place and on the right side.
+    """
+    pieces = [_ring([(0.0, 0.0), (90.0, 0.0), (90.0, 60.0), (0.0, 60.0)], "face")]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": {}, "trims": {}, "bows": {}, "on_top": []}
+    nose = {"type": "embroider", "piece": "face", "thread": "black thread"}
+    steps = [{"operation": nose, "lies": [{"x_mm": 60.0, "y_mm": 20.0}]}]
+    work = Work({**scene, "steps": steps})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    motif = work.parts[work.motifs[0]]
+    assert played.frames[-1].shown == [0, work.motifs[0]]
+    spot = work.at[motif.points] - work.at[work.parts[0].points[0]]
+    assert np.allclose(spot[0, :2], (60.0 * MM, 20.0 * MM))
+    assert (spot[:, 2] > 0).all()
+
+
 def test_a_step_whose_cloth_has_no_place_is_undone_and_reported() -> None:
     """
     Its pictures would be blank. The steps around it are still shown.

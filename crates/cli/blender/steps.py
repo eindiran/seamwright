@@ -883,7 +883,33 @@ class Steps(Bodies):
         named = {e["edge"] for e in operation["edges"]}
         names = work.scene["pieces"][patch]["edges"]
         strips = [(patch, i) for i, name in enumerate(names) if name in named]
-        self._run(self.along(strips), 26, inset=0.004)
+        self._run(self.along(strips), 26, inset=min(0.004, 0.12 * work.size([patch])))
+
+    def _embroider(self, operation: dict) -> None:
+        """
+        Fill a place on a piece with stitches, from one side to the other.
+        """
+        self._go_on()
+        work = self.work
+        host, motif = work.number[operation["piece"]], work.motifs[self.step]
+        self.enter([work.group(host)])
+        points = work.parts[motif].points
+        rider = work.on(host, work.rest[points])
+        rider.points = points
+        # The thread lies on the cloth, below what is laid on it later.
+        rider.above = 0.3 * self.gap()
+        self.face(rider.corners.ravel())
+        self.shown.append(motif)
+        work.riders.append(rider)
+        rim = points[1:]
+        half = len(rim) // 2
+        sides = np.column_stack([rim[: half + 1], np.roll(rim[::-1], 1)[: half + 1]])
+        way = sides[:, [0, 1]].copy()
+        way[1::2] = way[1::2, ::-1]
+        self._run([way.ravel()], 40)
+        self.lines.pop(motif, None)
+        self.wait(8)
+        self.picture()
 
     def _hemmed(self, part: int) -> dict[tuple[int, int], float]:
         return {(part, i): 0.97 for i in range(len(self.work.parts[part].ring))}

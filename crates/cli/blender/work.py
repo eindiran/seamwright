@@ -28,7 +28,8 @@ class Part:
     ring: Indices
     allowance: Points
     faces: Indices
-    # Empty for a piece of the pattern, else what became of one: ribbon, strip, or bow.
+    # Empty for a piece of the pattern, else what became of one: ribbon, strip, or bow. A motif is
+    # embroidered.
     kind: str = ""
     ends: dict[str, Indices] = field(default_factory=dict)
 
@@ -102,6 +103,10 @@ class Work:
                 self._strip(name, trim)
         for name, bow in scene["bows"].items():
             self._bow(name, bow)
+        self.motifs: dict[int, int] = {}
+        for i, step in enumerate(scene.get("steps", [])):
+            if step["operation"]["type"] == "embroider":
+                self._motif(i, step)
         self.number = {p.name: i for i, p in enumerate(self.parts) if not p.kind}
         self.ribbon = {p.name: i for i, p in enumerate(self.parts) if p.kind in ("ribbon", "bow")}
         self.strip = {p.name: i for i, p in enumerate(self.parts) if p.kind == "strip"}
@@ -220,6 +225,22 @@ class Work:
         part = self._add(name, fabric, shape[:, :2], np.concatenate(faces))
         part.kind = "bow"
         self.bows[name] = shape
+
+    def _motif(self, step: int, data: dict) -> None:
+        """
+        What a step embroiders, as a round patch of thread. Its size is not known.
+        """
+        host = next(p for p in self._pieces if p.name == data["operation"]["piece"])
+        size = float(np.linalg.norm(np.ptp(self._rest[self._pieces.index(host)], axis=0)))
+        radius = float(np.clip(0.022 * size, 3 * MM, 12 * MM))
+        turn = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+        rim = radius * np.column_stack([np.cos(turn), 0.8 * np.sin(turn)])
+        place = np.array([data["lies"][0]["x_mm"], data["lies"][0]["y_mm"]]) * MM
+        n = np.arange(24)
+        faces = np.column_stack([0 * n, 1 + n, 1 + (n + 1) % 24])
+        points = place + np.concatenate([[(0.0, 0.0)], rim])
+        self._add(f"motif {step}", data["operation"]["thread"], points, faces).kind = "motif"
+        self.motifs[step] = len(self.parts) - 1
 
     def on(self, host: int, places: Points) -> "Rider":
         """

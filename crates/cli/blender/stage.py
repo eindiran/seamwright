@@ -39,6 +39,23 @@ FABRICS = [
 ]
 
 
+# The same for the thread of embroidery, by a word in its name.
+THREADS = {
+    "black": (0.0, 0.0, 0.06),
+    "white": (0.0, 0.0, 0.95),
+    "gray": (0.0, 0.0, 0.5),
+    "red": (0.99, 0.85, 0.75),
+    "pink": (0.95, 0.45, 0.92),
+    "orange": (0.07, 0.85, 0.92),
+    "yellow": (0.14, 0.75, 0.92),
+    "gold": (0.12, 0.7, 0.8),
+    "green": (0.36, 0.65, 0.45),
+    "blue": (0.6, 0.75, 0.6),
+    "purple": (0.78, 0.6, 0.55),
+    "brown": (0.07, 0.6, 0.3),
+}
+
+
 @dataclass
 class Line:
     """
@@ -90,10 +107,13 @@ class Stage:
         fabrics = list(dict.fromkeys(p.fabric for p in work.parts))
         own = work.scene["colors"]
         cloth = {}
+        threads = {p.fabric for p in work.parts if p.kind == "motif"}
         for i, name in enumerate(fabrics):
             color = FABRICS[i % len(FABRICS)]
             if name in own:
                 color = colorsys.rgb_to_hsv(*(part / 255 for part in own[name]))
+            elif name in threads:
+                color = _thread_color(name)
             cloth[name] = _cloth(name, color)
         self.pieces = [self._piece(part, cloth[part.fabric]) for part in work.parts]
         self.flaps = [self._flap(part, cloth[part.fabric]) for part in work.parts]
@@ -528,6 +548,14 @@ def _splines(curve: bpy.types.Curve, lines: list[Points], width: float) -> None:
         spline.points.foreach_set(
             "co", np.column_stack([line, np.ones(len(line))]).astype(np.float32).ravel()
         )
+
+
+def _thread_color(name: str) -> tuple[float, float, float]:
+    """
+    The color that the name of a thread says, or a dark one.
+    """
+    words = name.lower().replace("grey", "gray").split()
+    return next((THREADS[word] for word in words if word in THREADS), THREADS["black"])
 
 
 def _plain(name: str, color: tuple[float, float, float], glow: float = 0.0) -> bpy.types.Material:

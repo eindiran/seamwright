@@ -63,7 +63,7 @@ struct SceneStep<'a> {
     ease: Ease,
     reason: Option<String>,
     operation: &'a Operation,
-    /// For a patch: its ring where it lies on the other piece.
+    /// For a patch: its ring where it lies on the other piece. For embroidery: its place.
     lies: Option<Vec<Point>>,
     /// For pieces that are laid on each other: how each lies, from the bottom.
     layers: Vec<SceneLayer<'a>>,
@@ -123,7 +123,12 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
             ease: worst.map_or(Ease::Natural, |o| o.ease),
             reason: worst.map(|o| o.reason.clone()),
             operation: &step.operation,
-            lies: lies(design, &rings, &step.operation),
+            lies: match &step.operation {
+                Operation::Embroider { piece, at, .. } => {
+                    Some(vec![flipped(*at, design.pieces[piece].mirrored)])
+                }
+                operation => lies(design, &rings, operation),
+            },
             layers: layers(design, &rings, i),
         }
     });
