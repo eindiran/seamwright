@@ -627,6 +627,7 @@ impl Sketch<'_> {
 
     pub fn labels(&mut self, pattern: &CutPattern) {
         let style = &self.look.style;
+        let groups = alike(pattern);
         for label in &pattern.labels {
             let (role, show) = match label.kind {
                 LabelKind::Seam => (Role::Letter, style.show.letters),
@@ -635,7 +636,7 @@ impl Sketch<'_> {
             if !show {
                 continue;
             }
-            let text = all_texts(&label.texts);
+            let text = all_texts(&label.texts, &groups);
             let dart = pattern
                 .darts
                 .iter()
@@ -836,7 +837,18 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
             }
             TitleLine::Cut => lines.push((Role::Body, cut.clone())),
             TitleLine::Pieces if count > 1 && pattern.title != pattern.pieces.join(" + ") => {
-                lines.push((Role::Body, pattern.pieces.join(" / ")));
+                let groups = alike(pattern);
+                // Only names in groups are read with the letters.
+                let names = |group: &Vec<usize>| {
+                    let names = group.iter().map(|i| pattern.pieces[*i].as_str());
+                    names.collect::<Vec<_>>().join(" + ")
+                };
+                let names = if groups.len() == 1 {
+                    pattern.pieces.join(" / ")
+                } else {
+                    groups.iter().map(names).collect::<Vec<_>>().join(" / ")
+                };
+                lines.push((Role::Body, names));
             }
             TitleLine::Pieces => {}
             // The cutting list has the measures of each size.
@@ -874,12 +886,27 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
     lines
 }
 
-fn all_texts(texts: &[String]) -> String {
-    if texts.iter().all(|t| *t == texts[0]) {
-        texts[0].clone()
-    } else {
-        texts.join(" / ")
+/// The pieces of a pattern that have the same letters everywhere, such as the two layers of a leg, by
+/// their places in its list.
+fn alike(pattern: &CutPattern) -> Vec<Vec<usize>> {
+    let texts = |i: usize| pattern.labels.iter().map(move |l| l.texts.get(i));
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..pattern.pieces.len() {
+        match groups.iter_mut().find(|g| texts(g[0]).eq(texts(i))) {
+            Some(group) => group.push(i),
+            None => groups.push(vec![i]),
+        }
     }
+    groups
+}
+
+/// The text of each group of pieces, or one for all when it is the same.
+fn all_texts(texts: &[String], groups: &[Vec<usize>]) -> String {
+    if texts.iter().all(|t| *t == texts[0]) {
+        return texts[0].clone();
+    }
+    let shown: Vec<&str> = groups.iter().map(|g| texts[g[0]].as_str()).collect();
+    shown.join(" / ")
 }
 
 /// The colors of a piece inside its sewing line, and of its allowance.
@@ -997,4 +1024,39 @@ pub(crate) fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
         *p += by;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use seamwright_kernel::cut_patterns;
+    use seamwright_lang::evaluate;
+
+    use super::*;
+
+    /// Two legs of two layers are cut from one pattern, and each leg has its own seam.
+    #[test]
+    fn the_layers_of_a_leg_share_a_letter() {
+        let design = evaluate(
+            "legs.star",
+            r#"
+load("@blocks/shapes.star", "rectangle")
+f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
+shape = rectangle("leg", f, 6 * cm, 9 * cm)
+for side in ["left", "right"]:
+    a, b = [piece(side + layer, shape, mirrored = layer == "_in") for layer in ["_out", "_in"]]
+    seam(side, [a.left, a.bottom, a.right], [b.left, b.bottom, b.right], allowance = 7 * mm)
+"#,
+        )
+        .expect("it runs");
+        let patterns = cut_patterns(&design);
+        let [pattern] = &patterns[..] else {
+            panic!("{} patterns", patterns.len());
+        };
+        assert_eq!(pattern.pieces.len(), 4);
+        let groups = alike(pattern);
+        assert_eq!(groups.len(), 2);
+        let seams = pattern.labels.iter().filter(|l| l.kind == LabelKind::Seam);
+        let texts: Vec<String> = seams.map(|l| all_texts(&l.texts, &groups)).collect();
+        assert_eq!(texts, ["A / B"; 3]);
+    }
 }
