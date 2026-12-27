@@ -41,6 +41,14 @@ def outer(work: Work, seam: str) -> Indices:
     return work.rows(seam).points[:, [0, -1]]
 
 
+def is_closed(work: Work, parts: list[int]) -> bool:
+    """
+    Whether some pieces have no open edge left when all their seams are sewn.
+    """
+    sewn = np.concatenate([outer(work, seam).ravel() for seam in work.scene["seams"]])
+    return all(np.isin(work.parts[part].ring, sewn).all() for part in parts)
+
+
 def blown_up(work: Work, parts: list[int]) -> Points:
     """
     Where the points of some pieces are when all their seams are sewn, and air is inside. The right

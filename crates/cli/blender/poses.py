@@ -237,6 +237,27 @@ def through(
     return opening + side * narrow[:, None] + np.outer(along * (1.0 - (1.0 + end) * done), axis)
 
 
+def loop(start: Points, end: Points, inward: Points, length: float) -> Points:
+    """
+    A line of a given length from one place to another, that bends toward one side.
+    """
+    t = np.linspace(0, 1, 200)[:, None]
+    low, high = 0.0, length
+    line = start + (end - start) * t
+    for _ in range(30):
+        deep = (low + high) / 2
+        line = (
+            start
+            + (end - start) * (t - 0.6 * np.sin(2 * math.pi * t) / (2 * math.pi))
+            + inward * deep * np.sin(math.pi * t) ** 0.7
+        )
+        if np.linalg.norm(np.diff(line, axis=0), axis=1).sum() < length:
+            low = deep
+        else:
+            high = deep
+    return line
+
+
 def ease_in_out(share: float) -> float:
     """
     Start and stop softly.

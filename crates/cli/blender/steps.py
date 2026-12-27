@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from bodies import Bodies
+from bodies import CLOSED, Bodies
 from play import CLOSE, FINISHED, FLAT, Way, blend, slide
 from poses import (
     Indices,
@@ -18,6 +18,7 @@ from poses import (
     fit,
     fit_space,
     fold_between,
+    loop,
     through,
     wrapped,
 )
@@ -35,11 +36,11 @@ class Steps(Bodies):
     Plays the steps of a design through.
     """
 
-    def __init__(self, work: Work) -> None:
+    def __init__(self, work: Work, bodies: str = CLOSED) -> None:
         """
-        No step was played yet.
+        No step was played yet. `bodies` says what is shown in its finished form.
         """
-        super().__init__(work)
+        super().__init__(work, bodies)
         # Steps whose picture is missing or may be wrong, and why.
         self.missed: list[tuple[int, str]] = []
         # A lining that waits to be pushed into its shell, and all that hangs together.
@@ -101,7 +102,7 @@ class Steps(Bodies):
             return f"{100 * wrong / (right + wrong):.0f} percent of what is seen is a wrong side"
         body = self.body_shown()
         for part, sides in seen.items():
-            if body and sum(sides) == 0:
+            if body and self.is_stuffed(body.parts) and sum(sides) == 0:
                 return f'"{self.work.parts[part].name}" cannot be seen'
         return None
 
@@ -117,7 +118,8 @@ class Steps(Bodies):
             self._pleat(seam, rows)
             return
         body = self.body_of(int(self.work.owner[rows.points[0, 0]]))
-        if body and (body.here or not self._can_lie(rows, groups)):
+        on_table = {part for group in groups for part in group}
+        if body and (body.here & on_table or not self._can_lie(rows, groups)):
             self.join(body, seam, rows, groups)
             self._stitch(seam, rows)
             return
@@ -649,7 +651,7 @@ class Steps(Bodies):
         if len(places) == 2:
             across = _unit(np.cross((0.0, 0.0, 1.0), places["end"] - places["start"]))
             inward = across if across @ inward > 0 else -across
-            line = _loop(places["start"], places["end"], inward, long)
+            line = loop(places["start"], places["end"], inward, long)
         else:
             way = np.linspace(0, 1, 200)[:, None] * long * inward
             line = next(iter(places.values())) + (way if "start" in places else way[::-1])
@@ -858,7 +860,7 @@ class Steps(Bodies):
         self.enter([group])
         body = self.body_of(int(work.owner[opening[0]]))
         if body:
-            if not body.here:
+            if not body.here & set(group):
                 self.stand_up(body, group)
             self.turn_body(body, opening)
             return
@@ -937,8 +939,10 @@ class Steps(Bodies):
         group = work.group(int(work.owner[line[0, 0]]))
         self.enter([group])
         self.face(line[:, 0])
-        if self.body_of(int(work.owner[line[0, 0]])):
+        body = self.body_of(int(work.owner[line[0, 0]]))
+        if body:
             self._run([line[:, 0]], 20)
+            self.waiting = None if self.is_stuffed(body.parts) else self._halves(seam, group)
             return
         self.simulate(group, 12, pressure=0.6)
         self._run([line[:, 0]], 20)
@@ -1005,6 +1009,10 @@ class Steps(Bodies):
         work = self.work
         self.waiting = None
         self.enter([group])
+        body = self.body_shown()
+        if body:
+            self.tuck_body(body, inner)
+            return
         if not set(group) & self.solid:
             self.inflate(group)
         pairs = work.pairs()
@@ -1304,24 +1312,3 @@ def _held(points: Indices, held: Indices) -> list[Indices]:
 
 def _unit(way: Points) -> Points:
     return way / max(float(np.linalg.norm(way)), 1e-12)
-
-
-def _loop(start: Points, end: Points, inward: Points, length: float) -> Points:
-    """
-    A line of a given length from one place to another, that bends toward one side.
-    """
-    t = np.linspace(0, 1, 200)[:, None]
-    low, high = 0.0, length
-    line = start + (end - start) * t
-    for _ in range(30):
-        deep = (low + high) / 2
-        line = (
-            start
-            + (end - start) * (t - 0.6 * np.sin(2 * math.pi * t) / (2 * math.pi))
-            + inward * deep * np.sin(math.pi * t) ** 0.7
-        )
-        if np.linalg.norm(np.diff(line, axis=0), axis=1).sum() < length:
-            low = deep
-        else:
-            high = deep
-    return line

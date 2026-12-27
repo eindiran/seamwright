@@ -278,7 +278,10 @@ class Play:
         if self._upright(group, fold.origin, fold.normal) > 0:
             fold, _ = fold_between(work.at[b], work.at[a], middle)
         start = work.at[points].copy()
-        gap = self.gap() * (2.5 if any(work.parts[i].kind for i in group) else 1.0)
+        # What is sewn onto a layer has its place between the two.
+        riding = {int(work.owner[rider.points[0]]) for rider in work.riders}
+        is_thick = any(work.parts[i].kind or i in riding for i in group)
+        gap = self.gap() * (2.5 if is_thick else 1.0)
         for i in range(1, 29):
             work.at[points] = fold.apply(start, ease_in_out(i / 28), gap, 0.55 * work.step)
             self.snap()

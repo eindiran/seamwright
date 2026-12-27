@@ -20,6 +20,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from bodies import ALL, CLOSED, STUFFED
 from stage import Stage
 from steps import Steps
 from work import Work
@@ -55,9 +56,16 @@ def draw(chosen: argparse.Namespace) -> None:
     Play all steps, and draw this share of the pictures and of the frames.
     """
     part, parts = (int(n) for n in chosen.share.split("/"))
-    work = Work(json.loads(chosen.scene.read_text()))
-    steps = Steps(work)
-    steps.play()
+    scene = json.loads(chosen.scene.read_text())
+    # Where one way to show the work ends in doubt, another may not.
+    played: list[Steps] = []
+    for bodies in (CLOSED, STUFFED, ALL):
+        played.append(Steps(Work(scene), bodies))
+        played[-1].play()
+        if not played[-1].missed:
+            break
+    steps = min(played, key=lambda each: len(each.missed))
+    work = steps.work
     if part == 0:
         for step, reason in steps.missed:
             print(f"DOUBT {step + 1} {reason}", flush=True)

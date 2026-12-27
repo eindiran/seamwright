@@ -1,5 +1,5 @@
 """
-The steps of a body that is stuffed later, once it cannot lie flat any more.
+The steps of a body, once it cannot lie flat any more, such as a toy, or a shell with its lining.
 
 Each step shows the body in its finished form: inside out until it is turned, and limp until it is
 stuffed. What a seam only catches, such as a limb or a strip of spikes, points into the body until
@@ -12,11 +12,14 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloth import vertex_normals
-from form import blown_up, outer, surface
+from form import blown_up, is_closed, outer, surface
 from play import Play, Way
-from poses import Indices, Points, about, carry, ease_in_out, fit_space, through
+from poses import Indices, Points, about, carry, ease_in_out, fit_space, loop, through
 from work import Rows, Work
 
+# Work that is shown in its finished form: only what is stuffed, or also what has no open edge in
+# the end, or everything that cannot lie flat.
+STUFFED, CLOSED, ALL = "stuffed", "closed", "all"
 # How thick a body is before it is stuffed, as a share.
 LIMP = 0.45
 # Where the side that a step is about is turned to: toward the camera and up.
@@ -54,6 +57,8 @@ class Body:
     here: set[int] = field(default_factory=set)
     is_out: bool = False
     fill: float = LIMP
+    # Which way straps point from the rim, once a lining was pushed into its shell.
+    mouth: Points | None = None
     # What is wrong with its form.
     doubt: str | None = None
 
@@ -69,11 +74,12 @@ class Bodies(Play):
     Plays the steps of such bodies.
     """
 
-    def __init__(self, work: Work) -> None:
+    def __init__(self, work: Work, bodies: str = CLOSED) -> None:
         """
-        No body stands yet.
+        No body stands yet. `bodies` says what is shown as one.
         """
         super().__init__(work)
+        self._which = bodies
         self._bodies: dict[int, Body | None] = {}
         stuffed = [
             step["operation"]["through"]
@@ -95,12 +101,26 @@ class Bodies(Play):
         if part not in self._bodies:
             work = self.work
             parts = surface(work, part)
-            found = self._body(parts) if self._stuffed & set(parts) else None
-            if work.parts[part].kind:
-                found = None
+            is_one = self.is_stuffed(parts) or (
+                len(parts) > 1
+                and (self._which == ALL or (self._which == CLOSED and is_closed(work, parts)))
+            )
+            found = self._body(parts) if is_one and not work.parts[part].kind else None
             for each in parts:
                 self._bodies[each] = found
         return self._bodies[part]
+
+    def is_stuffed(self, parts: list[int]) -> bool:
+        """
+        Whether some pieces are around a filling in the end.
+        """
+        return bool(self._stuffed & set(parts))
+
+    def present(self, body: Body) -> list[int]:
+        """
+        What is on the table of a body. A shell and its lining are apart until their rim is sewn.
+        """
+        return [part for part in body.whole() if part in self.shown]
 
     def _body(self, parts: list[int]) -> Body:
         work = self.work
@@ -132,6 +152,8 @@ class Bodies(Play):
         doubts = (self.doubt_of(part, is_body=True) for part in parts)
         body.doubt = next((doubt for doubt in doubts if doubt), None)
         work.at = before
+        if not self.is_stuffed(parts):
+            body.fill = 1.0
         return body
 
     def _up_of(
@@ -206,7 +228,11 @@ class Bodies(Play):
         way = normal if body.is_out else -normal
         for hung in body.hung:
             points = work.points_of(hung.parts)
-            is_strip = len(hung.parts) == 1 and not work.parts[hung.parts[0]].kind
+            if work.parts[hung.parts[0]].kind:
+                mean = way[hung.seam].mean(axis=0)
+                at[points] = _strap(work, hung, at, mean, body.mouth)
+                continue
+            is_strip = len(hung.parts) == 1
             place = _strip if is_strip else _limb
             line, toward = at[hung.seam], way[hung.seam]
             if not body.is_out and not is_strip:
@@ -219,7 +245,7 @@ class Bodies(Play):
         """
         A pose, rolled about the long way of the body until some points of it face the camera.
         """
-        whole = goal[body.points]
+        whole = goal[self.work.points_of([p for p in self.present(body) if p in body.parts])]
         middle = (whole.min(axis=0) + whole.max(axis=0)) / 2
         out = goal - middle
         if points is None:
@@ -256,7 +282,7 @@ class Bodies(Play):
         """
         Bring a body into the form that it has now, with some points of it in front.
         """
-        parts = body.whole()
+        parts = self.present(body)
         goal, mine = self._seen(body, self.pose(body), points), self.work.points_of(parts)
         off = np.abs(goal[mine] - self.work.at[mine]).max()
         if off > 1e-3 * self.work.size(parts) or self.stand < 1.0:
@@ -304,7 +330,9 @@ class Bodies(Play):
             ends = [c for c in data["caught"] if c["trim"] == name]
             near = [int(np.abs(np.array(data["at"]) - c["at"]).argmin()) for c in ends]
             mine = np.concatenate([work.parts[ribbon].ends[c["end"]] for c in ends])
-            self._add(body, [ribbon], mine, np.repeat(rows.points[near, 0], 3))
+            there = np.repeat(rows.points[near, 0], 3)
+            self._add(body, [ribbon], mine, there)
+            work.held += list(zip(mine.tolist(), there.tolist(), strict=True))
             work.riders = [r for r in work.riders if work.owner[r.points[0]] != ribbon]
 
     def _add(self, body: Body, parts: list[int], mine: Indices, seam: Indices) -> None:
@@ -317,8 +345,9 @@ class Bodies(Play):
         """
         Roll a body until some points of it are in front, or go around other work.
         """
-        body = self.body_of(int(self.work.owner[points[0]]))
-        if body and body.here:
+        part = int(self.work.owner[points[0]])
+        body = self.body_of(part)
+        if body and part in body.here:
             self.show(body, points, 18)
         else:
             super().face(points)
@@ -327,21 +356,27 @@ class Bodies(Play):
         """
         Bring what a seam joins to a body, in the order of its layers.
         """
-        if not body.here:
-            base = max(groups, key=lambda group: len(set(group) & set(body.parts)))
+        base = max(groups, key=lambda group: len(set(group) & set(body.parts)))
+        if not body.here & set(base):
             self.enter([base])
             self.stand_up(body, base)
         self.enter(groups)
-        old = body.whole()
+        old = self.present(body)
         for group in groups:
             if set(group) & set(body.parts):
                 self._take(body, group)
         self._hang(body, seam)
+        straps = [p for hung in body.hung for p in hung.parts if self.work.parts[p].kind]
+        self.shown += [strap for strap in straps if strap not in self.shown]
         goal = self._seen(body, self.pose(body), rows.points[:, 0])
         self.go_as_one(old, goal, 18)
         self.glow = self.lines_of(rows.points[:, 0])
         self.wait(6)
-        done, whole = set(old), set(body.whole())
+        done, whole = set(old), set(self.present(body))
+        for strap in straps:
+            if strap not in done:
+                self.go_as_one([strap], goal, 20)
+                done.add(strap)
         for part in dict.fromkeys(self.work.owner[rows.points.T.ravel()].tolist()):
             group = next(group for group in groups if part in group)
             come = [p for p in group if p in whole and p not in done]
@@ -356,7 +391,7 @@ class Bodies(Play):
         """
         work = self.work
         self.show(body, opening)
-        parts = body.whole()
+        parts = self.present(body)
         points = work.points_of(parts)
         mine = np.intersect1d(points, body.points)
         held = np.setdiff1d(points, mine)
@@ -394,6 +429,44 @@ class Bodies(Play):
         self.show(body, None, 34)
         self.picture()
 
+    def tuck_body(self, body: Body, inner: list[int]) -> None:
+        """
+        Push the lining of a body into its shell, and look into the mouth.
+        """
+        work = self.work
+        self.show(body)
+        mine = work.points_of([part for part in inner if part in body.parts])
+        shell = np.setdiff1d(body.points, mine)
+        pairs = np.concatenate([outer(work, seam) for seam in work.scene["seams"]])
+        sides = np.isin(pairs, mine)
+        rim = np.unique(pairs[sides[:, 0] != sides[:, 1]])
+        start = work.at.copy()
+        door = start[rim].mean(axis=0)
+        axis = start[shell].mean(axis=0) - door
+        axis /= max(float(np.linalg.norm(axis)), 1e-12)
+        depth = np.clip((door - start[mine]) @ axis, 0, None)
+        depth /= max(float(depth.max()), 1e-12)
+        fixed = np.isin(mine, rim)
+        for i in range(1, 41):
+            now = through(start[mine], depth, door, axis, i / 40, end=0.9)
+            work.at[mine] = np.where(fixed[:, None], start[mine], now)
+            self.snap()
+            if i == 20:
+                self.picture()
+        # From now on this is the form of the body.
+        up = np.array([0.0, 1.0, 0.0])
+        turn, angle = np.cross(-axis, up), math.acos(max(-1.0, min(1.0, float(-axis[1]))))
+        if np.linalg.norm(turn) < 1e-6:
+            turn = np.array([1.0, 0.0, 0.0])
+        body.full = work.at[body.points] @ about(turn / np.linalg.norm(turn), angle).T
+        body.full -= (body.full.min(axis=0) + body.full.max(axis=0)) / 2
+        body.mouth = up
+        rise = self.rise
+        self.show(body)
+        for i in range(1, 13):
+            self.rise = rise + (0.5 - rise) * ease_in_out(i / 12)
+            self.snap()
+
     def lines_of(self, points: Indices) -> list[Indices]:
         """
         Lines of points, split where they go to another part.
@@ -420,6 +493,49 @@ def _limb(work: Work, hung: Hung, line: Points, way: Points) -> Points:
     near = apart.argmin(axis=1)
     share = np.clip(1 - apart[np.arange(len(shape)), near] / (0.9 * long), 0, 1) ** 2
     return out + miss[near] * share[:, None]
+
+
+def _strap(work: Work, hung: Hung, at: Points, away: Points, mouth: Points | None) -> Points:
+    """
+    A strap that goes away from the seam that holds it, or a loop between two ends. On the rim of a
+    bag, a loop stands up, and a strap with a free end hangs down.
+    """
+    ribbon = work.parts[hung.parts[0]]
+    rest = work.rest[ribbon.points]
+    long = float(rest[:, 0].max())
+    away = away / max(float(np.linalg.norm(away)), 1e-12)
+    ends = {
+        name: at[hung.seam[np.isin(hung.mine, points)]].mean(axis=0)
+        for name, points in ribbon.ends.items()
+        if np.isin(points, hung.mine).any()
+    }
+    if mouth is not None:
+        away = mouth
+    if len(ends) == 2:
+        line = loop(ends["start"], ends["end"], away, long)
+        across = np.cross(ends["end"] - ends["start"], away)
+        beside = np.cross(across, np.gradient(line, axis=0))
+    else:
+        place = next(iter(ends.values()))
+        way = np.linspace(0, 1, 200)[:, None] * long * away
+        if mouth is not None:
+            # Over the rim, and down along the outside.
+            aside = place - at[work.parts[int(work.owner[hung.seam[0]])].points].mean(axis=0)
+            aside -= mouth * float(aside @ mouth)
+            aside /= max(float(np.linalg.norm(aside)), 1e-12)
+            way = -way + 0.05 * long * np.minimum(1.0, np.linspace(0, 12, 200))[:, None] * aside
+        line = place + (way if "start" in ends else way[::-1])
+        # As wide as the seam goes on there.
+        ring = work.parts[int(work.owner[hung.seam[0]])].ring
+        k = int(np.flatnonzero(ring == hung.seam[0])[0])
+        beside = np.tile(at[ring[(k + 1) % len(ring)]] - at[ring[k - 1]], (len(line), 1))
+    beside = beside / np.maximum(np.linalg.norm(beside, axis=1), 1e-12)[:, None]
+    spots, whole = rest[:, 0] / long * (len(line) - 1), np.arange(len(line))
+    middle, side = (
+        np.column_stack([np.interp(spots, whole, each[:, i]) for i in range(3)])
+        for each in (line, beside)
+    )
+    return middle + side * rest[:, 1:2]
 
 
 def _strip(work: Work, hung: Hung, line: Points, way: Points) -> Points:

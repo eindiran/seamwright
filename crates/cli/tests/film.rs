@@ -19,15 +19,14 @@ fn blender() -> Option<PathBuf> {
 }
 
 fn film(example: &str, more: &[&str], output: &Path) -> Output {
+    film_of(&format!("examples/{example}.star"), more, output)
+}
+
+fn film_of(design: &str, more: &[&str], output: &Path) -> Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     Command::new(env!("CARGO_BIN_EXE_seamwright"))
         .current_dir(root)
-        .args([
-            "film",
-            &format!("examples/{example}.star"),
-            "--no-film",
-            "-o",
-        ])
+        .args(["film", design, "--no-film", "-o"])
         .arg(output)
         .args(more)
         .output()
@@ -68,6 +67,19 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
     for thread in all {
         thread.join().expect("the pictures are as they should be");
     }
+}
+
+/// The usual way does not get a round base onto a tube, and the other one does.
+#[test]
+fn a_round_lined_bag_ends_with_its_lining_inside() {
+    if blender().is_none() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("a directory");
+    let out = film_of("crates/cli/tests/round_bag.star", &[], directory.path());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(!said.contains("may be wrong"), "{said}");
 }
 
 #[test]

@@ -208,8 +208,8 @@ class Stage:
         out = {"band": self._new("band", band)}
         for name, size, color in (
             ("number", 0.038, (1, 1, 1)),
-            ("text", 0.0245, (0.93, 0.93, 0.93)),
-            ("ease", 0.0225, (1, 1, 1)),
+            ("text", 0.0225, (0.93, 0.93, 0.93)),
+            ("ease", 0.0215, (1, 1, 1)),
         ):
             curve = bpy.data.curves.new(name, "FONT")
             curve.size = size * self.wide
@@ -221,7 +221,7 @@ class Stage:
             "band": (0, 0, -CAPTION_AWAY),
             "number": (left, line, -0.999 * CAPTION_AWAY),
             "text": (left + self.wide * 0.125, line, -0.999 * CAPTION_AWAY),
-            "ease": (left + self.wide * 0.125, line - self.high * 0.125, -0.999 * CAPTION_AWAY),
+            "ease": (left + self.wide * 0.125, line - self.high * 0.132, -0.999 * CAPTION_AWAY),
         }
         for name, thing in out.items():
             thing.parent = self.camera
@@ -392,10 +392,10 @@ class Stage:
             return
         step = steps[number]
         self.texts["number"].data.body = f"{number + 1}/{len(steps)}"
-        text = textwrap.shorten(step["text"], 230, placeholder=" ...")
-        self.texts["text"].data.body = "\n".join(textwrap.wrap(text, 78)[:3])
+        lines = textwrap.wrap(step["text"], 84, max_lines=3, placeholder=" ...")
+        self.texts["text"].data.body = "\n".join(lines)
         ease = step["ease"]
-        reason = textwrap.shorten(step["reason"] or "", 84, placeholder=" ...")
+        reason = textwrap.shorten(step["reason"] or "", 76, placeholder=" ...")
         self.texts["ease"].data.body = "" if ease == "natural" else f"{ease.capitalize()}: {reason}"
         color = EASES[ease]
         bright = tuple(min(1.0, c * 1.25 + 0.12) for c in color)
