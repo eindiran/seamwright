@@ -538,8 +538,19 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     const gsm: Number = Number::new(1e-6, Dimension::AREAL_MASS);
     const pct: f64 = 0.01;
 
-    fn design<'v>(name: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<NoneType> {
+    /// The name of the design, and for a toy the age in years of the youngest child that it is for.
+    fn design<'v>(
+        name: &str,
+        #[starlark(require = named)] for_age: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let age = for_age.map(|v| Number::expect(v, Dimension::NONE, "for_age, in years,"));
+        let age = age.transpose()?;
+        if age.is_some_and(|years| years < 0.0) {
+            bail!("for_age is in years, and cannot be negative");
+        }
         edit(eval, |design, _| {
+            design.for_age_years = age;
             name.clone_into(&mut design.name);
             Ok(NoneType)
         })

@@ -20,6 +20,7 @@ mod spread;
 mod stop;
 mod surface;
 mod svd;
+mod toy;
 mod trims;
 
 pub use check::check;

@@ -1,6 +1,6 @@
 # A flat stuffed bunny with a bow at its neck, for a small child.
 
-design("bunny")
+design("bunny", for_age = 1)
 
 height = given("height without ears", 24 * cm, source = "user message")
 fleece = material("fleece", construction = "knit", usable_width = 150 * cm, mass = 220 * gsm, origin = assumed_from("typical polyester fleece"))

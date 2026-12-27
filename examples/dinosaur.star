@@ -2,7 +2,7 @@
 
 load("@blocks/toy.star", "eyes", "gusset", "limbs", "points")
 
-design("dinosaur")
+design("dinosaur", for_age = 3)
 
 length = given("length", 26 * cm, source = "user message")
 fleece = material("fleece", construction = "knit", usable_width = 150 * cm, mass = 220 * gsm, thickness = 1.6 * mm, stretch = (10 * pct, 25 * pct), color = "#5c8f4a", origin = assumed_from("typical polyester fleece"))

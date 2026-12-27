@@ -597,7 +597,8 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             )
         }
         Operation::Turn { through } => format!(
-            "Turn {} right side out through {}",
+            "{}Turn {} right side out through {}",
+            sewn_twice(design, i),
             work(design, i),
             target(design, letters, through)
         ),
@@ -676,6 +677,18 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             }
         }
         _ => String::new(),
+    }
+}
+
+/// The filling of a toy must stay in when a seam is pulled at.
+fn sewn_twice(design: &Design, step: usize) -> &'static str {
+    let is_for_a_small_child = design.for_age_years.is_some_and(|years| years < 3.0);
+    let mut later = design.steps.iter().skip(step);
+    let is_stuffed = later.any(|s| matches!(s.operation, Operation::Stuff { .. }));
+    if is_for_a_small_child && is_stuffed {
+        "Sew its seams a second time with small stitches, so that a child cannot get at the filling. "
+    } else {
+        ""
     }
 }
 

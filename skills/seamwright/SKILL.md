@@ -19,7 +19,7 @@ does the same (`seamwright --help`). If that is missing too, tell the user to in
 Find out what the design depends on, and ask for what the user did not say:
 
 - The size, and who or what it is for. A toy for a child under three has no buttons, beads, or
-  other parts that can come off
+  other parts that can come off: `design("bear", for_age = 2)` has the check look for them
 - The fabric: what it is, how wide, and how thick. Without a thickness, bulky seams are not rated
 - The sewing machine, when it is not a usual home machine
 - The paper: A4 or letter

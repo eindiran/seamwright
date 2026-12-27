@@ -85,6 +85,8 @@ pub enum Code {
     UnevenGrade,
     /// A step cannot be sewn in this way on the machine.
     CannotSew,
+    /// Something that a child of the age that the toy is for must not get at.
+    ToySafety,
 }
 
 /// A position in a design file. Lines and columns start at 1.

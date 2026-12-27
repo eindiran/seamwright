@@ -148,6 +148,10 @@ finish([arm_a.top, arm_b.top], "raw", allowance = 1 * cm)                  # is 
 steps([..., close("side"), attach([arm_a.top, arm_b.top], to = front, at = "shoulder")])
 ```
 
+`design("bunny", for_age = 1)` gives the age in years of the youngest child that a toy is for. The check
+then warns about small parts under 3 years, and about cords and straps of 30 cm and more under 18 months.
+It is no safety test: one that is sold needs that.
+
 ## Things to buy
 
 `buy("snap", count = 1)` and `buy("lace", length = 1.5 * m)` add to the shopping list. Bought straps

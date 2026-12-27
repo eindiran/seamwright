@@ -13,6 +13,7 @@ use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
 use crate::path::{LayerLength, edge_names, layer_lengths, pleats_across, run_names};
+use crate::toy::toy;
 use crate::trims;
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
@@ -55,6 +56,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
         found.extend(order::check(design));
     }
     found.extend(patches_outside(design));
+    found.extend(toy(design));
     found.extend(design.requirements.iter().filter_map(|r| unmet(design, r)));
     found
 }

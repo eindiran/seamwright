@@ -14,7 +14,7 @@ Cut:
   5. front: cut 1 from fleece (185 mm across the grain, 345 mm along it): front. It is printed whole, because its two sides differ in allowance, notches, or what is sewn on
 Sew:
   1. Sew seam A (outline): front from body_r around to body_l, 7 edges to back from body_l around to body_r, 7 edges, right sides together, 7 mm allowance. Leave it open between the notches at 22 mm and 109 mm from the lower end of front.body_r. Clip the allowance along the curves. With a stretch stitch.
-  2. Turn the work right side out through seam A (outline).
+  2. Sew its seams a second time with small stitches, so that a child cannot get at the filling. Turn the work right side out through seam A (outline).
   3. Stuff the work through seam A (outline) with polyester fiberfill, about 36 g. Ears first, in small pieces.
   4. Sew the opening of seam A (outline) shut by hand, or close to the edge.
   5. Make bow_loop: fold the strip in half along its length with right sides together, and sew the long side with 10 mm allowance. Trim the corners, turn it right side out, and press. It is 50 mm wide then.

@@ -701,3 +701,33 @@ fn a_color_is_six_digits() {
         );
     }
 }
+
+/// A snap and a long cord are for older children. Thread and what is sold by its length do no harm.
+#[test]
+fn toys_of_small_children_have_no_small_parts_and_long_cords() {
+    let found = |age: &str| {
+        let toy = format!(
+            r#"
+design("toy", for_age = {age})
+body = piece("body", square)
+plain([body.top, body.right, body.bottom, body.left])
+buy("snap", count = 2)
+buy("black thread")
+buy("lace", length = 1 * m)
+tie, short = [cord(n, "cord", diameter = 3 * mm, length = l) for n, l in [("tie", 40 * cm), ("short", 10 * cm)]]
+"#
+        );
+        let design = evaluate("test.star", &(START.to_owned() + &toy)).expect("the design runs");
+        let found = check(&design).into_iter();
+        let found = found.filter(|d| d.code == Code::ToySafety);
+        found.map(|d| d.message).collect::<Vec<_>>()
+    };
+    assert_eq!(found("5"), [] as [&str; 0]);
+    let two = found("2");
+    assert!(two.len() == 1 && two[0].contains("\"snap\""), "{two:?}");
+    let baby = found("0.5");
+    assert!(
+        baby.len() == 2 && baby[1].contains("\"tie\" is 400 mm"),
+        "{baby:?}"
+    );
+}
