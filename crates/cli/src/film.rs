@@ -26,6 +26,8 @@ const SCRIPTS: [(&str, &str); 9] = [
 
 /// What a film writes besides a picture of each step.
 pub(crate) const FINISHED: &str = "finished.png";
+/// The finished work from two fixed sides, when it is a body.
+pub(crate) const VIEWS: [&str; 2] = ["side.png", "above.png"];
 pub(crate) const MOVIE: &str = "steps.mp4";
 
 /// How often a running Blender is looked at, and how often the caller hears how far it is.
@@ -321,10 +323,12 @@ fn replace_pictures(from: &Path, to: &Path) -> std::io::Result<()> {
                 std::fs::remove_file(&path)?;
             }
         }
-        // It would show other steps than the pictures.
-        let movie = to.join(MOVIE);
-        if movie.is_file() {
-            std::fs::remove_file(movie)?;
+        // The film would show other steps than the pictures.
+        for name in VIEWS.into_iter().chain([MOVIE]) {
+            let file = to.join(name);
+            if file.is_file() {
+                std::fs::remove_file(file)?;
+            }
         }
     }
     for entry in std::fs::read_dir(from)? {

@@ -242,11 +242,13 @@ fn run(command: Command) -> anyhow::Result<bool> {
             for note in &notes {
                 eprintln!("{note}");
             }
-            let last = if film.has_film { 2 } else { 1 };
-            let film = if film.has_film { ", and steps.mp4" } else { "" };
+            let names = result.iter().filter_map(|file| file.file_name());
+            let names: Vec<String> = names.map(|n| n.to_string_lossy().into_owned()).collect();
+            let is_step = |name: &&String| name.starts_with(|c: char| c.is_ascii_digit());
+            let steps = names.iter().filter(is_step).count();
             eprintln!(
-                "wrote a picture of each of the {} steps, finished.png{film} to {}",
-                result.len() - last,
+                "wrote a picture of each of the {steps} steps, {} to {}",
+                names[steps..].join(", "),
                 output.display()
             );
         }

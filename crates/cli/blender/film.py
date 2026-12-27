@@ -69,7 +69,8 @@ def draw(chosen: argparse.Namespace) -> None:
     if part == 0:
         for step, reason in steps.missed:
             print(f"DOUBT {step + 1} {reason}", flush=True)
-        print(f"COUNT {len(steps.pictures)} {len(steps.frames)}", flush=True)
+        count = len(steps.pictures) + len(steps.views)
+        print(f"COUNT {count} {len(steps.frames)}", flush=True)
     stage = Stage(work, width=WIDTH, height=HEIGHT, samples=16)
     stage.plan(steps.frames)
     if chosen.pictures:
@@ -77,6 +78,11 @@ def draw(chosen: argparse.Namespace) -> None:
             if i % parts == part:
                 name = "finished" if step < 0 else f"{step + 1:02}"
                 stage.draw(steps.frames[frame], frame, str(chosen.output / f"{name}.png"))
+        if part == 0:
+            for name, frame in steps.views.items():
+                stage.plan([frame])
+                stage.draw(frame, 0, str(chosen.output / f"{name}.png"))
+            stage.plan(steps.frames)
     if chosen.frames:
         for i in range(part, len(steps.frames), parts):
             stage.draw(steps.frames[i], i, str(chosen.output / f"{i:06}.jpg"))

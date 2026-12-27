@@ -53,6 +53,10 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
                 assert!(size > 20_000, "{example}: step {step} has {size} bytes");
             }
             assert!(directory.path().join("finished.png").is_file(), "{example}");
+            // The mask lies on the table to its end.
+            let stands = directory.path().join("side.png").is_file();
+            assert_eq!(stands, example != "mask", "{example}");
+            assert_eq!(said.contains("side.png, above.png"), stands, "{said}");
         })
     };
     let all: Vec<_> = [

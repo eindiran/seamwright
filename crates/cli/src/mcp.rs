@@ -461,7 +461,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Show how a design without errors is sewn: a picture of the work after each step (01.png, 02.png, ...), finished.png, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
+        description = "Show how a design without errors is sewn: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
         annotations(
             title = "Show the steps",
             read_only_hint = false,

@@ -4,6 +4,7 @@ Moves the work and collects frames: how parts come to the table, lie on each oth
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 from mathutils import Vector
@@ -74,6 +75,8 @@ class Play:
         self.outside: set[int] = set()
         # Where the parts lay before they stood up.
         self.lying: dict[int, Points] = {}
+        # Other views of the finished work, which are not in the film.
+        self.views: dict[str, Frame] = {}
         self.stand, self.rise, self.turn = 0.0, SOLID_RISE, SOLID_TURN
         self.home = SOLID_TURN
 
@@ -408,6 +411,11 @@ class Play:
             self.wait(frames // 2)
             self.picture()
             return
+        last = self.frames[-1]
+        self.views = {
+            "side": replace(last, step=FINISHED, look=(0.22, 0.0)),
+            "above": replace(last, step=FINISHED, look=(1.4, 0.0)),
+        }
         begin = self.turn
         for i in range(1, frames + 1):
             self.turn = begin + 2 * math.pi * ease_in_out(i / frames)
