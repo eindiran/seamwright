@@ -122,6 +122,24 @@ fn every_tool_says_what_it_takes() {
     }
 }
 
+/// Antigravity wants a version. Claude Code goes by the commit when there is none, and would take a
+/// version that stays the same for no update.
+#[test]
+fn the_plugins_have_the_version_that_their_program_goes_by() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = |path: &str| -> Value {
+        let text = std::fs::read_to_string(root.join(path)).expect("a manifest");
+        serde_json::from_str(&text).expect("valid JSON")
+    };
+    assert_eq!(
+        manifest("plugin.json")["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    let claude = manifest("claude/.claude-plugin/plugin.json");
+    assert_eq!(claude["name"], "seamwright");
+    assert_eq!(claude.get("version"), None);
+}
+
 #[test]
 fn texts_can_be_read_without_the_repository() {
     let (mut client, _) = Client::start(&[]);
