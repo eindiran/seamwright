@@ -43,6 +43,26 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
         }
         labels.push(label);
     }
+    // What is sewn on is not mirrored by itself. A pair of pockets is one on the half, and anything
+    // else needs the whole pattern.
+    let (own_marks, patches) = whole
+        .marks
+        .split_at(panel.marks.len().min(whole.marks.len()));
+    let mut pairs: Vec<(String, Vec<Point>)> = Vec::new();
+    for (name, line) in patches
+        .iter()
+        .filter(|(_, line)| line.iter().all(|p| is_here(*p)))
+    {
+        let is_image = |(_, other): &&(String, Vec<Point>)| {
+            line.iter()
+                .all(|p| other.iter().any(|q| is_alike(image(*p), *q)))
+        };
+        let (other, _) = patches.iter().find(is_image)?;
+        pairs.push((format!("{name} / {other}"), line.clone()));
+    }
+    if 2 * pairs.len() != patches.len() {
+        return None;
+    }
     // A mark and its image were given two names, which end in the side.
     let single = |(name, mark): &(String, Vec<Point>)| {
         let is_crossing = mark.iter().all(|p| (p.x - axis).abs() < SAME_PLACE_MM);
@@ -80,11 +100,11 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
             .filter(|d| is_here(d[1]))
             .copied()
             .collect(),
-        marks: whole
-            .marks
+        marks: own_marks
             .iter()
             .filter(is_mark_here)
             .map(single)
+            .chain(pairs)
             .collect(),
         cut_line,
         labels,

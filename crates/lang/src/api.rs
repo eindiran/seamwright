@@ -26,14 +26,13 @@ use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::tuple::UnpackTuple;
 use starlark::values::{Heap, UnpackValue, Value};
 
-use crate::draft::Draft;
 use crate::item::{
     EdgePart, EdgeRef, Item, ItemValue, MaterialFacts, PathShape, PieceRef, Place,
     RESERVED_EDGE_NAMES, Shape, dart_seam,
 };
 use crate::number::{Dimension, Number};
+use crate::scope::{draft, known_seam, named, own_line, told};
 use crate::seams::{self, Written};
-use crate::source_span;
 
 type Pair<'v> = (Value<'v>, Value<'v>);
 
@@ -42,12 +41,7 @@ pub(crate) fn edit<T>(
     eval: &Evaluator<'_, '_, '_>,
     change: impl FnOnce(&mut Design, Option<SourceSpan>) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let at = eval.call_stack_top_location().as_ref().map(source_span);
-    let draft = eval
-        .extra
-        .and_then(|extra| extra.downcast_ref::<Draft>())
-        .expect("evaluate() sets the draft before it runs a file");
-    change(&mut draft.design.borrow_mut(), at)
+    change(&mut draft(eval).design.borrow_mut(), own_line(eval))
 }
 
 pub(crate) fn insert<T>(
@@ -146,9 +140,9 @@ pub(crate) fn whole_edges(value: Value<'_>) -> anyhow::Result<Vec<EdgeName>> {
     Ok(piece_edges(value)?.into_iter().flat_map(names).collect())
 }
 
-pub(crate) fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
+pub(crate) fn seam_name(value: Value<'_>, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<String> {
     if let Some(name) = value.unpack_str() {
-        return Ok(name.to_owned());
+        return Ok(known_seam(eval, name));
     }
     match ItemValue::of(value).as_deref() {
         Some(Item::Seam(name)) => Ok(name.clone()),
@@ -157,17 +151,20 @@ pub(crate) fn seam_name(value: Value<'_>) -> anyhow::Result<String> {
 }
 
 /// A target, or a list of edges as one.
-pub(crate) fn edges_or_target(value: Value<'_>) -> anyhow::Result<Target> {
+pub(crate) fn edges_or_target(
+    value: Value<'_>,
+    eval: &Evaluator<'_, '_, '_>,
+) -> anyhow::Result<Target> {
     let is_list = UnpackListOrTuple::<Value>::unpack_value(value).is_ok_and(|l| l.is_some());
     if is_list {
         return Ok(Target::Edges {
             edges: whole_edges(value)?,
         });
     }
-    target(value)
+    target(value, eval)
 }
 
-fn target(value: Value<'_>) -> anyhow::Result<Target> {
+fn target(value: Value<'_>, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Target> {
     if let Some(item) = ItemValue::of(value) {
         match &*item {
             Item::Piece { piece, .. } => {
@@ -183,8 +180,8 @@ fn target(value: Value<'_>) -> anyhow::Result<Target> {
             _ => {}
         }
     }
-    let seam =
-        seam_name(value).map_err(|_| wrong(value, "a seam, a piece, or an edge of a piece"))?;
+    let seam = seam_name(value, eval)
+        .map_err(|_| wrong(value, "a seam, a piece, or an edge of a piece"))?;
     Ok(Target::Seam { seam })
 }
 
@@ -294,8 +291,7 @@ fn condition<'v>(
 
 /// The value that the solver is trying for an unknown. `None` when nothing is being solved.
 fn trial_value(eval: &Evaluator<'_, '_, '_>, name: &str) -> anyhow::Result<Option<f64>> {
-    let draft = eval.extra.and_then(|extra| extra.downcast_ref::<Draft>());
-    let Some(trial) = draft.and_then(|d| d.trial.as_ref()) else {
+    let Some(trial) = draft(eval).trial.as_ref() else {
         return Ok(None);
     };
     let value = trial.iter().find(|(known, _)| known == name);
@@ -312,6 +308,7 @@ fn input<'v>(
     origin: Origin,
 ) -> anyhow::Result<Value<'v>> {
     let quantity = Number::read(value)?.to_quantity()?;
+    let name = &told(eval, name);
     edit(eval, |design, _| {
         insert(
             &mut design.inputs,
@@ -600,6 +597,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] one_way: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let origin = &self::origin(origin)?;
         let material = Material {
             construction: match construction {
@@ -778,6 +776,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = NoneOr::None)] fold: NoneOr<&str>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let item = ItemValue::of(fabric);
         let Some(Item::Material { name: material, .. }) = item.as_deref() else {
             return Err(wrong(fabric, "a material() as the fabric"));
@@ -879,6 +878,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] mirrored: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let item = ItemValue::of(panel);
         let Some(Item::Panel { name: panel, shape }) = item.as_deref() else {
             return Err(wrong(panel, "a panel()"));
@@ -942,6 +942,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         caught: UnpackListOrTuple<Pair<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let written = Written {
             kind: seams::kind(kind)?,
             layers: layers.items,
@@ -993,10 +994,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn sew<'v>(
         seam: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::step(
             Operation::Sew {
-                seam: seam_name(seam)?,
+                seam: seam_name(seam, eval)?,
             },
             note,
         ))
@@ -1005,10 +1007,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn close<'v>(
         seam: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::step(
             Operation::Close {
-                seam: seam_name(seam)?,
+                seam: seam_name(seam, eval)?,
             },
             note,
         ))
@@ -1017,10 +1020,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn turn<'v>(
         through: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::step(
             Operation::Turn {
-                through: edges_or_target(through)?,
+                through: edges_or_target(through, eval)?,
             },
             note,
         ))
@@ -1029,10 +1033,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn press<'v>(
         on: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::step(
             Operation::Press {
-                target: edges_or_target(on)?,
+                target: edges_or_target(on, eval)?,
             },
             note,
         ))
@@ -1041,10 +1046,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn topstitch<'v>(
         on: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::step(
             Operation::Topstitch {
-                target: edges_or_target(on)?,
+                target: edges_or_target(on, eval)?,
             },
             note,
         ))
@@ -1054,8 +1060,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn work<'v>(
         edge: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
-        match edges_or_target(edge)? {
+        match edges_or_target(edge, eval)? {
             Target::Edges { edges } => Ok(ItemValue::step(Operation::Finish { edges }, note)),
             _ => Err(wrong(edge, "edges of pieces")),
         }
@@ -1065,9 +1072,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         piece: Value<'v>,
         #[starlark(require = named)] onto: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let (Target::Piece { piece }, Target::Piece { piece: onto }) =
-            (target(piece)?, target(onto)?)
+            (target(piece, eval)?, target(onto, eval)?)
         else {
             bail!("fuse() takes two pieces");
         };
@@ -1107,9 +1115,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] within: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
+        let name = &told(eval, name);
         let found = condition(name, value, [equals, at_least, at_most], within)?;
         edit(eval, |design, at| {
-            if design.requirements.iter().any(|r| r.name == name) {
+            if design.requirements.iter().any(|r| r.name == *name) {
                 bail!("there already is a requirement named \"{name}\"");
             }
             design.set_source(Kind::Requirement, name, at);
@@ -1128,9 +1137,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] within: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
+        let name = &told(eval, name);
         let found = condition(name, value, [equals, at_least, at_most], within)?;
         edit(eval, |design, at| {
-            if design.preferences.iter().any(|r| r.name == name) {
+            if design.preferences.iter().any(|r| r.name == *name) {
                 bail!("there already is a preference named \"{name}\"");
             }
             design.set_source(Kind::Preference, name, at);
@@ -1146,6 +1156,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = NoneOr::None)] between: NoneOr<Pair<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
+        let name = &told(eval, name);
         let number = Number::read(start)?;
         let quantity = number.to_quantity()?;
         // The solver works in the unit of the report, so a fabric weight is scaled here.
@@ -1166,7 +1177,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             bail!("the start of \"{name}\" has to lie between its limits");
         }
         let value = edit(eval, |design, at| {
-            if design.unknowns.iter().any(|u| u.name == name) {
+            if design.unknowns.iter().any(|u| u.name == *name) {
                 bail!("there already is an unknown named \"{name}\"");
             }
             let value = trial_value(eval, name)?.unwrap_or(quantity.value);

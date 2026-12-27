@@ -139,6 +139,8 @@ struct Work<'a> {
     /// Pieces of work that something was put into, and the seams that were sewn on it after that.
     filled: BTreeSet<&'a str>,
     late: BTreeSet<&'a str>,
+    /// Pieces that lie flat on others, such as a patch pocket. Their edges are no way into the work.
+    patches: BTreeSet<&'a str>,
     /// Two pieces with their right sides outside, since the seam between them was turned.
     turned: BTreeSet<[&'a str; 2]>,
     zipped: BTreeSet<&'a str>,
@@ -192,6 +194,7 @@ impl<'a> Work<'a> {
             inside_out: BTreeSet::new(),
             filled: BTreeSet::new(),
             late: BTreeSet::new(),
+            patches: BTreeSet::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
             stuffed: BTreeSet::new(),
@@ -222,6 +225,9 @@ impl<'a> Work<'a> {
                 self.join(pieces.iter().map(String::as_str));
                 Vec::new()
             }
+            Operation::SewOn {
+                piece, onto, edges, ..
+            } => self.sew_on(piece, onto, edges),
             Operation::Fuse { piece, onto } => {
                 self.join([piece.as_str(), onto.as_str()]);
                 Vec::new()
@@ -283,21 +289,7 @@ impl<'a> Work<'a> {
                 self.join(self.parts_of(name).into_iter().chain([piece.as_str()]));
                 self.unmade(name, "stitched on").into_iter().collect()
             }
-            Operation::Thread { trim, through } => {
-                let is_open =
-                    |e: &&EdgeName| !self.finished.contains(&(e.piece.as_str(), e.edge.as_str()));
-                let open: Vec<EdgeName> = through.iter().filter(is_open).cloned().collect();
-                let early = edge_names(self.design, &open).into_iter().map(|edge| {
-                    out_of_order(format!(
-                        "\"{trim}\" goes through {edge} before that hem is sewn"
-                    ))
-                });
-                let found = early.chain(self.unmade(trim, "threaded")).collect();
-                let edges = through.iter().map(|e| (e.piece.as_str(), e.edge.as_str()));
-                self.threaded.extend(edges.clone());
-                self.join(edges.map(|e| e.0).chain(self.parts_of(trim)));
-                found
-            }
+            Operation::Thread { trim, through } => self.thread(trim, through),
             Operation::Stuff { through, .. } => self.stuff(through),
             _ => Vec::new(),
         }
@@ -434,6 +426,79 @@ impl<'a> Work<'a> {
             }
         }
         None
+    }
+
+    fn thread(&mut self, trim: &'a str, through: &'a [EdgeName]) -> Vec<Diagnostic> {
+        let is_open = |e: &&EdgeName| !self.finished.contains(&(e.piece.as_str(), e.edge.as_str()));
+        let open: Vec<EdgeName> = through.iter().filter(is_open).cloned().collect();
+        let early = edge_names(self.design, &open).into_iter().map(|edge| {
+            out_of_order(format!(
+                "\"{trim}\" goes through {edge} before that hem is sewn"
+            ))
+        });
+        let found = early.chain(self.unmade(trim, "threaded")).collect();
+        let edges = through.iter().map(|e| (e.piece.as_str(), e.edge.as_str()));
+        self.threaded.extend(edges.clone());
+        self.join(edges.map(|e| e.0).chain(self.parts_of(trim)));
+        found
+    }
+
+    /// A patch is finished before it is sewn on, and what it is sewn on is a single layer by then.
+    fn sew_on(&mut self, piece: &'a str, onto: &'a str, edges: &'a [EdgeName]) -> Vec<Diagnostic> {
+        let mut found = Vec::new();
+        let finishes = &self.design.pieces[piece].finishes;
+        let is_open = |edge: &&String| {
+            !finishes[*edge].is_left_alone() && !self.finished.contains(&(piece, edge.as_str()))
+        };
+        let open: Vec<EdgeName> = finishes
+            .keys()
+            .filter(is_open)
+            .map(|edge| EdgeName {
+                piece: piece.to_owned(),
+                edge: edge.clone(),
+            })
+            .collect();
+        for edge in edge_names(self.design, &open) {
+            found.push(
+                out_of_order(format!(
+                    "\"{piece}\" is sewn onto \"{onto}\" before the finish of {edge} is worked"
+                ))
+                .with_help("work() the hems of a patch while it is loose"),
+            );
+        }
+        let holds = |seam: &Seam, piece: &str| {
+            seam.layers
+                .iter()
+                .flat_map(|l| &l.runs)
+                .any(|r| r.piece == piece)
+        };
+        for (name, seam) in &self.design.seams {
+            if holds(seam, piece) && !holds(seam, onto) && !self.sewn.contains(name.as_str()) {
+                found.push(
+                    out_of_order(format!(
+                        "\"{piece}\" is sewn onto \"{onto}\" before its seam \"{name}\" is sewn"
+                    ))
+                    .with_help(format!("sew \"{name}\" first")),
+                );
+            }
+        }
+        let behind = self.turned.iter().find(|pair| pair.contains(&onto));
+        if let Some([a, b]) = behind {
+            let other = if *a == onto { b } else { a };
+            found.push(
+                Diagnostic::warning(
+                    Code::StepOrder,
+                    format!("\"{other}\" lies behind \"{onto}\" by now, and is stitched through when \"{piece}\" is sewn on"),
+                )
+                .with_help(format!("sew \"{piece}\" on while \"{onto}\" is a single layer")),
+            );
+        }
+        self.finished
+            .extend(edges.iter().map(|e| (e.piece.as_str(), e.edge.as_str())));
+        let patch = self.joined_to(piece);
+        self.patches.extend(patch);
+        self.join([piece, onto]);
+        found
     }
 
     fn close(&mut self, seam: &'a str) -> Vec<Diagnostic> {
@@ -594,7 +659,9 @@ impl<'a> Work<'a> {
     /// Edges that are not sewn all along. The ends of a strap are no way into the work.
     fn open_edges(&self, work: &[&str]) -> Vec<EdgeName> {
         let flaps = self.flaps(work);
-        let is_body = |p: &&&str| !self.design.is_strap(p) && !flaps.contains(**p);
+        let is_body = |p: &&&str| {
+            !self.design.is_strap(p) && !flaps.contains(**p) && !self.patches.contains(**p)
+        };
         let bodies = work.iter().filter(is_body);
         let edges = |piece: &&str| {
             let piece = (*piece).to_owned();

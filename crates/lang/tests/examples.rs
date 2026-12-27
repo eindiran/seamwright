@@ -28,6 +28,7 @@ fn the_examples_have_no_problems() {
         "glasses_case.star",
         "top.star",
         "skirt.star",
+        "shirt.star",
         "tote.star",
         "bunny.star",
         "mask.star",

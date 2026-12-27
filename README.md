@@ -22,6 +22,7 @@ file with your own colors, fonts, and boxes. `seamwright style` prints every set
 | [cushion.star](examples/cushion.star) | Hems, a seam with three layers, and seams along part of an edge |
 | [top.star](examples/top.star) | A garment with set-in sleeves, and lengths that the solver finds |
 | [skirt.star](examples/skirt.star) | Darts that the solver sizes, a front that is cut on a fold, and six sizes |
+| [shirt.star](examples/shirt.star) | The same top from built-in blocks, in five sizes |
 | [tote.star](examples/tote.star) | Handles and ties that are caught in a seam |
 | [bunny.star](examples/bunny.star) | A stuffed toy with a bow |
 | [mask.star](examples/mask.star) | Pleats across two layers, and elastic that is caught in a seam |
@@ -32,9 +33,9 @@ file with your own colors, fonts, and boxes. `seamwright style` prints every set
 | --- | --- |
 | `crates/model` | The design as data: panels, pieces, seams, materials, steps, diagnostics |
 | `crates/kernel` | Curves, cut lines, notches, checks, and the solver |
-| `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end |
+| `crates/lang` | The [Starlark](https://github.com/facebook/starlark-rust) front end, and the built-in blocks |
 | `crates/cli` | The command, the styles, and the SVG, PNG, and PDF writers |
-| `docs/language.md`, `docs/trims.md`, `docs/sizes.md` | The guide for authors of designs |
+| `docs/language.md`, `docs/trims.md`, `docs/sizes.md`, `docs/blocks.md` | The guide for authors of designs |
 | `docs/architecture.md` | The stages, the rules between them, and what comes next |
 
 ## Building

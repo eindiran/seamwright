@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
 use seamwright_model::{
-    Code, Design, Diagnostic, EdgeName, Kind, Panel, Piece, Relation, Requirement, SeamKind,
+    Code, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece, Relation, Requirement,
+    SeamKind,
 };
 
-use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, used_materials};
+use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, patches, used_materials};
 use crate::meet;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
@@ -42,6 +43,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(allowances(design, &patterns));
     found.extend(fabric_width(design, &patterns));
     found.extend(order::check(design));
+    found.extend(patches_outside(design));
     found.extend(design.requirements.iter().filter_map(|r| unmet(design, r)));
     found
 }
@@ -369,6 +371,54 @@ fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
         })
     };
     bodies.filter_map(narrow).collect()
+}
+
+/// Patches that hang over the edge of what they are sewn onto.
+fn patches_outside(design: &Design) -> Vec<Diagnostic> {
+    /// An edge that lies on the seam is not outside.
+    const SLACK_MM: f64 = 1.0;
+    let mut found = Vec::new();
+    for (i, step) in design.steps.iter().enumerate() {
+        let Operation::SewOn { piece, onto, .. } = &step.operation else {
+            continue;
+        };
+        let Some(panel) = design.panel_of(onto) else {
+            continue;
+        };
+        let outline = sewing_line(panel);
+        let mut area = BezPath::new();
+        area.move_to(outline[0]);
+        outline[1..].iter().for_each(|p| area.line_to(*p));
+        area.close_path();
+        let over = |p: &Point| {
+            let sides = area
+                .segments()
+                .map(|s| s.nearest(*p, 1e-3).distance_sq.sqrt());
+            if area.contains(*p) {
+                0.0
+            } else {
+                sides.fold(f64::INFINITY, f64::min)
+            }
+        };
+        for (_, line) in patches(design, onto)
+            .into_iter()
+            .filter(|(name, _)| name == piece)
+        {
+            let farthest = line.iter().map(over).fold(0.0, f64::max);
+            if farthest > SLACK_MM {
+                let message =
+                    format!("\"{piece}\" hangs over the edge of \"{onto}\" by {farthest:.0} mm");
+                found.push(
+                    Diagnostic::error(Code::TrimPlace, message)
+                        .with_help(
+                            "`at` is where the point (0, 0) of its panel lies on the other panel",
+                        )
+                        .at(design.source(Kind::Step, &i.to_string())),
+                );
+            }
+        }
+    }
+    found
 }
 
 fn marks_outside(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {

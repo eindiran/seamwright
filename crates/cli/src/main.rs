@@ -10,7 +10,7 @@ use seamwright::{
     Look, Nest, Paper, Report, SizeRange, Sized, built_in, built_in_names, pdf, picture, png,
     sheet, svg,
 };
-use seamwright_lang::{evaluate, evaluate_sizes};
+use seamwright_lang::{evaluate, evaluate_sizes, library};
 
 /// Sewing CAD for agents. Exit code 0 is success, 1 is a design with errors, and 2 is any other
 /// failure.
@@ -66,6 +66,11 @@ enum Command {
         #[arg(default_value = "studio")]
         name: String,
     },
+    /// List the built-in blocks, or print one file of them
+    Blocks {
+        /// Such as bag or top
+        name: Option<String>,
+    },
     /// Run a design file and report what is wrong with it
     Check(Input),
     /// Draw the patterns as a PNG, also when the design has errors
@@ -103,6 +108,8 @@ enum Page {
     Trims,
     /// One design in several sizes
     Sizes,
+    /// Parts of designs that can be used again
+    Blocks,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -199,25 +206,50 @@ fn say(text: &str) -> anyhow::Result<()> {
     }
 }
 
+fn guide(page: Page) -> anyhow::Result<bool> {
+    let text = match page {
+        Page::Trims => include_str!("../../../docs/trims.md"),
+        Page::Sizes => include_str!("../../../docs/sizes.md"),
+        Page::Blocks => include_str!("../../../docs/blocks.md"),
+        Page::Design => concat!(
+            include_str!("../../../docs/language.md"),
+            "\n## A whole design\n\n```python\n",
+            include_str!("../../../examples/pouch.star"),
+            "```"
+        ),
+    };
+    say(text)?;
+    Ok(true)
+}
+
+/// Lists the built-in block files, or prints one.
+fn blocks(name: Option<&str>) -> anyhow::Result<bool> {
+    let stem = |file: &'static str| file.trim_end_matches(".star");
+    let Some(name) = name else {
+        for (file, source) in library() {
+            say(&format!("@blocks/{file}: {}", summary(source)))?;
+        }
+        return Ok(true);
+    };
+    let wanted = name
+        .trim_start_matches("@blocks/")
+        .trim_end_matches(".star");
+    let found = library().iter().find(|(file, _)| stem(file) == wanted);
+    let (_, source) = found.with_context(|| {
+        let known: Vec<&str> = library().iter().map(|(file, _)| stem(file)).collect();
+        format!(
+            "there are no blocks \"{name}\". There are {}",
+            known.join(", ")
+        )
+    })?;
+    say(source.trim_end())?;
+    Ok(true)
+}
+
 /// True when the design has no errors.
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
-        Command::Guide { page: Page::Trims } => {
-            say(include_str!("../../../docs/trims.md"))?;
-            Ok(true)
-        }
-        Command::Guide { page: Page::Sizes } => {
-            say(include_str!("../../../docs/sizes.md"))?;
-            Ok(true)
-        }
-        Command::Guide { page: Page::Design } => {
-            say(include_str!("../../../docs/language.md"))?;
-            say("## A whole design
-
-```python")?;
-            say(concat!(include_str!("../../../examples/pouch.star"), "```"))?;
-            Ok(true)
-        }
+        Command::Guide { page } => guide(page),
         Command::Style { name } => {
             let text = built_in(&name).with_context(|| {
                 let known = built_in_names().join(", ");
@@ -226,6 +258,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
             say(text.trim_end())?;
             Ok(true)
         }
+        Command::Blocks { name } => blocks(name.as_deref()),
         Command::Check(input) => {
             let (report, _) = load(&input)?;
             print(&report, input.json)?;
@@ -285,6 +318,20 @@ fn run(command: Command) -> anyhow::Result<bool> {
             Ok(true)
         }
     }
+}
+
+/// What a block file is for, and the functions that it defines with their first line of help.
+fn summary(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let help = |line: &str| line.trim().trim_matches('"').to_owned();
+    let mut out = vec![help(lines[0])];
+    for pair in lines.windows(2) {
+        if let Some(call) = pair[0].strip_prefix("def ") {
+            out.push(format!("  {}", call.trim_end_matches(':')));
+            out.push(format!("      {}", help(pair[1])));
+        }
+    }
+    out.join("\n")
 }
 
 /// A design's name as a file name: letters and digits, with single dashes between them.

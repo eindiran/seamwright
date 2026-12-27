@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::TrimEnd;
+use crate::{Point, TrimEnd};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EdgeName {
@@ -76,6 +76,15 @@ pub enum Operation {
         what: Attached,
         piece: String,
         mark: String,
+    },
+    /// Stitch a piece flat onto another one, such as a patch pocket. Edges that are not listed stay
+    /// open.
+    SewOn {
+        piece: String,
+        onto: String,
+        /// Where the origin of the piece's panel lies on the other panel.
+        at: Point,
+        edges: Vec<EdgeName>,
     },
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {

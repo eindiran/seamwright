@@ -184,6 +184,9 @@ fn work(operation: &Operation) -> String {
         Operation::Stuff {
             through, filling, ..
         } => format!("stuff {filling} {through:?}"),
+        Operation::SewOn {
+            piece, onto, edges, ..
+        } => format!("sew {piece} on {onto} {edges:?}"),
         other => format!("{other:?}"),
     }
 }

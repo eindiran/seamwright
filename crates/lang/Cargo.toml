@@ -16,6 +16,7 @@ starlark.workspace = true
 
 [dev-dependencies]
 kurbo.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

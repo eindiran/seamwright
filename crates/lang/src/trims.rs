@@ -22,6 +22,7 @@ use crate::api::{
 };
 use crate::item::{Item, ItemValue, TrimRef};
 use crate::number::{Dimension, Number};
+use crate::scope::named;
 
 /// How far each closed end of a strap in four layers is turned in.
 const TURNED_IN_MM: f64 = 10.0;
@@ -330,6 +331,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] across: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let size = (
             positive(width, "the width")?,
             positive(length, "the length")?,
@@ -375,6 +377,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] length: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let size = (
             positive(diameter, "the diameter")?,
             positive(length, "the length")?,
@@ -390,6 +393,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] length: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let size = (
             positive(width, "the width")?,
             positive(length, "the length")?,
@@ -410,6 +414,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<ItemValue> {
         /// The ends of the loop lie over each other behind the knot.
         const OVERLAP_MM: f64 = 20.0;
+        let name = &named(eval, name);
         let material = material_name(fabric)?;
         let width_mm = positive(width, "the width of the bow")?;
         let height_mm = positive(height, "the height of the bow")?;
@@ -506,6 +511,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = "medium")] firmness: &str,
         eval: &mut Evaluator<'_, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
         let grams_per_liter = match firmness {
             "soft" => 15.0,
             "medium" => 25.0,
@@ -537,6 +543,36 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             });
             Ok(NoneType)
         })
+    }
+
+    /// Stitches a finished piece flat onto another one, such as a patch pocket or a label.
+    fn sew_on<'v>(
+        piece: Value<'v>,
+        #[starlark(require = named)] onto: Value<'v>,
+        #[starlark(require = named)] at: (Value<'v>, Value<'v>),
+        #[starlark(require = named)] edges: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let (piece, onto) = (piece_name(piece)?, piece_name(onto)?);
+        let edges = whole_edges(edges)?;
+        if let Some(other) = edges.iter().find(|e| e.piece != piece) {
+            bail!(
+                "{}.{} is no edge of \"{piece}\", which is sewn on",
+                other.piece,
+                other.edge
+            );
+        }
+        let at = Point {
+            x_mm: Number::expect(at.0, Dimension::LENGTH, "x of the place")?,
+            y_mm: Number::expect(at.1, Dimension::LENGTH, "y of the place")?,
+        };
+        let operation = Operation::SewOn {
+            piece,
+            onto,
+            at,
+            edges,
+        };
+        Ok(ItemValue::step(operation, note))
     }
 
     /// Lays pieces on each other, the first at the bottom, and bastes or quilts them together.
@@ -571,9 +607,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         seam: Value<'v>,
         #[starlark(require = named, default = "zip")] what: &str,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let operation = Operation::Zip {
-            seam: seam_name(seam)?,
+            seam: seam_name(seam, eval)?,
             what: what.to_owned(),
         };
         Ok(ItemValue::step(operation, note))
@@ -633,6 +670,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] filling: Value<'v>,
         #[starlark(require = named)] volume: Option<Value<'v>>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let item = ItemValue::of(filling);
         let Some(Item::Filling(filling)) = item.as_deref() else {
@@ -644,7 +682,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         };
         let volume_mm3 = volume.map(more_than_0).transpose()?;
         let operation = Operation::Stuff {
-            through: edges_or_target(through)?,
+            through: edges_or_target(through, eval)?,
             filling: filling.clone(),
             volume_mm3,
         };
