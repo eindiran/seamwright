@@ -761,4 +761,12 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
     assert_eq!(found(&larger), [Code::Stacking]);
     let tiny = mat.replace("40 * cm", "4 * cm");
     assert_eq!(found(&tiny), [Code::Stacking]);
+    // The other way is to catch it in the seam, between the two halves of the pair or under them.
+    let caught = mat.replace("finish(around(pad), \"raw\", allowance = 0 * mm)\n", "");
+    let caught = caught.replace("stack([pad, top]), ", "");
+    let caught = caught.replace(
+        "seam(\"around\", around(top)",
+        "seam(\"around\", layer(around(pad), face = \"up\"), layer(around(top), face = \"up\")",
+    );
+    assert_eq!(found(&caught), []);
 }

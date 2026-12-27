@@ -388,6 +388,14 @@ fn uneven_pairs(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
             corners_met(design, all, other),
         );
         let targets: BTreeSet<&str> = here.iter().map(|(_, p)| p.piece).collect();
+        // Batting between a top and its back has them on its two sides, and not at its left and right.
+        let is_between = |target: &&str| {
+            all.iter().any(|s| {
+                let holds = |piece: &str| s.ends[0].iter().any(|p| p.piece == piece);
+                holds(name) && holds(other) && holds(target)
+            })
+        };
+        let targets = targets.into_iter().filter(|t| !is_between(t));
         let odd = targets.into_iter().find_map(|target| {
             let partner = pairs.iter().find_map(|(a, b)| match target {
                 t if t == *a => Some(*b),
