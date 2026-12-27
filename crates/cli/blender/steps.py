@@ -34,6 +34,12 @@ WRONG_SIDE = 0.2
 FLAT_WRONG_SIDE = 0.5
 
 
+# A step is seen until its text is read, at so many letters in a second. This is for so many seconds
+# at most.
+READ_PER_S, READ_AT_MOST = 25, 7
+FRAMES_PER_S = 24
+
+
 class Steps(Bodies):
     """
     Plays the steps of a design through.
@@ -55,7 +61,7 @@ class Steps(Bodies):
         """
         failed = None
         for i, step in enumerate(self.work.scene["steps"]):
-            self.step = i
+            self.step, begin = i, len(self.frames)
             operation = step["operation"]
             act: Callable[[dict], None] = getattr(self, "_" + operation["type"], self._manual)
             wrong = self._attempt(lambda act=act, operation=operation: act(operation))
@@ -73,6 +79,9 @@ class Steps(Bodies):
                 self.shown = [0]
             self.wait(10)
             self.pictures.setdefault(i, len(self.frames) - 1)
+            seconds = min(READ_AT_MOST, 1 + len(step.get("text", "")) / READ_PER_S)
+            more = round(seconds * FRAMES_PER_S) - (len(self.frames) - begin)
+            self.holds[len(self.frames) - 1] = max(0, more)
         wrong = self._attempt(self._show_finished)
         self.pictures.setdefault(FINISHED, len(self.frames) - 1)
         doubt = wrong or self._doubt_of_finished()

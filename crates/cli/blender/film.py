@@ -22,10 +22,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from bodies import ALL, CLOSED, STUFFED
 from stage import Stage
-from steps import Steps
+from steps import FRAMES_PER_S, Steps
 from work import Work
 
-WIDTH, HEIGHT, FRAMES_PER_S = 1280, 720, 24
+WIDTH, HEIGHT = 1280, 720
+# The file beside the frames that says which of them are held, and for how long.
+HOLDS = "holds.json"
 
 
 def main() -> None:
@@ -84,6 +86,8 @@ def draw(chosen: argparse.Namespace) -> None:
                 stage.draw(frame, 0, str(chosen.output / f"{name}.png"))
             stage.plan(steps.frames)
     if chosen.frames:
+        if part == 0:
+            (chosen.output / HOLDS).write_text(json.dumps(steps.holds))
         for i in range(part, len(steps.frames), parts):
             stage.draw(steps.frames[i], i, str(chosen.output / f"{i:06}.jpg"))
 
@@ -92,7 +96,12 @@ def join(frames: Path, film: Path) -> None:
     """
     Put the frames of a directory together to a film.
     """
-    files = sorted(p.name for p in frames.glob("*.jpg"))
+    holds = json.loads((frames / HOLDS).read_text())
+    files = [
+        path.name
+        for path in sorted(frames.glob("*.jpg"))
+        for _ in range(1 + holds.get(str(int(path.stem)), 0))
+    ]
     scene = bpy.context.scene
     editor = scene.sequence_editor_create()
     strip = editor.strips.new_image("film", str(frames / files[0]), 1, 1)

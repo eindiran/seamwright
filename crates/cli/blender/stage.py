@@ -233,7 +233,7 @@ class Stage:
         out = {"band": self._new("band", band)}
         for name, size, color in (
             ("number", 0.038, (1, 1, 1)),
-            ("text", 0.0225, (0.93, 0.93, 0.93)),
+            ("text", TEXT, (0.93, 0.93, 0.93)),
             ("ease", 0.0215, (1, 1, 1)),
         ):
             curve = bpy.data.curves.new(name, "FONT")
@@ -424,8 +424,14 @@ class Stage:
             return
         step = steps[number]
         self.texts["number"].data.body = f"{number + 1}/{len(steps)}"
-        lines = textwrap.wrap(step["text"], 84, max_lines=3, placeholder=" ...")
+        # A long text gets smaller letters, and one line more.
+        lines, size = textwrap.wrap(step["text"], WRAP), 1.0
+        if len(lines) > LINES:
+            size = LINES / (LINES + 1)
+            wide = int(WRAP / size)
+            lines = textwrap.wrap(step["text"], wide, max_lines=LINES + 1, placeholder=" ...")
         self.texts["text"].data.body = "\n".join(lines)
+        self.texts["text"].data.size = TEXT * size * self.wide
         ease = step["ease"]
         reason = textwrap.shorten(step["reason"] or "", 76, placeholder=" ...")
         self.texts["ease"].data.body = "" if ease == "natural" else f"{ease.capitalize()}: {reason}"

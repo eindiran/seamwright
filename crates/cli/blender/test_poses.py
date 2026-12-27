@@ -307,7 +307,8 @@ def test_embroidery_stays_on_its_piece() -> None:
     pieces = [_ring([(0.0, 0.0), (90.0, 0.0), (90.0, 60.0), (0.0, 60.0)], "face")]
     scene = {"step_mm": 10.0, "pieces": pieces, "seams": {}, "trims": {}, "bows": {}, "on_top": []}
     nose = {"type": "embroider", "piece": "face", "thread": "black thread"}
-    steps = [{"operation": nose, "lies": [{"x_mm": 60.0, "y_mm": 20.0}]}]
+    text = "Embroider a nose with black thread. " * 4
+    steps = [{"operation": nose, "lies": [{"x_mm": 60.0, "y_mm": 20.0}], "text": text}]
     work = Work({**scene, "steps": steps})
     played = Steps(work)
     played.play()
@@ -317,6 +318,9 @@ def test_embroidery_stays_on_its_piece() -> None:
     spot = work.at[motif.points] - work.at[work.parts[0].points[0]]
     assert np.allclose(spot[0, :2], (60.0 * MM, 20.0 * MM))
     assert (spot[:, 2] > 0).all()
+    # The film shows the step for about as long as it takes to read it.
+    shown = sum(1 + played.holds.get(i, 0) for i, f in enumerate(played.frames) if f.step == 0)
+    assert 6 * 24 < shown < 7 * 24
 
 
 def test_a_step_whose_cloth_has_no_place_is_undone_and_reported() -> None:

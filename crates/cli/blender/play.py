@@ -60,6 +60,8 @@ class Play:
         self.work = work
         self.frames: list[Frame] = []
         self.pictures: dict[int, int] = {}
+        # Frames that the film shows for so many more, so that the text can be read.
+        self.holds: dict[int, int] = {}
         self.step = 0
         self.shown: list[int] = []
         self.lines: dict[int, list[Line]] = {}
