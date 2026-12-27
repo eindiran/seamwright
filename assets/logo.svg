@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 176 176" role="img">
+  <title>seamwright</title>
+  <desc>Two pieces of cloth with pinked edges, joined by a seam in burgundy thread, with a smiling face and a needle.</desc>
+  <path d="M14 82 L6 76 L14 70 L6 64 L14 58 L6 52 L14 46 L6 40 L14 34 L6 28 L14 22 L20 14 L26 22 L32 14 L38 22 L44 14 L50 22 L56 14 L62 22 L68 14 L74 22 L80 14 L86 22 L92 14 L98 22 L104 14 L110 22 L116 14 L122 22 L128 14 L134 22 L140 14 L146 22 L154 28 L146 34 L154 40 L146 46 L154 52 L146 58 L154 64 L146 70 L154 76 L146 82 Z" fill="#9C334F"/>
+  <circle cx="32" cy="36" r="4.5" fill="#D07C8E"/>
+  <circle cx="64" cy="36" r="4.5" fill="#D07C8E"/>
+  <circle cx="96" cy="36" r="4.5" fill="#D07C8E"/>
+  <circle cx="128" cy="36" r="4.5" fill="#D07C8E"/>
+  <circle cx="48" cy="58" r="4.5" fill="#D07C8E"/>
+  <circle cx="80" cy="58" r="4.5" fill="#D07C8E"/>
+  <circle cx="112" cy="58" r="4.5" fill="#D07C8E"/>
+  <path d="M146 82 L154 88 L146 94 L154 100 L146 106 L154 112 L146 118 L154 124 L146 130 L154 136 L146 142 L154 148 L146 154 L140 162 L134 154 L128 162 L122 154 L116 162 L110 154 L104 162 L98 154 L92 162 L86 154 L80 162 L74 154 L68 162 L62 154 L56 162 L50 154 L44 162 L38 154 L32 162 L26 154 L20 162 L14 154 L6 148 L14 142 L6 136 L14 130 L6 124 L14 118 L6 112 L14 106 L6 100 L14 94 L6 88 L14 82 Z" fill="#F6DDB8"/>
+  <path d="M24 93 L92 93" stroke="#9C334F" stroke-width="5" stroke-linecap="round" stroke-dasharray="10 9.2"/>
+  <path d="M102 93 C112 93 114 90 119 84" fill="none" stroke="#9C334F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path transform="translate(116 88) rotate(-132) scale(0.5)" fill-rule="evenodd" d="M-7 4 Q-7 -9 0 -9 Q7 -9 7 4 L4.5 80 L0 138 L-4.5 80 Z M-3 0 L-2.6 13 Q0 17 2.6 13 L3 0 Q0 -5 -3 0 Z" fill="#AEB7C4"/>
+  <circle cx="65" cy="119" r="4.9" fill="#4A1020"/>
+  <circle cx="95" cy="119" r="4.9" fill="#4A1020"/>
+  <path d="M71 132 Q80 141 89 132" fill="none" stroke="#4A1020" stroke-width="3.3" stroke-linecap="round"/>
+  <circle cx="52.5" cy="132" r="6" fill="#F4A9A0"/>
+  <circle cx="107.5" cy="132" r="6" fill="#F4A9A0"/>
+</svg>

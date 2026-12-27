@@ -1,5 +1,7 @@
 # seamwright
 
+<img src="assets/logo.svg" alt="Two pieces of cloth sewn together, with a smiling face" width="96" align="right">
+
 Sewing CAD for agents. A design is a short program that says what the pieces are, how they
 join, in which order, and what has to be true of the finished product. seamwright checks it,
 reports what is wrong with the line and a suggested fix, and writes patterns to print.
