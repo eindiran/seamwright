@@ -22,6 +22,10 @@ const SCRIPTS: [(&str, &str); 7] = [
     ("work.py", include_str!("../blender/work.py")),
 ];
 
+/// What a film writes besides a picture of each step.
+pub(crate) const FINISHED: &str = "finished.png";
+pub(crate) const MOVIE: &str = "steps.mp4";
+
 /// How often a running Blender is looked at.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -70,6 +74,9 @@ impl<'a> Film<'a> {
         output: &Path,
     ) -> anyhow::Result<Vec<Doubt>> {
         std::fs::create_dir_all(output).with_context(|| format!("making {}", output.display()))?;
+        // Blender would find out much later that it cannot write there.
+        tempfile::tempfile_in(output)
+            .with_context(|| format!("writing to {}", output.display()))?;
         // The scripts, and the frames of the film until they are put together.
         let work = tempfile::Builder::new()
             .prefix("seamwright-film-")
@@ -109,7 +116,11 @@ impl<'a> Film<'a> {
                 .collect();
             self.start(work, name, &all)
         };
-        let printed = self.finish(draw("pictures", output, &["--pictures"])?)?;
+        let pictures = work.join("pictures");
+        std::fs::create_dir(&pictures)?;
+        let printed = self.finish(draw("pictures", &pictures, &["--pictures"])?)?;
+        replace_pictures(&pictures, output)
+            .with_context(|| format!("writing the pictures to {}", output.display()))?;
         if self.has_film {
             let frames = work.join("frames");
             std::fs::create_dir(&frames)?;
@@ -125,7 +136,7 @@ impl<'a> Film<'a> {
                 self.finish(share)?;
             }
             // Blender takes a relative path from a place of its own.
-            let movie = std::path::absolute(output)?.join("steps.mp4");
+            let movie = std::path::absolute(output)?.join(MOVIE);
             self.finish(self.start(
                 work,
                 "join",
@@ -195,6 +206,31 @@ impl Drop for Running {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Puts pictures into a directory, and takes away those of an earlier film. Of a directory without
+/// a finished.png, only files with the same names are replaced.
+fn replace_pictures(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.join(FINISHED).is_file() {
+        for entry in std::fs::read_dir(to)? {
+            let path = entry?.path();
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let is_step = stem.len() >= 2 && stem.bytes().all(|b| b.is_ascii_digit());
+            if is_step && path.extension().is_some_and(|e| e == "png") {
+                std::fs::remove_file(&path)?;
+            }
+        }
+        // It would show other steps than the pictures.
+        let movie = to.join(MOVIE);
+        if movie.is_file() {
+            std::fs::remove_file(movie)?;
+        }
+    }
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+    }
+    Ok(())
 }
 
 fn doubt(line: &str) -> Option<Doubt> {

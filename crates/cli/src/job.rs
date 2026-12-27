@@ -9,6 +9,7 @@ use seamwright_lang::{evaluate_and_print, evaluate_sizes};
 use seamwright_model::{Design, Machine};
 use serde::Deserialize;
 
+use crate::film::{FINISHED, MOVIE};
 use crate::{
     Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, load_machine, pdf, picture, png,
     sheet, svg,
@@ -216,7 +217,7 @@ impl Checked {
             format!("the picture of step {step} may be wrong: {reason}")
         };
         let pictures = (1..=design.steps.len()).map(|step| format!("{step:02}.png"));
-        let others = ["finished.png", "steps.mp4"].map(str::to_owned);
+        let others = [FINISHED, MOVIE].map(str::to_owned);
         let count = if film.has_film { 2 } else { 1 };
         let names = pictures.chain(others.into_iter().take(count));
         Ok(Some(Made {

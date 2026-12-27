@@ -94,6 +94,75 @@ fn the_scripts_place_pieces_as_they_should() {
     assert_eq!(said.matches("passed test_").count(), 9, "{said}");
 }
 
+/// A program in the place of Blender that writes empty pictures of the steps up to a number.
+fn quick_blender(folder: &Path, steps: usize) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = folder.join(format!("blender-{steps}"));
+    let names: Vec<String> = (1..=steps).map(|i| format!("\"$1/{i:02}.png\"")).collect();
+    let names = names.join(" ");
+    let text = format!("#!/bin/sh\nshift 9\ntouch {names} \"$1/finished.png\"\n");
+    std::fs::write(&program, text).expect("a script");
+    let can_run = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&program, can_run).expect("it can be run");
+    program
+}
+
+#[test]
+fn an_earlier_film_leaves_no_pictures() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let output = directory.path().join("film");
+    let names = || {
+        let files = std::fs::read_dir(&output).expect("a directory");
+        let mut names: Vec<String> = files
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let shoot = |steps| {
+        let program = quick_blender(directory.path(), steps);
+        let out = film("pouch", &["--blender", program.to_str().unwrap()], &output);
+        assert!(out.status.success(), "{out:?}");
+    };
+    std::fs::create_dir(&output).unwrap();
+    // Nothing says that these are of a film.
+    std::fs::write(output.join("07.png"), "").unwrap();
+    shoot(3);
+    assert_eq!(
+        names(),
+        ["01.png", "02.png", "03.png", "07.png", "finished.png"]
+    );
+    for own in ["notes.txt", "2.png", "12a.png", "steps.mp4"] {
+        std::fs::write(output.join(own), "").unwrap();
+    }
+    shoot(2);
+    assert_eq!(
+        names(),
+        [
+            "01.png",
+            "02.png",
+            "12a.png",
+            "2.png",
+            "finished.png",
+            "notes.txt"
+        ]
+    );
+}
+
+#[test]
+fn a_directory_that_cannot_be_written_is_named_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("a directory");
+    let closed = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(directory.path(), closed).unwrap();
+    // This program would fail with another message.
+    let out = film("pouch", &["--blender", "/usr/bin/false"], directory.path());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("Permission denied"), "{said}");
+    assert!(said.contains(directory.path().to_str().unwrap()), "{said}");
+}
+
 #[test]
 fn a_program_that_is_not_there_is_named() {
     let directory = tempfile::tempdir().expect("a directory");
