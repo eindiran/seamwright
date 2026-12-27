@@ -49,6 +49,15 @@ def is_closed(work: Work, parts: list[int]) -> bool:
     return all(np.isin(work.parts[part].ring, sewn).all() for part in parts)
 
 
+def is_pleated(work: Work, parts: list[int]) -> bool:
+    """
+    Whether some pieces have pleats. These lie flat, and the form would open them.
+    """
+    seams = work.scene["seams"]
+    pleats = [seam for seam in seams if seams[seam]["kind"] == "pleat"]
+    return any(int(work.owner[outer(work, seam)[0, 0]]) in parts for seam in pleats)
+
+
 def blown_up(work: Work, parts: list[int]) -> Points:
     """
     Where the points of some pieces are when all their seams are sewn, and air is inside. The right

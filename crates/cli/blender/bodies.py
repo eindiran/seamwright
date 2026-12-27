@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloth import vertex_normals
-from form import blown_up, is_closed, outer, surface
+from form import blown_up, is_closed, is_pleated, outer, surface
 from play import Play, Way
 from poses import Indices, Points, about, carry, ease_in_out, fit_space, loop, through
 from work import Rows, Work
@@ -103,6 +103,7 @@ class Bodies(Play):
             parts = surface(work, part)
             is_one = self.is_stuffed(parts) or (
                 len(parts) > 1
+                and not is_pleated(work, parts)
                 and (self._which == ALL or (self._which == CLOSED and is_closed(work, parts)))
             )
             found = self._body(parts) if is_one and not work.parts[part].kind else None
