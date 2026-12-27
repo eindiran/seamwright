@@ -43,5 +43,5 @@ pub use stack::{StackLayer, stack_layers};
 pub use stop::stops;
 pub use trims::{
     Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,
-    tunnel_length_mm, uncut_length_mm, zip_length_mm, zips_crossed,
+    strap_on_line, tunnel_length_mm, uncut_length_mm, zip_length_mm, zips_crossed,
 };

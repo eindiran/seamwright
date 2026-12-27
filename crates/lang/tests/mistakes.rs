@@ -2,7 +2,7 @@
 
 use seamwright_kernel::{check, cut_patterns, fabric_layouts};
 use seamwright_lang::evaluate;
-use seamwright_model::Code;
+use seamwright_model::{Code, Diagnostic};
 
 const START: &str = r#"
 canvas = material("canvas", construction = "woven", usable_width = 140 * cm, stretch = (0 * pct, 5 * pct), origin = given_by("test"))
@@ -702,34 +702,71 @@ fn a_color_is_six_digits() {
     }
 }
 
-/// A snap and a long cord are for older children. Thread and what is sold by its length do no harm.
+/// A snap and a long cord are for older children, also when the snap sits on a tape. Thread and what is sold
+/// by its length do no harm.
 #[test]
-fn toys_of_small_children_have_no_small_parts_and_long_cords() {
-    let found = |age: &str| {
+fn small_children_get_no_small_parts_and_long_cords() {
+    let found = |more: &str| {
         let toy = format!(
             r#"
-design("toy", for_age = {age})
+design("toy", {more})
 body = piece("body", square)
 plain([body.top, body.right, body.bottom, body.left])
-buy("snap", count = 2)
-buy("black thread")
+buy("snap tape", length = 1 * m)
+buy("button thread")
 buy("lace", length = 1 * m)
 tie, short = [cord(n, "cord", diameter = 3 * mm, length = l) for n, l in [("tie", 40 * cm), ("short", 10 * cm)]]
+grains = filling("plastic pellets", firmness = "soft")
+steps([manual("Fill the toy")])
 "#
         );
-        let design = evaluate("test.star", &(START.to_owned() + &toy)).expect("the design runs");
+        let design = evaluate("test.star", &(START.to_owned() + &toy))?;
         let found = check(&design).into_iter();
         let found = found.filter(|d| d.code == Code::ToySafety);
-        found.map(|d| d.message).collect::<Vec<_>>()
+        Ok::<_, Diagnostic>(found.map(|d| d.message).collect::<Vec<_>>().join("\n"))
     };
-    assert_eq!(found("5"), [] as [&str; 0]);
-    let two = found("2");
-    assert!(two.len() == 1 && two[0].contains("\"snap\""), "{two:?}");
-    let baby = found("0.5");
+    let told = |more: &str| found(more).expect("the design runs");
+    assert_eq!(told("for_age = 5"), "");
+    let two = told("for_age = 2");
     assert!(
-        baby.len() == 2 && baby[1].contains("\"tie\" is 400 mm"),
-        "{baby:?}"
+        two.contains("\"snap tape\"") && two.contains("\"plastic pellets\""),
+        "{two}"
     );
+    assert_eq!(two.lines().count(), 2, "{two}");
+    for (more, whose) in [
+        ("for_age = 0.5", "a child under 18 months"),
+        ("for_age = 2, in_bed = True", "a child under 3 in bed"),
+    ] {
+        let more = told(more);
+        let long = format!("\"tie\" is 400 mm long, and can go around the neck of {whose}");
+        assert!(more.contains(&long), "{more}");
+        assert_eq!(more.lines().count(), 3, "{more}");
+    }
+    let months = found("for_age = 24").expect_err("24 years").message;
+    assert!(months.contains("24 months are for_age = 2"), "{months}");
+    assert!(found("in_bed = True").is_err());
+}
+
+/// The bed of a baby has nothing soft in it.
+#[test]
+fn padding_is_not_for_the_bed_of_a_baby() {
+    let found = |age: &str| {
+        let cover = format!(
+            r#"
+design("cover", for_age = {age}, in_bed = True)
+batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+pad = piece("pad", panel("pad", fabric = batting,
+    points = {{"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (0 * mm, 40 * cm)}},
+    edges = {{"ab": line("a", "b"), "bc": line("b", "c"), "ca": line("c", "a")}}))
+finish([pad.ab, pad.bc, pad.ca], "raw", allowance = 0 * mm)
+"#
+        );
+        let mut codes = found(&cover);
+        codes.retain(|code| *code == Code::ToySafety);
+        codes
+    };
+    assert_eq!(found("0.5"), [Code::ToySafety]);
+    assert_eq!(found("2"), []);
 }
 
 /// Batting of the finished size goes under the wrong side of a cover before the cover is closed.

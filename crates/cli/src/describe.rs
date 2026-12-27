@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use seamwright_kernel::{
     LAP_MM, LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm,
     is_folded_late, is_tunnel_closed, layer_lengths, pressed, run_names, seam_ends, seam_letters,
-    stack_layers, stops, tunnel_length_mm, worked_on, zips_crossed,
+    stack_layers, stops, strap_on_line, tunnel_length_mm, worked_on, zips_crossed,
 };
 use seamwright_model::{
     Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
@@ -514,15 +514,6 @@ fn work(design: &Design, step: usize) -> String {
     }
 }
 
-/// Whether all of a strap is stitched onto a mark that is a line, such as hook and loop tape.
-pub(crate) fn is_on_line(design: &Design, operation: &Operation) -> bool {
-    let Operation::Attach { what, piece, mark } = operation else {
-        return false;
-    };
-    let line = design.panel_of(piece).and_then(|p| p.marks.get(mark));
-    matches!(what, Attached::Trim { end: None, .. }) && line.is_some_and(|l| l.len() > 1)
-}
-
 /// What a step does with straps, bows, cords, and stuffing. `None` for other steps.
 fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> Option<String> {
     Some(match &design.steps[i].operation {
@@ -555,7 +546,7 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
                     ));
                 }
             };
-            if is_on_line(design, &design.steps[i].operation) {
+            if strap_on_line(design, &design.steps[i].operation).is_some() {
                 return Some(format!(
                     "Stitch {what} onto {piece} along the mark \"{mark}\", close to its edges, with its middle on the line"
                 ));

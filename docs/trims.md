@@ -152,9 +152,10 @@ finish([arm_a.top, arm_b.top], "raw", allowance = 1 * cm)                  # is 
 steps([..., close("side"), attach([arm_a.top, arm_b.top], to = front, at = "shoulder")])
 ```
 
-`design("bunny", for_age = 1)` gives the age in years of the youngest child that a toy is for. The check
+`design("bunny", for_age = 1)` gives the age in years of the youngest child that it is for. The check
 then warns about small parts under 3 years, and about cords and straps of 30 cm and more under 18 months.
-It is no safety test: one that is sold needs that.
+`in_bed = True` is for what stays in a child's bed: cords count until 3 years there, and all padding in the
+bed of a baby. It is no safety test, and knows few rules. Look up those for the product, and tell the user.
 
 ## Things to buy
 

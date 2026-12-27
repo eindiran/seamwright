@@ -35,6 +35,9 @@ use crate::number::{Dimension, Number};
 use crate::scope::{draft, known_seam, named, own_line, told};
 use crate::seams::{self, Written};
 
+/// Toys are for children up to this age. A larger number is most often one of months.
+const OLDEST_CHILD_YEARS: f64 = 14.0;
+
 type Pair<'v> = (Value<'v>, Value<'v>);
 
 /// Changes the design under construction, with the position of the call being evaluated.
@@ -538,18 +541,28 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     const gsm: Number = Number::new(1e-6, Dimension::AREAL_MASS);
     const pct: f64 = 0.01;
 
-    /// The name of the design, how many of it are made, and for a toy the age in years of the youngest
-    /// child that it is for.
+    /// The name of the design, how many of it are made, and for what a child gets, the age in years of the
+    /// youngest one and whether it is in its bed.
     fn design<'v>(
         name: &str,
         #[starlark(require = named, default = 1)] make: i32,
         #[starlark(require = named)] for_age: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] in_bed: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
         let age = for_age.map(|v| Number::expect(v, Dimension::NONE, "for_age, in years,"));
         let age = age.transpose()?;
         if age.is_some_and(|years| years < 0.0) {
             bail!("for_age is in years, and cannot be negative");
+        }
+        if let Some(months) = age.filter(|years| *years > OLDEST_CHILD_YEARS) {
+            bail!(
+                "for_age is in years, and is for children up to {OLDEST_CHILD_YEARS}. {months} months are for_age = {}",
+                (months / 12.0 * 10.0).round() / 10.0
+            );
+        }
+        if in_bed && age.is_none() {
+            bail!("in_bed is for the bed of a child: say for_age as well");
         }
         let make = usize::try_from(make)
             .ok()
@@ -560,6 +573,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         edit(eval, |design, _| {
             design.for_age_years = age;
             design.make = make;
+            design.is_for_bed = in_bed;
             name.clone_into(&mut design.name);
             Ok(NoneType)
         })

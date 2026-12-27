@@ -6,12 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Affine, Point, Rect, Vec2};
-use seamwright_kernel::{PleatLines, pleats, seam_letters, stack_layers};
+use seamwright_kernel::{PleatLines, pleats, seam_letters, stack_layers, strap_on_line};
 use seamwright_model::{
     Attached, Design, EdgeName, Face, Finish, Operation, Seam, SeamKind, Target,
 };
 
-use crate::describe::is_on_line;
 use crate::drawing::{Drawing, Look};
 use crate::ink::{Page, Part, Sides, WHITE, ZIP};
 use crate::lay::{Flat, Join, Table};
@@ -91,7 +90,7 @@ impl<'a> Figures<'a> {
             }
             Operation::Stack { .. } | Operation::Fuse { .. } => self.pile(step),
             Operation::Attach { what, piece, mark } => {
-                let is_on_line = is_on_line(self.table.design, operation);
+                let is_on_line = strap_on_line(self.table.design, operation).is_some();
                 self.attach(what, piece, mark, is_on_line)
             }
             Operation::Embroider { piece, at, .. } => {

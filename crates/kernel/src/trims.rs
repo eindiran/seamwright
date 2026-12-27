@@ -13,6 +13,19 @@ use crate::meet::{Groups, ends_of, joined_by, joints};
 use crate::outline::{EdgeShape, corner_angles, crossing, outward, sewing_line, signed_area};
 use crate::path::{edge_names, paths};
 
+/// The strap that an operation stitches down along a mark that is a line, such as hook and loop tape.
+#[must_use]
+pub fn strap_on_line<'a>(design: &Design, operation: &'a Operation) -> Option<&'a str> {
+    let Operation::Attach { what, piece, mark } = operation else {
+        return None;
+    };
+    let line = design.panel_of(piece)?.marks.get(mark)?;
+    match what {
+        Attached::Trim { trim, end: None } if line.len() > 1 => Some(trim),
+        _ => None,
+    }
+}
+
 /// The allowance that an end of a trim gets from the seam that it is caught in.
 pub(crate) fn caught_allowance(seam: &Seam) -> f64 {
     /// What a binding covers of an end that lies even with the cut edges.

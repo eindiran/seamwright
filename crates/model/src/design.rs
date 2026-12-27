@@ -107,6 +107,9 @@ pub struct Design {
     /// The youngest child that a toy is for, in years. `None` for a design that is no toy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_age_years: Option<f64>,
+    /// A child sleeps beside it, such as a cover in its bed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_for_bed: bool,
     /// How many of the finished product are made. The steps are for one of them.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub make: usize,
@@ -142,6 +145,7 @@ impl Default for Design {
             schema: SCHEMA,
             name: String::new(),
             for_age_years: None,
+            is_for_bed: false,
             make: 1,
             on_top: Vec::new(),
             sizes: None,
