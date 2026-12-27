@@ -34,6 +34,9 @@ const MAX_TICKS: u64 = 200_000;
 const MAX_HEAP_BYTES: usize = 64 << 20;
 const MAX_CALL_DEPTH: usize = 100;
 
+/// Values for the unknowns, by name.
+type Trial = Vec<(String, f64)>;
+
 /// Starlark plus what authors used to Python scripts expect: loops outside functions and
 /// f-strings.
 fn dialect() -> Dialect {
@@ -74,11 +77,11 @@ pub fn check_syntax(file: &str, source: &str) -> Result<(), Diagnostic> {
 /// Runs a design file, and solves for its unknowns. A design with sizes runs for its base size. The
 /// design it returns may still have errors that a check finds.
 pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
-    evaluate_and_print(file, source).map(|(design, _)| design)
+    evaluate_and_print(file, source).0
 }
 
-/// Like [`evaluate`], with the lines that the design file printed.
-pub fn evaluate_and_print(file: &str, source: &str) -> Result<(Design, Vec<String>), Diagnostic> {
+/// Like [`evaluate`], with the lines that the design file printed, also before it failed.
+pub fn evaluate_and_print(file: &str, source: &str) -> (Result<Design, Diagnostic>, Vec<String>) {
     evaluate_for(file, source, None, None)
 }
 
@@ -104,7 +107,7 @@ pub fn evaluate_sizes(
         let mut near = answer(base);
         let mut out = Vec::new();
         for place in places {
-            let design = evaluate_for(file, source, Some(place), near.as_deref()).map(|(d, _)| d);
+            let (design, _) = evaluate_for(file, source, Some(place), near.as_deref());
             if let Ok(solved) = &design {
                 near = answer(solved).or(near);
             }
@@ -138,15 +141,25 @@ fn evaluate_for(
     source: &str,
     size: Option<usize>,
     near: Option<&[f64]>,
-) -> Result<(Design, Vec<String>), Diagnostic> {
+) -> (Result<Design, Diagnostic>, Vec<String>) {
     let globals = globals();
     let loader = Loader::new(&globals, file);
     let printed = RefCell::new(Vec::new());
     let run = |trial| {
-        let (design, lines) = run(file, source, &globals, &loader, size, trial)?;
+        let (design, lines) = run(file, source, &globals, &loader, size, trial);
         printed.replace(lines);
-        Ok(design)
+        design
     };
+    let design = solve_file(file, near, &run);
+    (design, printed.take())
+}
+
+/// Runs a design file, and again with trial values until its unknowns are solved.
+fn solve_file(
+    file: &str,
+    near: Option<&[f64]>,
+    run: &impl Fn(Option<Trial>) -> Result<Design, Diagnostic>,
+) -> Result<Design, Diagnostic> {
     let first = run(None)?;
     let names: Vec<String> = first.unknowns.iter().map(|u| u.name.clone()).collect();
     let try_values = |values: &[f64]| {
@@ -159,19 +172,22 @@ fn evaluate_for(
         let stem = Path::new(file).file_stem();
         design.name = stem.map_or_else(|| "design".into(), |s| s.to_string_lossy().into_owned());
     }
-    Ok((design, printed.take()))
+    Ok(design)
 }
 
-/// Runs a design file once. Returns the design, and the lines it printed.
+/// Runs a design file once. Returns the design, and the lines that the file printed.
 fn run(
     file: &str,
     source: &str,
     globals: &Globals,
     loader: &Loader,
     size: Option<usize>,
-    trial: Option<Vec<(String, f64)>>,
-) -> Result<(Design, Vec<String>), Diagnostic> {
-    let ast = parse(file, source)?;
+    trial: Option<Trial>,
+) -> (Result<Design, Diagnostic>, Vec<String>) {
+    let ast = match parse(file, source) {
+        Ok(ast) => ast,
+        Err(error) => return (Err(error), Vec::new()),
+    };
     let draft = Draft {
         trial,
         size,
@@ -189,18 +205,24 @@ fn run(
     };
     // starlark panics when a string outgrows its length field. The half-built design is dropped
     // with the error, so no broken state is seen.
-    let Ok(result) = catch_unwind(AssertUnwindSafe(run)) else {
-        let message = "the design file made a value that is too large to hold";
-        return Err(Diagnostic::error(Code::Evaluation, message));
-    };
-    result.map_err(|e| {
-        let error = diagnostic(Code::Evaluation, &e);
-        match table_hint(&draft.design.borrow(), &error.message) {
-            Some(hint) if error.help.is_none() || hint.contains("no unit") => error.with_help(hint),
-            _ => error,
+    let error = match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => {
+            let error = diagnostic(Code::Evaluation, &e);
+            Some(match table_hint(&draft.design.borrow(), &error.message) {
+                Some(hint) if error.help.is_none() || hint.contains("no unit") => {
+                    error.with_help(hint)
+                }
+                _ => error,
+            })
         }
-    })?;
-    Ok((draft.design.into_inner(), draft.printed.into_inner()))
+        Err(_) => {
+            let message = "the design file made a value that is too large to hold";
+            Some(Diagnostic::error(Code::Evaluation, message))
+        }
+    };
+    let design = error.map_or_else(|| Ok(draft.design.into_inner()), Err);
+    (design, draft.printed.into_inner())
 }
 
 /// What the size table has to do with an error. A wrong number fails where it is used, far from the

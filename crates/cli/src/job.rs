@@ -69,11 +69,12 @@ impl Job {
             machine,
             has_some_sizes: !self.sizes.is_empty(),
         };
-        let (base, printed) = match evaluate_and_print(&name, &source) {
-            Ok(done) => done,
+        let (base, printed) = evaluate_and_print(&name, &source);
+        let base = match base {
+            Ok(base) => base,
             Err(diagnostic) => {
                 let report = Report::failed(&name, diagnostic);
-                return Ok(checked(report, Vec::new(), None, machine));
+                return Ok(checked(report, printed, None, machine));
             }
         };
         let Some(table) = base.sizes.clone() else {

@@ -659,6 +659,14 @@ print("x" * 2000)
     );
 }
 
+#[test]
+fn a_design_that_fails_shows_what_it_printed_before() {
+    let out = run_rectangles("print('width', 3 * cm)\nwidth = 3 * cm + 1\n", &[]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "width 30 mm\n");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("test.star:8:9: "), "{said}");
+}
+
 /// What cannot be sewn is a warning at its step, and what is difficult is listed with another way.
 #[test]
 fn steps_are_rated_for_a_machine() {
