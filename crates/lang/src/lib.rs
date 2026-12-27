@@ -65,8 +65,14 @@ fn globals() -> Globals {
         .build()
 }
 
+/// Reads the syntax of a file. Some editors put a byte order mark at its start, which is no part of it.
+fn syntax(file: &str, source: &str) -> starlark::Result<AstModule> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    AstModule::parse(file, source.to_owned(), &dialect())
+}
+
 fn parse(file: &str, source: &str) -> Result<AstModule, Diagnostic> {
-    AstModule::parse(file, source.to_owned(), &dialect()).map_err(|e| diagnostic(Code::Syntax, &e))
+    syntax(file, source).map_err(|e| diagnostic(Code::Syntax, &e))
 }
 
 /// Checks a design file's syntax. `file` is the name that a diagnostic reports.
@@ -298,6 +304,13 @@ mod tests {
             (source.file.as_str(), source.line, source.column),
             ("bag.star", 2, 1)
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_skipped() {
+        evaluate("t.star", "\u{feff}width = 1 * cm\n").unwrap();
+        let found = error("\u{feff}width = nothing\n");
+        assert_eq!(found.source.unwrap().column, 9);
     }
 
     #[test]

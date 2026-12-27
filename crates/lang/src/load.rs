@@ -8,10 +8,9 @@ use anyhow::{Context, bail};
 use seamwright_model::Design;
 use starlark::environment::{FrozenModule, Globals, Module};
 use starlark::eval::{Evaluator, FileLoader};
-use starlark::syntax::AstModule;
 
 use crate::draft::Draft;
-use crate::{dialect, limit};
+use crate::{limit, syntax};
 
 /// What the paths of the built-in blocks start with.
 pub(crate) const LIBRARY: &str = "@blocks/";
@@ -94,7 +93,7 @@ impl<'a> Loader<'a> {
 
     fn evaluate(&self, path: &str) -> starlark::Result<FrozenModule> {
         let (file, source) = self.read(path).map_err(starlark::Error::new_other)?;
-        let ast = AstModule::parse(&file, source, &dialect())?;
+        let ast = syntax(&file, &source)?;
         let draft = Draft::default();
         let module = Module::with_temp_heap(|module| -> starlark::Result<FrozenModule> {
             {
