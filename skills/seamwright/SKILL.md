@@ -44,8 +44,8 @@ and tell the user.
 
 - `render_design`: compare each outline with what it is meant to be. Look for edges that cross, a
   curve that bulges the wrong way, a left piece that is not mirrored, and marks in the wrong place
-- `film_design`: read `finished.png` and the picture of every step that joins, turns, closes, or
-  stuffs. Compare them with the instructions. Make the film itself only when the user wants to
+- `film_design`: read `finished.png`, `side.png`, `above.png`, and the picture of every step that joins,
+  turns, closes, or stuffs. Compare them with the instructions. Make the film itself only when the user wants to
   watch it
 - The film's cloth is a simple model. A note that a picture may be wrong is about the picture. The
   check and the ratings do not use it

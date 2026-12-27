@@ -42,7 +42,8 @@ flowchart LR
 - Data flows one way. No stage changes the output of an earlier one, and every file is written
   from the same `Drawing`, so they cannot disagree
 - `Design` holds the source position of each item. Later checks report it
-- Every stage runs from the start on each change. Nothing is cached
+- Every stage runs from the start on each change. The MCP server keeps the last checks of files that did
+  not change (`Memory` in `job.rs`), and nothing else is cached
 - A `Design` always holds plain numbers. The solver changes them by running the file again
 - Errors stop an export. Warnings do not
 
@@ -145,14 +146,17 @@ sees it, so checks and the solver have no rules of their own for either.
 - The scripts in `crates/cli/blender` are part of the program. `steps.py` acts each step out on `play.py`,
   which moves the pieces and collects frames. `stage.py` draws them. Only `stage.py`, `film.py`, and the
   triangulation in `work.py` use Blender
-- Work that can be spread flat is laid, folded, and opened out stiffly. Closed work goes through `cloth.py`,
-  where the points that a seam holds are one point. Blender's own cloth pulls them together with springs,
-  which crumple a small piece
-- Turning is a motion toward the mirror image, with the deepest part first. Bought trims, handles, and
-  patches ride on their piece
+- Work that can be spread flat is laid, folded, and opened out stiffly. Other work goes through `cloth.py`,
+  where the points that a seam holds are one point. Blender's own cloth crumples a small piece
+- What is stuffed or has no open edge in the end, such as a toy or a bag with a lining, is shown in its
+  finished form at every step (`bodies.py`). Sewn up step by step, its errors would add up. `form.py` gives
+  each point a place whose distances are as long as the ways along the cloth (multidimensional scaling), and
+  `cloth.py` blows the form up from there
+- Turning is a motion toward the mirror image, with the deepest part first. Patches ride on their piece
 - The scripts use Blender's API, which is under the GPL. They are separate files, and MIT is compatible
 - After each step the cloth is checked for strain, open seams, and sharp folds, and the step is named when
-  the picture may be wrong
+  the picture may be wrong. The finished work is also checked for wrong sides that are seen. When there is
+  a doubt, `film.py` plays the steps in two other ways and keeps the best
 - Blender runs as a separate headless process, and seamwright works without it
 - Ratings come from lengths on the flat pieces. Cloth that is simulated has no part in them, because the
   lengths explain nearly all steps of known difficulty. `cloth.py` knows no contact, and would need it
@@ -161,7 +165,7 @@ sees it, so checks and the solver have no rules of their own for either.
 
 - `job.rs` has what the command and the MCP server do with a design. `main.rs` prints it, and `mcp.rs`
   returns it as tools. A design with errors is a result, and a tool error means that the tool could not work
-- Blender stops when its call is canceled or the client goes away. One film is made at a time
+- Blender stops when its call is canceled or the client goes away. A computer makes one film at a time
 
 ## Style
 
@@ -211,6 +215,7 @@ suggested change where one is known.
 | Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out, limbs that a seam catches inside out, work that ends inside out or in several parts |
 | Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
+| Toys | Small parts and long cords, when `for_age` gives the age of the child |
 | Sizes | Measurements that go up and down, sizes with other pieces or steps, patterns that jump while the measurements grow evenly |
 
 The order checks play the steps through on a record of what is sewn, closed, joined, and still has
@@ -222,10 +227,7 @@ outer layers of a seam only catch is a form of its own (`form_of`), which is tur
 
 ## Planned
 
-| Next | Work |
-| --- | --- |
-| 1 | Lines of quilting, a printed fabric layout |
-| 2 | DXF for pattern software |
+Lines of quilting, and then DXF for pattern software.
 
 ## Tests
 
