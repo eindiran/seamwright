@@ -95,7 +95,7 @@ pub fn fabric_list(design: &Design, patterns: &[CutPattern]) -> Vec<String> {
         }
         let mut text = match needs.iter().find(|n| n.material == *name) {
             Some(need) => format!(
-                "{name}: {} of fabric that is {} wide, with the pieces in simple rows",
+                "{name}: {} of fabric that is {} wide, with the pieces close together, as the PDF shows them",
                 centimeters((need.length_mm / 50.0).ceil() * 50.0),
                 centimeters(need.width_mm)
             ),

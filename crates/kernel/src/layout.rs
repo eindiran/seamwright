@@ -1,4 +1,4 @@
-//! Where the pieces lie on the fabric, in simple rows, and how much of it they take.
+//! Where the pieces lie on the fabric, and how much of it they take.
 
 use std::collections::BTreeMap;
 
@@ -38,6 +38,50 @@ pub fn rows(sizes: &[Vec2], width: f64, gap: f64) -> Rows {
     }
 }
 
+/// Boxes close together: each one as high up as it fits, also beside a longer one. The best of a few
+/// orders, so a tighter layout may exist.
+fn packed(sizes: &[Vec2], width: f64, gap: f64) -> Rows {
+    let orders: [fn(&Vec2) -> f64; 3] = [|s| s.y, |s| s.x, |s| s.x * s.y];
+    let all = orders.map(|key| {
+        let mut order: Vec<usize> = (0..sizes.len()).collect();
+        order.sort_by(|a, b| key(&sizes[*b]).total_cmp(&key(&sizes[*a])));
+        in_order(sizes, &order, width, gap)
+    });
+    let best = all.into_iter().min_by(|a, b| a.size.y.total_cmp(&b.size.y));
+    best.expect("there are three orders")
+}
+
+fn in_order(sizes: &[Vec2], order: &[usize], width: f64, gap: f64) -> Rows {
+    // How far the fabric is taken: from each place across it to the next one, down to a depth.
+    let mut taken: Vec<(f64, f64)> = vec![(0.0, 0.0)];
+    let mut corners = vec![Vec2::ZERO; sizes.len()];
+    let mut size = Vec2::ZERO;
+    for i in order.iter().copied() {
+        let wide = sizes[i].x;
+        // The depth at which the box lies when it starts at one of these places.
+        let depth = |from: f64| {
+            let ends = taken.iter().skip(1).map(|t| t.0).chain([f64::INFINITY]);
+            let under = taken.iter().zip(ends);
+            let under = under.filter(|((at, _), end)| *at < from + wide + gap && *end > from);
+            under.map(|((_, depth), _)| *depth).fold(0.0, f64::max)
+        };
+        let places = taken.iter().map(|t| t.0);
+        let fitting = places.filter(|x| *x == 0.0 || x + wide <= width + 1e-6);
+        let best = fitting
+            .map(|x| (depth(x), x))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let (y, x) = best.expect("there is always a place at the edge");
+        corners[i] = Vec2::new(x, y);
+        size = Vec2::new(size.x.max(x + wide), size.y.max(y + sizes[i].y));
+        let end = x + wide + gap;
+        let after = taken.iter().rev().find(|t| t.0 <= end).map_or(0.0, |t| t.1);
+        taken.retain(|t| t.0 < x || t.0 > end);
+        taken.extend([(x, y + sizes[i].y + gap), (end, after)]);
+        taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    Rows { corners, size }
+}
+
 /// One piece on the fabric.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lain {
@@ -62,7 +106,7 @@ pub struct FabricLayout {
     pub pieces: Vec<Lain>,
 }
 
-/// A layout in rows for every material whose width is known. A tighter one may take less.
+/// A layout for every material whose width is known. A tighter one may take less.
 #[must_use]
 pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLayout> {
     /// Between pieces, for the scissors.
@@ -108,7 +152,7 @@ pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLay
             })
             .collect();
         let sizes: Vec<Vec2> = boxes.iter().map(|b| b.2).collect();
-        let rows = rows(&sizes, washed, GAP_MM);
+        let rows = packed(&sizes, washed, GAP_MM);
         let length = rows.size.y;
         let mut pieces = Vec::new();
         for ((shape, inside, size), corner) in boxes.iter().zip(&rows.corners) {
@@ -218,4 +262,41 @@ fn widest_row(outline: &[Point]) -> f64 {
         (to - from).max(0.0)
     };
     (0..ROWS).map(row).fold(0.0, f64::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One long piece and four short ones on a fabric that is 100 wide.
+    #[test]
+    fn short_pieces_lie_beside_a_long_one() {
+        let short = Vec2::new(60.0, 40.0);
+        let sizes = [Vec2::new(30.0, 170.0), short, short, short, short];
+        let packed = packed(&sizes, 100.0, 2.0);
+        assert!((packed.size.y - 170.0).abs() < 1e-9, "{packed:?}");
+        assert!((rows(&sizes, 100.0, 2.0).size.y - 296.0).abs() < 1e-9);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn boxes_are_on_the_fabric_and_apart(
+            sizes in proptest::collection::vec((5.0..100.0_f64, 5.0..200.0_f64), 1..14),
+        ) {
+            const GAP: f64 = 2.0;
+            let sizes: Vec<Vec2> = sizes.into_iter().map(Vec2::from).collect();
+            let packed = packed(&sizes, 100.0, GAP);
+            for (i, (at, size)) in packed.corners.iter().zip(&sizes).enumerate() {
+                proptest::prop_assert!(at.x >= 0.0 && at.x + size.x <= 100.0 + 1e-6);
+                proptest::prop_assert!(at.y >= 0.0 && at.y + size.y <= packed.size.y + 1e-6);
+                for (other, large) in packed.corners.iter().zip(&sizes).skip(i + 1) {
+                    let is_beside = at.x + size.x + GAP <= other.x + 1e-6
+                        || other.x + large.x + GAP <= at.x + 1e-6;
+                    let is_below = at.y + size.y + GAP <= other.y + 1e-6
+                        || other.y + large.y + GAP <= at.y + 1e-6;
+                    proptest::prop_assert!(is_beside || is_below, "{:?}", packed);
+                }
+            }
+        }
+    }
 }
