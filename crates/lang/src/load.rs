@@ -39,6 +39,8 @@ pub(crate) struct Loader<'a> {
     modules: RefCell<HashMap<String, FrozenModule>>,
     /// The files that are being read, to notice one that loads itself.
     open: RefCell<Vec<String>>,
+    /// The files of the project that were read, with their contents.
+    pub loaded: RefCell<Vec<(PathBuf, String)>>,
 }
 
 impl<'a> Loader<'a> {
@@ -49,6 +51,7 @@ impl<'a> Loader<'a> {
             folder: folder.to_owned(),
             modules: RefCell::default(),
             open: RefCell::default(),
+            loaded: RefCell::default(),
         }
     }
 
@@ -90,7 +93,9 @@ impl<'a> Loader<'a> {
         }
         let source = std::fs::read_to_string(&file)
             .with_context(|| format!("reading {}", file.display()))?;
-        Ok((file.display().to_string(), source))
+        let name = file.display().to_string();
+        self.loaded.borrow_mut().push((file, source.clone()));
+        Ok((name, source))
     }
 
     fn evaluate(&self, path: &str) -> starlark::Result<FrozenModule> {

@@ -12,6 +12,8 @@ struct Client {
     to: Option<ChildStdin>,
     from: BufReader<ChildStdout>,
     last: u64,
+    /// What came besides the answers.
+    heard: Vec<Value>,
 }
 
 impl Client {
@@ -28,6 +30,7 @@ impl Client {
             from: BufReader::new(server.stdout.take().expect("a pipe")),
             server,
             last: 0,
+            heard: Vec::new(),
         };
         let who = json!({"name": "test", "version": "1"});
         let hello = json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": who});
@@ -58,6 +61,7 @@ impl Client {
             if answer["id"] == id {
                 return answer;
             }
+            self.heard.push(answer);
         }
     }
 
@@ -235,17 +239,55 @@ fn patterns_are_shown_and_written() {
 
 /// A stand-in for Blender, which works until it is stopped.
 fn endless_blender(folder: &Path) -> PathBuf {
+    let started = folder.join("started");
+    fake_blender(
+        folder,
+        &format!("echo $$ > {}\nexec sleep 60", started.display()),
+    )
+}
+
+fn fake_blender(folder: &Path, script: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let program = folder.join("blender");
-    let started = folder.join("started");
-    let text = format!(
-        "#!/bin/sh\necho $$ > {}\nexec sleep 60\n",
-        started.display()
-    );
-    std::fs::write(&program, text).expect("a script");
+    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("a script");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("it can be run");
     program
+}
+
+/// A client may give up on a call that says nothing for a minute.
+#[test]
+fn a_film_tells_how_far_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    // The ninth argument is the directory for the pictures.
+    let script = r#"shift 9
+echo "COUNT 3 0"
+touch "$1/01.png"; sleep 2.5; touch "$1/02.png"; sleep 1.5; touch "$1/finished.png""#;
+    let blender = fake_blender(folder.path(), script);
+    let (mut client, _) = Client::start(&["--blender", blender.to_str().unwrap()]);
+    let arguments = json!({"file": example("pouch"), "output_dir": folder.path().join("film")});
+    let answer = client.ask(
+        "tools/call",
+        &json!({"name": "film_design", "arguments": arguments, "_meta": {"progressToken": "film"}}),
+    );
+    assert_ne!(answer["result"]["isError"], true, "{answer}");
+    let told: Vec<&Value> = client
+        .heard
+        .iter()
+        .filter(|m| m["method"] == "notifications/progress")
+        .map(|m| &m["params"])
+        .collect();
+    let done: Vec<f64> = told
+        .iter()
+        .map(|p| p["progress"].as_f64().expect("a number"))
+        .collect();
+    assert!(done.len() >= 3, "{told:?}");
+    assert!(done.windows(2).all(|two| two[0] < two[1]), "{done:?}");
+    assert!(done[0] >= 1.0 && done[0] < 2.0, "{done:?}");
+    assert!(done.last().is_some_and(|last| *last >= 2.0), "{done:?}");
+    assert_eq!(told[0]["progressToken"], "film");
+    assert_eq!(told[0]["total"], 3.0);
+    assert_eq!(told[0]["message"], "drawing the pictures");
 }
 
 fn wait_for(what: &str, mut is_done: impl FnMut() -> bool) {

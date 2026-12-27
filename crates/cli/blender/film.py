@@ -7,7 +7,8 @@ the frames, and a last one puts them together:
 film.py -- draw SCENE_JSON OUTPUT --share 0/3 [--pictures] [--frames]
 film.py -- join FRAMES FILM
 
-What goes wrong is printed as lines that start with `DOUBT` and the number of the step.
+What goes wrong is printed as lines that start with `DOUBT` and the number of the step. Before it
+draws, the first one prints `COUNT` with the numbers of all pictures and of all frames.
 """
 
 import argparse
@@ -60,6 +61,7 @@ def draw(chosen: argparse.Namespace) -> None:
     if part == 0:
         for step, reason in steps.missed:
             print(f"DOUBT {step + 1} {reason}", flush=True)
+        print(f"COUNT {len(steps.pictures)} {len(steps.frames)}", flush=True)
     stage = Stage(work, width=WIDTH, height=HEIGHT, samples=16)
     stage.plan(steps.frames)
     if chosen.pictures:

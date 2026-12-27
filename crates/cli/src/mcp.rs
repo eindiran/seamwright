@@ -13,7 +13,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolResult, ContentBlock, Implementation, ProgressNotificationParam, ServerCapabilities,
+    ServerConfig,
+};
 use rmcp::schemars::JsonSchema;
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
@@ -23,8 +26,8 @@ use tokio::sync::Mutex;
 
 use crate::job::write;
 use crate::{
-    Answer, Brief, Checked, Film, Job, Lists, Made, Page, PaperSize, blocks, built_in,
-    built_in_machine, built_in_machine_names, built_in_names, examples, guide,
+    Answer, Brief, Checked, Film, Job, Lists, Made, Memory, Page, PaperSize, Progress, Watch,
+    blocks, built_in, built_in_machine, built_in_machine_names, built_in_names, examples, guide,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -47,12 +50,15 @@ Nobody has sewn what a check calls right, so tell the user to try it in cheap fa
 
 /// The stack of a thread. Designs nest their calls, and the main thread of a program has as much.
 const STACK_BYTES: usize = 8 << 20;
+/// How long a call waits for its turn before it says so.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// How long the server waits at its end for Blender to stop.
 const FAREWELL: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 struct Server {
     blender: Option<PathBuf>,
+    memory: Arc<Memory>,
     /// Held while a film is made.
     films: Arc<Mutex<()>>,
     tool_router: ToolRouter<Self>,
@@ -110,8 +116,8 @@ macro_rules! design_request {
         }
 
         impl $name {
-            fn check(&self) -> anyhow::Result<Checked> {
-                check(&self.file, &self.sizes, &self.machine)
+            fn check(&self, memory: &Memory) -> anyhow::Result<Arc<Checked>> {
+                check(&self.file, &self.sizes, &self.machine, memory)
             }
         }
     };
@@ -154,7 +160,8 @@ design_request!(ExportRequest {
 design_request!(FilmRequest {
     /// Absolute path of a directory for this film alone. Files of an earlier film are replaced.
     output_dir: PathBuf,
-    /// Also make steps.mp4, which takes a minute or two. The pictures alone take seconds.
+    /// Also make steps.mp4, which takes about 10 seconds for each step. The pictures alone take
+    /// less than one.
     #[serde(default)]
     film: bool,
 });
@@ -191,7 +198,12 @@ fn known_or_absolute(name_or_file: &str, known: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn check(file: &Path, sizes: &[String], machine: &str) -> anyhow::Result<Checked> {
+fn check(
+    file: &Path,
+    sizes: &[String],
+    machine: &str,
+    memory: &Memory,
+) -> anyhow::Result<Arc<Checked>> {
     absolute(file)?;
     known_or_absolute(machine, &built_in_machine_names())?;
     let job = Job {
@@ -199,7 +211,7 @@ fn check(file: &Path, sizes: &[String], machine: &str) -> anyhow::Result<Checked
         sizes: sizes.to_owned(),
         machine: machine.to_owned(),
     };
-    job.check()
+    memory.check(&job)
 }
 
 /// The findings, what the design printed, and what the author should hear about the output.
@@ -226,6 +238,76 @@ fn with_picture(text: String, png: &[u8]) -> CallToolResult {
 
 fn failed(reason: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(reason)])
+}
+
+/// The client that waits for a film. It hears of the progress when it asked for that.
+struct Listener {
+    context: RequestContext<RoleServer>,
+    /// The protocol wants a number that grows with every message, also while nothing gets done.
+    last: std::sync::Mutex<(usize, u32)>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Listener {
+    /// Has to be called from the runtime.
+    fn new(context: &RequestContext<RoleServer>) -> Self {
+        Self {
+            context: context.clone(),
+            last: std::sync::Mutex::default(),
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+
+    async fn waits(&self) {
+        let progress = Progress {
+            done: 0,
+            total: None,
+            doing: "waiting for another film",
+        };
+        self.send(&progress).await;
+    }
+
+    async fn send(&self, progress: &Progress) {
+        let Some(token) = self.context.meta.get_progress_token() else {
+            return;
+        };
+        let count = {
+            let mut last = self.last.lock().expect("nothing fails while it is held");
+            let again = if last.0 == progress.done {
+                last.1 + 1
+            } else {
+                0
+            };
+            *last = (progress.done, again);
+            // Less than the next whole number, however often it is told.
+            let part = f64::from(again) / f64::from(again + 1);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a film has some thousand frames"
+            )]
+            let done = progress.done as f64;
+            done + part
+        };
+        let mut told = ProgressNotificationParam::new(token, count).with_message(progress.doing);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a film has some thousand frames"
+        )]
+        if let Some(total) = progress.total {
+            told = told.with_total(total as f64);
+        }
+        let _ = self.context.peer.notify_progress(told).await; // The client may be gone.
+    }
+}
+
+impl Watch for Listener {
+    fn is_stopped(&self) -> bool {
+        self.context.ct.is_cancelled()
+    }
+
+    fn tell(&self, progress: &Progress) {
+        self.runtime.block_on(self.send(progress));
+    }
 }
 
 /// Runs a tool on a thread of its own.
@@ -288,8 +370,9 @@ impl Server {
     )]
     async fn check_design(&self, request: Parameters<CheckRequest>) -> CallToolResult {
         let request = request.0;
+        let memory = Arc::clone(&self.memory);
         work(move || {
-            let checked = request.check()?;
+            let checked = request.check(&memory)?;
             let mut out = printed(&checked);
             let (report, lists) = (&checked.report, request.lists);
             out.push(if request.json {
@@ -314,6 +397,7 @@ impl Server {
     )]
     async fn render_design(&self, request: Parameters<RenderRequest>) -> CallToolResult {
         let request = request.0;
+        let memory = Arc::clone(&self.memory);
         work(move || {
             known_or_absolute(&request.style, &built_in_names())?;
             let pixels = request.pixels;
@@ -328,7 +412,7 @@ impl Server {
                     .is_some_and(|e| e.eq_ignore_ascii_case("png"));
                 ensure!(is_png, "output has to end in .png");
             }
-            let checked = request.check()?;
+            let checked = request.check(&memory)?;
             let Some(Made { result, notes }) = checked.render(&request.style, pixels)? else {
                 let found = findings(&checked, &[], &request.file);
                 return Ok(failed(format!(
@@ -357,10 +441,11 @@ impl Server {
     )]
     async fn export_design(&self, request: Parameters<ExportRequest>) -> CallToolResult {
         let request = request.0;
+        let memory = Arc::clone(&self.memory);
         work(move || {
             absolute(&request.output_dir)?;
             known_or_absolute(&request.style, &built_in_names())?;
-            let checked = request.check()?;
+            let checked = request.check(&memory)?;
             let made = checked.export(&request.style, request.paper, &request.output_dir)?;
             let Some(Made { result, notes }) = made else {
                 return Ok(has_errors(&checked, &request.file));
@@ -391,14 +476,21 @@ impl Server {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         let request = request.0;
+        let memory = Arc::clone(&self.memory);
         let blender = self.blender.clone();
-        let turn = Arc::clone(&self.films).lock_owned().await;
+        let listener = Listener::new(&context);
+        let turn = loop {
+            let turn = Arc::clone(&self.films).lock_owned();
+            match tokio::time::timeout(PATIENCE, turn).await {
+                Ok(turn) => break turn,
+                Err(_) => listener.waits().await,
+            }
+        };
         work(move || {
             let _turn = turn;
             absolute(&request.output_dir)?;
-            let checked = request.check()?;
-            let is_stopped = || context.ct.is_cancelled();
-            let film = Film::new(blender, request.film, &is_stopped)?;
+            let checked = request.check(&memory)?;
+            let film = Film::new(blender, request.film, &listener)?;
             let Some(Made { result, notes }) = checked.shoot(&film, &request.output_dir)? else {
                 return Ok(has_errors(&checked, &request.file));
             };
@@ -476,6 +568,7 @@ pub fn serve(blender: Option<PathBuf>) -> anyhow::Result<()> {
     let films = Arc::new(Mutex::new(()));
     let server = Server {
         blender,
+        memory: Arc::default(),
         films: Arc::clone(&films),
         tool_router: Server::tool_router(),
     };

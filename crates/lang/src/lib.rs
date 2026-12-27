@@ -16,7 +16,7 @@ mod trims;
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use seamwright_kernel::solve;
 use seamwright_model::{Code, Design, Diagnostic, SizeColumn, SourceSpan, Unit};
@@ -83,11 +83,23 @@ pub fn check_syntax(file: &str, source: &str) -> Result<(), Diagnostic> {
 /// Runs a design file, and solves for its unknowns. A design with sizes runs for its base size. The
 /// design it returns may still have errors that a check finds.
 pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
-    evaluate_and_print(file, source).0
+    evaluate_fully(file, source).design
 }
 
-/// Like [`evaluate`], with the lines that the design file printed, also before it failed.
-pub fn evaluate_and_print(file: &str, source: &str) -> (Result<Design, Diagnostic>, Vec<String>) {
+/// What came of a design file.
+#[derive(Debug)]
+pub struct Evaluated {
+    pub design: Result<Design, Diagnostic>,
+    /// The lines that it printed, also before it failed.
+    pub printed: Vec<String>,
+    /// The block files of the project that it loaded, with their contents. The design depends on them,
+    /// on its own source, and on nothing else.
+    pub loaded: Vec<(PathBuf, String)>,
+}
+
+/// Like [`evaluate`], with what else is known of the run.
+#[must_use]
+pub fn evaluate_fully(file: &str, source: &str) -> Evaluated {
     evaluate_for(file, source, None, None)
 }
 
@@ -113,7 +125,7 @@ pub fn evaluate_sizes(
         let mut near = answer(base);
         let mut out = Vec::new();
         for place in places {
-            let (design, _) = evaluate_for(file, source, Some(place), near.as_deref());
+            let design = evaluate_for(file, source, Some(place), near.as_deref()).design;
             if let Ok(solved) = &design {
                 near = answer(solved).or(near);
             }
@@ -140,14 +152,8 @@ fn answer(design: &Design) -> Option<Vec<f64>> {
     is_met.then(|| design.unknowns.iter().map(|u| u.value.value).collect())
 }
 
-/// Runs a design file for one size, and solves for its unknowns from a neighbor's answer. Returns
-/// what the last run printed as well.
-fn evaluate_for(
-    file: &str,
-    source: &str,
-    size: Option<usize>,
-    near: Option<&[f64]>,
-) -> (Result<Design, Diagnostic>, Vec<String>) {
+/// Runs a design file for one size, and solves for its unknowns from a neighbor's answer.
+fn evaluate_for(file: &str, source: &str, size: Option<usize>, near: Option<&[f64]>) -> Evaluated {
     let globals = globals();
     let loader = Loader::new(&globals, file);
     let printed = RefCell::new(Vec::new());
@@ -157,7 +163,11 @@ fn evaluate_for(
         design
     };
     let design = solve_file(file, near, &run);
-    (design, printed.take())
+    Evaluated {
+        design,
+        printed: printed.take(),
+        loaded: loader.loaded.take(),
+    }
 }
 
 /// Runs a design file, and again with trial values until its unknowns are solved.

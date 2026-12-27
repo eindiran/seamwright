@@ -134,7 +134,7 @@ enum Command {
         /// The directory to write to
         #[arg(short, long, default_value = "out")]
         output: PathBuf,
-        /// Only the pictures, which takes seconds. A film takes a minute or two
+        /// Only the pictures, which takes seconds. A film takes about 10 seconds for each step
         #[arg(long)]
         no_film: bool,
         /// The Blender program, when it is not on the PATH or in /Applications
@@ -234,7 +234,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
             blender,
         } => {
             let checked = input.check(None)?;
-            let film = Film::new(blender, !no_film, &|| false)?;
+            let film = Film::new(blender, !no_film, &())?;
             let Some(Made { result, notes }) = checked.shoot(&film, &output)? else {
                 eprintln!("nothing was drawn, because the design has errors");
                 return Ok(false);

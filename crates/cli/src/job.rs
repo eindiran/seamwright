@@ -1,11 +1,12 @@
 //! What the command and the MCP server both do with a design file.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail, ensure};
 use clap::ValueEnum;
 use rmcp::schemars::JsonSchema;
-use seamwright_lang::{evaluate_and_print, evaluate_sizes};
+use seamwright_lang::{Evaluated, evaluate_fully, evaluate_sizes};
 use seamwright_model::{Design, Machine};
 use serde::Deserialize;
 
@@ -19,8 +20,11 @@ use crate::{
 const MOST_LINES: usize = 50;
 const MOST_CHARACTERS: usize = 500;
 
+/// Only so many checks are remembered.
+const REMEMBERED: usize = 4;
+
 /// A design file, and how to look at it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub file: PathBuf,
     /// The sizes to use. All of them when it is empty.
@@ -31,6 +35,8 @@ pub struct Job {
 
 /// A design that ran, or the reason why it did not.
 pub struct Checked {
+    /// The design file and the block files that it loaded, with their contents.
+    files: Vec<(PathBuf, String)>,
     pub report: Report,
     printed: Vec<String>,
     /// `None` when no size ran.
@@ -63,15 +69,21 @@ impl Job {
         let source = std::fs::read_to_string(&self.file)
             .with_context(|| format!("reading {}", self.file.display()))?;
         let name = self.file.display().to_string();
+        let Evaluated {
+            design,
+            printed,
+            loaded: mut files,
+        } = evaluate_fully(&name, &source);
+        files.push((self.file.clone(), source.clone()));
         let checked = |report, printed, range, machine| Checked {
+            files,
             report,
             printed,
             range,
             machine,
             has_some_sizes: !self.sizes.is_empty(),
         };
-        let (base, printed) = evaluate_and_print(&name, &source);
-        let base = match base {
+        let base = match design {
             Ok(base) => base,
             Err(diagnostic) => {
                 let report = Report::failed(&name, diagnostic);
@@ -132,7 +144,43 @@ impl Job {
     }
 }
 
+/// The last checks. Drawing a design does not solve it again after a check of the same files.
+#[derive(Default)]
+pub struct Memory(Mutex<Vec<(Job, Arc<Checked>)>>);
+
+impl Memory {
+    /// Does what [`Job::check`] does, or returns what it returned when nothing has changed since.
+    pub fn check(&self, job: &Job) -> anyhow::Result<Arc<Checked>> {
+        let lock = || self.0.lock().expect("nothing fails while it is held");
+        let known = lock().iter().find(|(j, _)| j == job).map(|k| k.1.clone());
+        if let Some(known) = known
+            && known.is_current(&job.machine)
+        {
+            return Ok(known);
+        }
+        let checked = Arc::new(job.check()?);
+        let mut kept = lock();
+        kept.retain(|(j, _)| j != job);
+        // Without a design, a file that could not be loaded may be there the next time.
+        if checked.range.is_some() {
+            kept.push((job.clone(), Arc::clone(&checked)));
+        }
+        let extra = kept.len().saturating_sub(REMEMBERED);
+        kept.drain(..extra);
+        Ok(checked)
+    }
+}
+
 impl Checked {
+    /// Whether another check would read the same files and the same machine.
+    fn is_current(&self, machine: &str) -> bool {
+        let is_same = |(file, text): &(PathBuf, String)| {
+            std::fs::read_to_string(file).is_ok_and(|now| now == *text)
+        };
+        self.files.iter().all(is_same)
+            && load_machine(machine).is_ok_and(|machine| machine == self.machine)
+    }
+
     /// What the design file printed, and how much was left out of a long text.
     #[must_use]
     pub fn printed(&self) -> Vec<String> {
@@ -213,6 +261,8 @@ impl Checked {
             "there is nothing to show, because the design has no steps"
         );
         let doubts = film.shoot(design, &self.machine, output)?;
+        let size = range.base().size.as_ref();
+        let size = size.map(|(name, _)| format!("the pictures show size {name}"));
         let note = |Doubt { step, reason }: &Doubt| {
             format!("the picture of step {step} may be wrong: {reason}")
         };
@@ -222,7 +272,7 @@ impl Checked {
         let names = pictures.chain(others.into_iter().take(count));
         Ok(Some(Made {
             result: names.map(|name| output.join(name)).collect(),
-            notes: doubts.iter().map(note).collect(),
+            notes: size.into_iter().chain(doubts.iter().map(note)).collect(),
         }))
     }
 
@@ -264,4 +314,47 @@ fn file_stem(name: &str) -> String {
 
 pub fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block file is read by the design, and its content is no part of the design file.
+    #[test]
+    fn a_check_is_remembered_until_a_file_changes() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(folder.path().join(name), text);
+        let design = |width: u8| {
+            format!(
+                r#"load("parts.star", "WIDTH")
+f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
+p = piece("p", panel("p", fabric = f, points = {{"a": (0 * cm, 0 * cm), "b": ({width} * cm, 0 * cm), "c": (0 * cm, WIDTH)}},
+    edges = {{"ab": line("a", "b"), "bc": line("b", "c"), "ca": line("c", "a")}}))
+"#
+            )
+        };
+        write("parts.star", "WIDTH = 3 * cm").unwrap();
+        write("a.star", &design(5)).unwrap();
+        let memory = Memory::default();
+        let job = |sizes: &[&str]| Job {
+            file: folder.path().join("a.star"),
+            sizes: sizes.iter().map(|s| (*s).to_owned()).collect(),
+            machine: "home".to_owned(),
+        };
+        let check = || memory.check(&job(&[])).unwrap();
+        let first = check();
+        assert!(first.range.is_some(), "{}", crate::Brief(&first.report));
+        assert!(Arc::ptr_eq(&first, &check()));
+        assert!(memory.check(&job(&["M"])).is_err(), "it has no sizes");
+
+        write("parts.star", "WIDTH = 4 * cm").unwrap();
+        let second = check();
+        assert_ne!(first.report.cutting_list, second.report.cutting_list);
+        write("a.star", &design(6)).unwrap();
+        let third = check();
+        assert_ne!(second.report.cutting_list, third.report.cutting_list);
+        std::fs::remove_file(folder.path().join("parts.star")).unwrap();
+        assert!(!check().report.ok, "a file that is gone is noticed");
+    }
 }

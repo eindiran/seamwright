@@ -1,10 +1,10 @@
 //! Pictures and a film of the steps. Scripts inside Blender move the work and draw it.
 
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use seamwright_model::{Design, Machine};
@@ -26,8 +26,11 @@ const SCRIPTS: [(&str, &str); 7] = [
 pub(crate) const FINISHED: &str = "finished.png";
 pub(crate) const MOVIE: &str = "steps.mp4";
 
-/// How often a running Blender is looked at.
+/// How often a running Blender is looked at, and how often the caller hears how far it is.
 const LOOK: Duration = Duration::from_millis(50);
+const TELL: Duration = Duration::from_secs(1);
+/// Only one film is made at a time on a computer, since each takes all of the graphics processor.
+const LOCK: &str = "seamwright-film.lock";
 
 /// So many of them draw a film together. More do not make it faster, because they share the graphics
 /// processor.
@@ -37,8 +40,31 @@ pub struct Film<'a> {
     blender: PathBuf,
     /// Also a film, and not only pictures.
     pub has_film: bool,
+    watch: &'a dyn Watch,
+}
+
+/// Who waits for a film.
+pub trait Watch {
     /// Blender is stopped when this is true.
-    is_stopped: &'a dyn Fn() -> bool,
+    fn is_stopped(&self) -> bool {
+        false
+    }
+
+    /// Called about once a second.
+    fn tell(&self, _progress: &Progress) {}
+}
+
+/// Nobody hears of the progress, and nobody stops it.
+impl Watch for () {}
+
+/// How far a film is.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// Pictures and frames that are drawn.
+    pub done: usize,
+    /// `None` until the work has been moved through all steps.
+    pub total: Option<usize>,
+    pub doing: &'static str,
 }
 
 /// A step whose picture is missing or may be wrong.
@@ -50,11 +76,11 @@ pub struct Doubt {
 }
 
 impl<'a> Film<'a> {
-    /// `blender` is the program, or `None` to look for it. `is_stopped` is asked while Blender runs.
+    /// `blender` is the program, or `None` to look for it.
     pub fn new(
         blender: Option<PathBuf>,
         has_film: bool,
-        is_stopped: &'a dyn Fn() -> bool,
+        watch: &'a dyn Watch,
     ) -> anyhow::Result<Self> {
         let blender = blender.or_else(find_blender).context(
             "Blender draws the steps, and is not found. Install it from https://www.blender.org, or name the program with --blender",
@@ -62,8 +88,30 @@ impl<'a> Film<'a> {
         Ok(Self {
             blender,
             has_film,
-            is_stopped,
+            watch,
         })
+    }
+
+    /// Waits until no other film is made on this computer. The lock ends with the file, also when the
+    /// program is killed.
+    fn wait_for_others(&self) -> anyhow::Result<File> {
+        let path = std::env::temp_dir().join(LOCK);
+        let file = File::create(&path).with_context(|| format!("making {}", path.display()))?;
+        let mut told = Told::new();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(error)) => {
+                    return Err(error).with_context(|| format!("locking {}", path.display()));
+                }
+            }
+            told.pause(self.watch, || Progress {
+                done: 0,
+                total: None,
+                doing: "waiting for another film on this computer",
+            })?;
+        }
     }
 
     /// Writes a picture of each step, one of the finished work, and the film into a directory.
@@ -118,7 +166,21 @@ impl<'a> Film<'a> {
         };
         let pictures = work.join("pictures");
         std::fs::create_dir(&pictures)?;
-        let printed = self.finish(draw("pictures", &pictures, &["--pictures"])?)?;
+        let running = draw("pictures", &pictures, &["--pictures"])?;
+        let log = running.printed.clone();
+        let all = || count(&std::fs::read_to_string(&log).unwrap_or_default());
+        let printed = self.finish(running, &|| {
+            let frames = |count| if self.has_film { count } else { 0 };
+            let total = all().map(|(pictures, count)| pictures + frames(count));
+            Progress {
+                done: files_in(&pictures),
+                total,
+                doing: match total {
+                    None => "moving the work through its steps",
+                    Some(_) => "drawing the pictures",
+                },
+            }
+        })?;
         replace_pictures(&pictures, output)
             .with_context(|| format!("writing the pictures to {}", output.display()))?;
         if self.has_film {
@@ -131,17 +193,22 @@ impl<'a> Film<'a> {
                     &["--frames", "--share", &format!("{i}/{BLENDERS}")],
                 )
             };
+            let (drawn, frame_count) = count(&printed).unwrap_or_default();
+            let progress = |doing| Progress {
+                done: drawn + files_in(&frames),
+                total: Some(drawn + frame_count),
+                doing,
+            };
+            let _lock = self.wait_for_others()?;
             let shares: Vec<Running> = (0..BLENDERS).map(share).collect::<anyhow::Result<_>>()?;
             for share in shares {
-                self.finish(share)?;
+                self.finish(share, &|| progress("drawing the film"))?;
             }
             // Blender takes a relative path from a place of its own.
             let movie = std::path::absolute(output)?.join(MOVIE);
-            self.finish(self.start(
-                work,
-                "join",
-                &["join".as_ref(), frames.as_os_str(), movie.as_os_str()],
-            )?)?;
+            let join = ["join".as_ref(), frames.as_os_str(), movie.as_os_str()];
+            let running = self.start(work, "join", &join)?;
+            self.finish(running, &|| progress("putting the film together"))?;
             ensure!(movie.is_file(), "Blender wrote no film");
         }
         Ok(printed.lines().filter_map(doubt).collect())
@@ -172,16 +239,17 @@ impl<'a> Film<'a> {
     }
 
     /// Waits for it. Returns what it printed, and an error has the end of that.
-    fn finish(&self, mut blender: Running) -> anyhow::Result<String> {
+    fn finish(
+        &self,
+        mut blender: Running,
+        progress: &dyn Fn() -> Progress,
+    ) -> anyhow::Result<String> {
+        let mut told = Told::new();
         let status = loop {
             if let Some(status) = blender.child.try_wait()? {
                 break status;
             }
-            ensure!(
-                !(self.is_stopped)(),
-                "stopped before the pictures were done"
-            );
-            std::thread::sleep(LOOK);
+            told.pause(self.watch, progress)?;
         };
         let text = String::from_utf8_lossy(&std::fs::read(&blender.printed)?).into_owned();
         if !status.success() {
@@ -191,6 +259,37 @@ impl<'a> Film<'a> {
         }
         Ok(text)
     }
+}
+
+/// When the caller last heard of the progress.
+struct Told(Instant);
+
+impl Told {
+    fn new() -> Self {
+        Self(Instant::now())
+    }
+
+    /// Sleeps for a moment. An error says that nobody waits for the film any more.
+    fn pause(&mut self, watch: &dyn Watch, progress: impl Fn() -> Progress) -> anyhow::Result<()> {
+        ensure!(!watch.is_stopped(), "stopped before the pictures were done");
+        if self.0.elapsed() >= TELL {
+            watch.tell(&progress());
+            self.0 = Instant::now();
+        }
+        std::thread::sleep(LOOK);
+        Ok(())
+    }
+}
+
+/// The numbers of pictures and frames, once the first Blender has printed them.
+fn count(printed: &str) -> Option<(usize, usize)> {
+    let line = printed.lines().find_map(|l| l.strip_prefix("COUNT "))?;
+    let (pictures, frames) = line.split_once(' ')?;
+    Some((pictures.parse().ok()?, frames.parse().ok()?))
+}
+
+fn files_in(directory: &Path) -> usize {
+    std::fs::read_dir(directory).map_or(0, Iterator::count)
 }
 
 /// A Blender at work. It ends when nobody waits for it any more, such as after an error in another.
