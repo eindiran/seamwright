@@ -176,7 +176,10 @@ impl Design {
             let at = self.source(Kind::Panel, name);
             if !self.materials.contains_key(&panel.material) {
                 let user = format!("panel \"{name}\"");
-                found.push(unknown(&user, "material", &panel.material).at(at.clone()));
+                found.push(
+                    unknown(&user, "material", &panel.material, self.materials.keys())
+                        .at(at.clone()),
+                );
             }
             found.extend(
                 outline_errors(name, panel)
@@ -188,11 +191,15 @@ impl Design {
             let at = self.source(Kind::Piece, name);
             let user = format!("piece \"{name}\"");
             match self.panels.get(&piece.panel) {
-                None => found.push(unknown(&user, "panel", &piece.panel).at(at)),
+                None => {
+                    found.push(unknown(&user, "panel", &piece.panel, self.panels.keys()).at(at));
+                }
                 Some(panel) => {
                     for edge in piece.finishes.keys() {
                         if !panel.edges.contains_key(edge) {
-                            found.push(unknown(&user, "edge", edge).at(at.clone()));
+                            found.push(
+                                unknown(&user, "edge", edge, panel.edges.keys()).at(at.clone()),
+                            );
                         }
                     }
                 }
@@ -286,7 +293,7 @@ impl Design {
                 let has_mark = |panel: &Panel| panel.marks.contains_key(mark);
                 let mark = || {
                     let panel = self.panel_of(piece).filter(|p| !has_mark(p));
-                    panel.map(|_| unknown("a step", "mark", &format!("{piece}.{mark}")))
+                    panel.map(|p| unknown_of("a step", "mark", piece, mark, p.marks.keys()))
                 };
                 what.or_else(|| self.piece_error(piece)).or_else(mark)
             }
@@ -298,7 +305,8 @@ impl Design {
                 through, filling, ..
             } => {
                 let is_known = self.fillings.contains_key(filling);
-                let filling = (!is_known).then(|| unknown("a step", "filling", filling));
+                let filling = (!is_known)
+                    .then(|| unknown("a step", "filling", filling, self.fillings.keys()));
                 filling.or_else(|| target(through))
             }
             Operation::Manual => None,
@@ -312,7 +320,8 @@ impl Design {
     }
 
     fn seam_error(&self, seam: &str) -> Option<Diagnostic> {
-        let error = (!self.seams.contains_key(seam)).then(|| unknown("a step", "seam", seam))?;
+        let error = (!self.seams.contains_key(seam))
+            .then(|| unknown("a step", "seam", seam, self.seams.keys()))?;
         let is_edge = seam
             .split_once('.')
             .is_some_and(|(piece, _)| self.pieces.contains_key(piece));
@@ -324,36 +333,72 @@ impl Design {
     }
 
     fn trim_error(&self, user: &str, trim: &str) -> Option<Diagnostic> {
-        (!self.trims.contains_key(trim)).then(|| unknown(user, "strap or cord", trim))
+        (!self.trims.contains_key(trim))
+            .then(|| unknown(user, "strap or cord", trim, self.trims.keys()))
     }
 
     fn zipper_error(&self, user: &str, zipper: &str) -> Option<Diagnostic> {
-        (!self.zippers.contains_key(zipper)).then(|| unknown(user, "zipper", zipper))
+        (!self.zippers.contains_key(zipper))
+            .then(|| unknown(user, "zipper", zipper, self.zippers.keys()))
     }
 
     fn bow_error(&self, bow: &str) -> Option<Diagnostic> {
-        (!self.bows.contains_key(bow)).then(|| unknown("a step", "bow", bow))
+        (!self.bows.contains_key(bow)).then(|| unknown("a step", "bow", bow, self.bows.keys()))
     }
 
     fn piece_error(&self, piece: &str) -> Option<Diagnostic> {
-        (!self.pieces.contains_key(piece)).then(|| unknown("a step", "piece", piece))
+        (!self.pieces.contains_key(piece))
+            .then(|| unknown("a step", "piece", piece, self.pieces.keys()))
     }
 
     fn edge_error(&self, user: &str, piece: &str, edge: &str) -> Option<Diagnostic> {
         if !self.pieces.contains_key(piece) {
-            return Some(unknown(user, "piece", piece));
+            return Some(unknown(user, "piece", piece, self.pieces.keys()));
         }
         // A piece of an unknown panel is reported once, with the piece.
         let panel = self.panel_of(piece)?;
-        (!panel.edges.contains_key(edge)).then(|| unknown(user, "edge", &format!("{piece}.{edge}")))
+        (!panel.edges.contains_key(edge))
+            .then(|| unknown_of(user, "edge", piece, edge, panel.edges.keys()))
     }
 }
 
-fn unknown(user: &str, kind: &str, name: &str) -> Diagnostic {
-    Diagnostic::error(
+/// A name that nothing has, with the known one that it was probably meant to be.
+fn unknown<'a>(
+    user: &str,
+    kind: &str,
+    name: &str,
+    known: impl IntoIterator<Item = &'a String>,
+) -> Diagnostic {
+    let error = Diagnostic::error(
         Code::UnknownName,
         format!("{user} uses {kind} \"{name}\", which is not defined"),
-    )
+    );
+    match nearest(name, known) {
+        Some(near) => error.with_help(format!("did you mean \"{near}\"?")),
+        None => error,
+    }
+}
+
+/// The same for a name that belongs to a piece.
+fn unknown_of<'a>(
+    user: &str,
+    kind: &str,
+    piece: &str,
+    name: &str,
+    known: impl IntoIterator<Item = &'a String>,
+) -> Diagnostic {
+    let known: Vec<String> = known.into_iter().map(|n| format!("{piece}.{n}")).collect();
+    unknown(user, kind, &format!("{piece}.{name}"), &known)
+}
+
+/// The known name that differs least from a misspelled one, by at most a third of its letters.
+#[must_use]
+pub fn nearest<'a>(name: &str, known: impl IntoIterator<Item = &'a String>) -> Option<&'a str> {
+    let letters = |text: &str| text.rsplit('.').next().map_or(0, |own| own.chars().count());
+    let most = (letters(name) / 3).max(1);
+    let distance = |known: &&String| strsim::damerau_levenshtein(name, known);
+    let near = known.into_iter().min_by_key(distance)?;
+    (distance(&near) <= most && letters(name) > 1).then_some(near.as_str())
 }
 
 fn bad_fractions(message: String) -> Diagnostic {
@@ -381,7 +426,7 @@ fn outline_errors(name: &str, panel: &Panel) -> Vec<Diagnostic> {
     for edge in &panel.outline {
         match panel.edges.get(edge) {
             Some(e) => edges.push(e),
-            None => found.push(unknown(&user, "edge", edge)),
+            None => found.push(unknown(&user, "edge", edge, panel.edges.keys())),
         }
     }
     if !found.is_empty() {
@@ -390,7 +435,7 @@ fn outline_errors(name: &str, panel: &Panel) -> Vec<Diagnostic> {
     for edge in &edges {
         for point in [&edge.from, &edge.to] {
             if !panel.points.contains_key(point) {
-                found.push(unknown(&user, "point", point));
+                found.push(unknown(&user, "point", point, panel.points.keys()));
             }
         }
     }
@@ -606,6 +651,24 @@ mod tests {
             .finishes
             .insert("rim".into(), hem);
         assert_eq!(codes(&design), [Code::UnknownName, Code::UnknownName]);
+    }
+
+    #[test]
+    fn a_misspelled_name_gets_the_nearest_one() {
+        let help = |seam: &str| {
+            let mut design = two_squares();
+            design.steps[0].operation = Operation::Sew { seam: seam.into() };
+            design.structure_errors().remove(0).help
+        };
+        assert_eq!(help("bsae").as_deref(), Some("did you mean \"base\"?"));
+        assert_eq!(help("lining"), None);
+        // Only the part after the piece is compared, however long the piece's name is.
+        let known = ["left_front_facing.top".to_owned()];
+        assert_eq!(nearest("left_front_facing.rim", &known), None);
+        assert_eq!(
+            nearest("left_front_facing.tpo", &known),
+            Some(known[0].as_str())
+        );
     }
 
     /// Whether a seam follows its second layer the same way as its first.

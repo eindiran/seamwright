@@ -38,6 +38,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Python syntax with no file, network, clock, or import access.
 starlark = "0.14.3"
+# How far a misspelled name is from a known one. clap uses the same version.
+strsim = "0.11.1"
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "signal", "sync", "time"] }
 
