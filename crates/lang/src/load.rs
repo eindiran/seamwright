@@ -14,6 +14,8 @@ use crate::{limit, syntax};
 
 /// What the paths of the built-in blocks start with.
 pub(crate) const LIBRARY: &str = "@blocks/";
+/// The blocks that make a panel and nothing else.
+pub(crate) const SHAPES: &str = "@blocks/shapes.star";
 
 const BUILT_IN: [(&str, &str); 5] = [
     ("bag.star", include_str!("../blocks/bag.star")),

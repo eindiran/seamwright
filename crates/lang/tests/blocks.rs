@@ -197,6 +197,15 @@ fn errors_in_blocks_point_at_what_an_author_can_change() {
         "load(\"@blocks/shapes.star\", \"rectangle\")\nr = rectangle(\"r\", 5, 3 * cm, 4 * cm)\n";
     let (file, at, _) = line(own, &[]);
     assert_eq!((file.as_str(), at), ("design.star", 2));
+
+    // A shape is made once for all its pieces, and a block has a name for each use.
+    let twice = |call: &str, load: &str| {
+        let head = "f = material('f', construction = 'woven', usable_width = 1 * m, origin = assumed_from('t'))";
+        let source = format!("load(\"@blocks/{load}\")\n{head}\n[{call} for i in range(2)]\n");
+        line(&source, &[]).2.help.expect("a help")
+    };
+    let shape = twice("circle('dot', f, 2 * cm)", "shapes.star\", \"circle");
+    assert!(shape.contains("from one panel"), "{shape}");
 }
 
 #[test]

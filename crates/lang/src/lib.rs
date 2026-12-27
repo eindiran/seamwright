@@ -25,7 +25,7 @@ use starlark::eval::Evaluator;
 use starlark::syntax::{AstModule, Dialect};
 
 use crate::draft::Draft;
-use crate::load::{LIBRARY, Loader};
+use crate::load::{LIBRARY, Loader, SHAPES};
 
 pub use crate::load::library;
 
@@ -263,6 +263,10 @@ fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     if is_bare_number {
         found = found.with_help("give the plain number a unit, such as 18 * cm");
     }
+    let is_known = found.message.contains("there already is a");
+    if is_known && found.message.contains("a panel named") {
+        found = found.with_help("cut all pieces of one shape from one panel: piece(\"left\", shape) and piece(\"right\", shape). Another shape needs another name");
+    }
     let span = error.span();
     let Some(inside) = span.filter(|at| at.filename().starts_with(LIBRARY)) else {
         return found.at(span.map(source_span));
@@ -271,7 +275,7 @@ fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     let calls = error.call_stack().frames.iter().rev();
     let mut calls = calls.filter_map(|frame| frame.location.as_ref());
     let own = calls.find(|at| !at.filename().starts_with(LIBRARY));
-    if found.message.contains("there already is a") {
+    if is_known && inside.filename() != SHAPES {
         found = found.with_help("to use a block twice, give each a name of its own: block(\"left\", ...) and block(\"right\", ...)");
     }
     found.message = format!("{} (in {inside})", found.message);
