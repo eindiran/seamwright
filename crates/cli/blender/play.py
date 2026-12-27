@@ -8,7 +8,7 @@ from collections.abc import Callable
 import numpy as np
 
 from cloth import Cloth, neighbors
-from poses import Indices, Points, about, carry, ease_in_out, fit, fold_between
+from poses import Indices, Mask, Points, about, carry, ease_in_out, fit, fold_between
 from stage import Frame, Line
 from work import Rows, Work
 
@@ -28,6 +28,13 @@ LIES = 0.15
 STRAINED = 0.3
 # A body has hardly any sharp folds. In crumpled cloth, more triangles than this lie on each other.
 CRUMPLED = 0.006
+# One piece can have more where it is eased, such as the head of a sleeve. So few triangles are no
+# sign of that yet, however small the piece is.
+PIECE_CRUMPLED = 0.02
+FEW = 5
+# A band stands up where its free edge is this far from the seam, as a share of its width, and lies
+# down below the other share. It is twisted when more than a few places lie down while others stand.
+STANDS, LIES_DOWN, PLACES = 0.5, 0.2, 0.05
 
 # The number of the view after the last step.
 FINISHED = -1
@@ -404,15 +411,18 @@ class Play:
         parts = [i for i in self.shown if not work.parts[i].kind]
         if not parts:
             return None
-        faces = work.faces_of(parts)
-        sides = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
-        flat = np.linalg.norm(work.rest[sides[:, 0]] - work.rest[sides[:, 1]], axis=1)
-        now = np.linalg.norm(work.at[sides[:, 0]] - work.at[sides[:, 1]], axis=1)
-        strain = float(np.percentile(np.abs(now / flat - 1), 90))
-        if strain > STRAINED:
-            return f"the cloth is stretched or squeezed by {100 * strain:.0f} percent"
-        if self.stand > 0.5 and self.sharp_folds(faces) > CRUMPLED:
-            return "the cloth is crumpled"
+        # Each piece for itself: in a large work, a small one that is ruined hardly counts.
+        for part in parts:
+            found = self._doubt_of(part)
+            if found:
+                return found
+        if self.stand > 0.5:
+            if self.sharp_folds(work.faces_of(parts)).mean() > CRUMPLED:
+                return "the cloth is crumpled"
+            for seam in work.sewn:
+                for part in parts:
+                    if self.is_twisted(part, work.rows(seam)):
+                        return f'"{work.parts[part].name}" is twisted'
         pairs = work.pairs(list(work.sewn))
         pairs = pairs[np.isin(work.owner[pairs], parts).all(axis=1)]
         if len(pairs):
@@ -422,16 +432,82 @@ class Play:
                 return f"seams are open by {100 * widest:.0f} percent of the size of the work"
         return None
 
-    def sharp_folds(self, faces: Indices) -> float:
+    def _doubt_of(self, part: int) -> str | None:
         """
-        The share of neighboring triangles that lie almost on each other.
+        What is wrong with the cloth of one piece.
+        """
+        work = self.work
+        name, faces = work.parts[part].name, work.parts[part].faces
+        sides = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
+        flat = np.linalg.norm(work.rest[sides[:, 0]] - work.rest[sides[:, 1]], axis=1)
+        now = np.linalg.norm(work.at[sides[:, 0]] - work.at[sides[:, 1]], axis=1)
+        strain = float(np.percentile(np.abs(now / flat - 1), 90))
+        if strain > STRAINED:
+            return f'"{name}" is stretched or squeezed by {100 * strain:.0f} percent'
+        if self.stand > 0.5:
+            folds = self.sharp_folds(faces)
+            if folds.sum() >= FEW and folds.mean() > PIECE_CRUMPLED:
+                return f'"{name}" is crumpled'
+        return None
+
+    def is_twisted(self, part: int, rows: Rows) -> bool:
+        """
+        True when a band stands up from its seam in some places, and is folded back in others.
+        """
+        work = self.work
+        is_mine = work.owner[rows.points] == part
+        both = is_mine.any(axis=1) & ~is_mine.all(axis=1)
+        if both.sum() < FEW:
+            return False
+        mine = rows.points[both, np.argmax(is_mine[both], axis=1)]
+        other = rows.points[both, np.argmin(is_mine[both], axis=1)]
+        if not self._is_strip(mine):
+            return False
+        points, line = work.parts[part].points, work.rest[mine]
+        way = (line[-1] - line[0]) / np.linalg.norm(line[-1] - line[0])
+        along, places = (work.rest[points] - line[0]) @ way, (line - line[0]) @ way
+        beside = np.abs((work.rest[points] - line[0]) @ np.array([-way[1], way[0]]))
+        wide = float(beside.max())
+        if wide > 0.35 * np.ptp(places):
+            return False
+        edge = np.flatnonzero(beside > 0.99 * wide)
+        if np.ptp(along[edge]) < 0.9 * np.ptp(places):
+            return False
+        across = points[edge[np.argmin(np.abs(along[edge] - places[:, None]), axis=1)]]
+        # An edge that is sewn as well does not stand up, such as that of the side of a box.
+        if np.isin(across, work.pairs(list(work.sewn))).mean() > 0.1:
+            return False
+        form = work.at[work.points_of(np.unique(work.owner[other]).tolist())].mean(axis=0)
+        away = work.at[other].mean(axis=0) - form
+        away /= max(float(np.linalg.norm(away)), 1e-12)
+        height = (work.at[across] - work.at[mine]) @ away / wide
+        return bool((height < LIES_DOWN).mean() > PLACES and (height > STANDS).mean() > PLACES)
+
+    def _is_strip(self, points: Indices) -> bool:
+        """
+        True when a seam runs straight along each of its pieces, such as the side of a box.
+        """
+        work = self.work
+        for part in set(work.owner[points].tolist()):
+            line = work.rest[points[work.owner[points] == part]]
+            chord = line[-1] - line[0]
+            long = float(np.linalg.norm(chord))
+            away = np.abs(chord[0] * (line - line[0])[:, 1] - chord[1] * (line - line[0])[:, 0])
+            # The seam around a whole piece ends where it begins.
+            if long < work.step or away.max() > 0.04 * long * long:
+                return False
+        return True
+
+    def sharp_folds(self, faces: Indices) -> Mask:
+        """
+        Which neighboring triangles lie almost on each other.
         """
         at = self.work.at
         a, b, c = (at[faces[:, i]] for i in range(3))
         normal = np.cross(b - a, c - a)
         normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-15)[:, None]
         pairs = neighbors(faces)
-        return float(((normal[pairs[:, 0]] * normal[pairs[:, 1]]).sum(axis=1) < -0.2).mean())
+        return (normal[pairs[:, 0]] * normal[pairs[:, 1]]).sum(axis=1) < -0.2
 
     # Allowances.
 

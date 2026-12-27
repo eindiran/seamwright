@@ -12,7 +12,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 
 from cloth import Cloth, neighbors
+from play import Play
 from poses import carry, fit, fit_space, fold_between, through, wrapped
+from work import MM, Work
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
 
@@ -111,6 +113,48 @@ def test_cloth_opens_to_a_tube_and_hardly_stretches() -> None:
     now = np.linalg.norm(end[pairs[:, 0]] - end[pairs[:, 1]], axis=1)
     flat = np.linalg.norm(rest[pairs[:, 0]] - rest[pairs[:, 1]], axis=1)
     assert np.percentile(np.abs(now / flat - 1), 90) < 0.1
+
+
+def test_a_band_that_is_folded_back_in_places_is_twisted() -> None:
+    """
+    One that stands up everywhere is not, and neither is one that lies down everywhere.
+    """
+    wide, high, count = 600.0, 200.0, 40
+    x = np.linspace(0, wide, count + 1)
+    pieces = []
+    for name, tall in (("form", high), ("band", 40.0)):
+        ring = [(v, 0.0) for v in x] + [(v, tall) for v in x[::-1]]
+        pieces.append(
+            {
+                "piece": name,
+                "fabric": "cotton",
+                "points": [{"x_mm": a, "y_mm": b} for a, b in ring],
+                "allowance_mm": [0.0] * len(ring),
+                "creases": [],
+                "marks": {},
+            }
+        )
+    last = 2 * count + 1
+    seam = {
+        "kind": "plain",
+        "places": [[[0, last - i], [1, i]] for i in range(count + 1)],
+        "at": (x / wide).tolist(),
+        "opening": None,
+        "layers": [{"face": "up"}, {"face": "down"}],
+        "caught": [],
+    }
+    work = Work(
+        {"step_mm": 15.0, "pieces": pieces, "seams": {"waist": seam}, "trims": {}, "bows": {}}
+    )
+    work.sewn.append("waist")
+    band = work.parts[1].points
+    play = Play(work)
+    rows = work.rows("waist")
+    flat = work.at[band].copy()
+    for share, expected in ((0.0, False), (0.3, True), (1.0, False)):
+        up = np.where(flat[:, 0] < share * wide * MM + 1e-9 * share, -1.0, 1.0)
+        work.at[band] = flat * np.column_stack([up**2, up, up**2]) + (0.0, high * MM, 0.0)
+        assert play.is_twisted(1, rows) == expected, share
 
 
 def test_neighbors_share_a_side() -> None:

@@ -302,20 +302,6 @@ class Steps(Play):
                 if away[other] < work.step:
                     work.held.append((int(points[mine]), int(points[other])))
 
-    def _is_strip(self, points: Indices) -> bool:
-        """
-        True when a seam runs straight along each of its pieces, such as the side of a box.
-        """
-        work = self.work
-        for part in set(work.owner[points].tolist()):
-            line = work.rest[points[work.owner[points] == part]]
-            chord = line[-1] - line[0]
-            long = float(np.linalg.norm(chord))
-            away = np.abs(chord[0] * (line - line[0])[:, 1] - chord[1] * (line - line[0])[:, 0])
-            if away.max() > 0.04 * long * long:
-                return False
-        return True
-
     def _wall(
         self, base: list[int], group: list[int], a: Indices, b: Indices, *, is_inside: bool
     ) -> None:
