@@ -941,3 +941,30 @@ steps([
         ]
     );
 }
+
+/// The small arcs at the corners of a large piece lie between two points of the seam.
+#[test]
+fn every_point_in_a_seam_has_a_partner() {
+    let design = design(
+        r#"
+r = 8 * mm
+shape = panel("shape", fabric = canvas,
+    points = {"a": (r, 0 * mm), "b": (90 * cm - r, 0 * mm), "c": (90 * cm, r), "d": (90 * cm, 20 * cm), "e": (0 * mm, 20 * cm), "f": (0 * mm, r)},
+    edges = {"low": line("a", "b"), "round_r": arc("b", "c", radius = r), "right": line("c", "d"),
+             "high": line("d", "e"), "left": line("e", "f"), "round_l": arc("f", "a", radius = r)})
+top, back = piece("top", shape), piece("back", shape, mirrored = True)
+def around(p):
+    return [p.low, p.round_r, p.right, p.high, p.left, p.round_l]
+seam("around", around(top), around(back), allowance = 5 * mm)
+"#,
+    );
+    let (rings, seams) = rings(&design, 20.0);
+    for (i, ring) in rings.iter().enumerate() {
+        let sewn = |point: &usize| {
+            let places = seams["around"].places.iter().flatten();
+            places.into_iter().any(|place| *place == (i, *point))
+        };
+        let free: Vec<usize> = (0..ring.points.len()).filter(|p| !sewn(p)).collect();
+        assert_eq!(free, [] as [usize; 0], "{}", ring.piece);
+    }
+}

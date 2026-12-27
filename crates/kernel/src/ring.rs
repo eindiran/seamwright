@@ -4,7 +4,7 @@
 //! All coordinates have the right side of the piece facing the viewer, so a mirrored piece is turned
 //! over already.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use seamwright_model::{Design, Point, Seam};
 
@@ -56,8 +56,8 @@ pub fn rings(design: &Design, step_mm: f64) -> (Vec<Ring>, BTreeMap<String, Seam
         .filter_map(|key| Some((key.clone(), shape(key)?)))
         .collect();
     // A stop close to another one would make a sliver of a triangle, so it moves there.
-    let mut add = |key: &EdgeKey, at: f64| -> f64 {
-        let near = 0.3 * step_mm / shapes[key].length_mm.max(1e-9);
+    let mut add = |key: &EdgeKey, at: f64, apart_mm: f64| -> f64 {
+        let near = 0.3 * apart_mm / shapes[key].length_mm.max(1e-9);
         let known = stops
             .get_mut(key)
             .expect("every edge of an outline is known");
@@ -75,28 +75,34 @@ pub fn rings(design: &Design, step_mm: f64) -> (Vec<Ring>, BTreeMap<String, Seam
     for (name, seam) in &design.seams {
         let paths = paths(design, seam);
         let at = places(seam, &paths, step_mm);
+        // The points of a small circle are closer than the others.
+        let length = paths.first().map_or(0.0, |p| p.length_mm);
+        #[expect(clippy::cast_precision_loss, reason = "a seam has some hundred places")]
+        let apart_mm = step_mm.min(length / (at.len() - 1).max(1) as f64);
         let row = |f: &f64| {
             paths
                 .iter()
                 .filter_map(|path| {
                     let leg = path.leg_at(*f)?;
                     let key = (leg.run.piece.clone(), leg.run.edge.clone());
-                    let stop = add(&key, leg.on_edge(*f));
+                    let stop = add(&key, leg.on_edge(*f), apart_mm);
                     Some((key, stop))
                 })
                 .collect()
         };
         on_edges.insert(name, (at.iter().map(row).collect(), at));
     }
+    let rows = on_edges.values().flat_map(|(rows, _)| rows);
+    let in_seams: BTreeSet<EdgeKey> = rows.flatten().map(|(key, _)| key.clone()).collect();
     // What no seam has divided, such as a hem, gets points as well.
     for (key, known) in &mut stops {
         known.sort_by(f64::total_cmp);
         let length = shapes[key].length_mm;
-        let is_free = known.len() == 2;
-        let bends = if is_free {
-            shapes[key].bend_deg() / BEND_DEG
-        } else {
+        // In a seam, a point needs its partner on the other layers.
+        let bends = if in_seams.contains(key) {
             0.0
+        } else {
+            shapes[key].bend_deg() / BEND_DEG
         };
         let between = known.windows(2).flat_map(|w| {
             let count = (w[1] - w[0]) * (length / step_mm).max(bends);
