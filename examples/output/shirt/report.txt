@@ -9,9 +9,9 @@ Solved:
   sleeve cap peak, toward the front   -5.96 mm   -5.57 mm   -5.26 mm   -5.02 mm   -4.81 mm
 Finished:
   the cap's peak meets the shoulder  228.45 mm  247.95 mm  267.72 mm  287.69 mm  307.79 mm
-Numbers with slashes are for the sizes XS / S / M / L / XL.
 Not as preferred, because of a requirement, a limit, or another preference:
   1. a neckline that is not deep is 156.12 mm, and 100 mm was preferred
+Numbers with slashes are for the sizes XS / S / M / L / XL.
 Assumed, so ask the user:
   1. ease around the chest is 140 mm: a boxy fit in a fabric that does not stretch
   2. head opening is 600 mm: most heads pass through 60 cm

@@ -22,10 +22,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Mutex;
 
 use crate::job::write;
-use crate::report::Brief;
 use crate::{
-    Checked, Film, Job, Made, Page, PaperSize, blocks, built_in, built_in_machine,
-    built_in_machine_names, built_in_names, examples, guide,
+    Answer, Brief, Checked, Film, Job, Lists, Made, Page, PaperSize, blocks, built_in,
+    built_in_machine, built_in_machine_names, built_in_names, examples, guide,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -35,7 +34,8 @@ file with your own file tools, and these tools check it, draw it, and make patte
 
 1. Before the first design, read_guide. It has the whole language, and its other pages cover trims, \
 sizes, blocks, and what is hard to sew. read_built_in has whole designs to start from.
-2. check_design after every change. It names the line of each error, and mostly a fix.
+2. check_design after every change. It names the line of each error, and mostly a fix. Without \
+errors it lists the steps: read whether they can be done in that order.
 3. render_design and look at the picture: a design without errors can still have the wrong shape.
 4. film_design shows the work after each step, and the finished product. Look at finished.png and at \
 the steps that turn, close, or stuff the work.
@@ -118,7 +118,12 @@ macro_rules! design_request {
 }
 
 design_request!(CheckRequest {
-    /// The report as JSON, which also has the numbers of requirements that are met.
+    /// When to add the assumptions, the fabric, what to buy, the pieces to cut, and the steps to
+    /// sew: auto adds them once the design has no errors. Take never to check a change to a design
+    /// whose lists you have read, and always to read them in spite of an error.
+    #[serde(default)]
+    lists: Lists,
+    /// The whole report as JSON, which also has the numbers of requirements that are met.
     #[serde(default)]
     json: bool,
 });
@@ -206,7 +211,7 @@ fn findings(checked: &Checked, notes: &[String], file: &Path) -> String {
 }
 
 fn printed(checked: &Checked) -> Vec<String> {
-    let lines = checked.printed.iter();
+    let lines = checked.printed().into_iter();
     lines.map(|line| format!("printed: {line}")).collect()
 }
 
@@ -274,7 +279,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Run a design file and report what is wrong with it: errors and warnings with their line and a fix, steps that are difficult or impossible to sew, the values that were solved, the fabric and things to buy, the pieces to cut, and the sewing instructions. Call it after every change to the file.",
+        description = "Run a design file and report what is wrong with it: errors and warnings with their line and a fix, and the values that were solved. Once there are no errors, also the steps that are difficult to sew, the assumptions, the fabric and things to buy, the pieces to cut, and the sewing instructions. Call it after every change to the file.",
         annotations(
             title = "Check a design",
             read_only_hint = true,
@@ -286,10 +291,11 @@ impl Server {
         work(move || {
             let checked = request.check()?;
             let mut out = printed(&checked);
+            let (report, lists) = (&checked.report, request.lists);
             out.push(if request.json {
-                serde_json::to_string(&checked.report)?
+                serde_json::to_string(report)?
             } else {
-                checked.report.to_string()
+                Answer { report, lists }.to_string()
             });
             Ok(text(short(&out.join("\n"), &request.file)))
         })

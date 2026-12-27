@@ -33,7 +33,8 @@ and tell the user.
    example that is nearest to the product, and look at the list of blocks
 2. Write down what has to be true of the finished product with `require()` before the pieces
 3. Write the pieces, the seams, and the steps. Run `check_design`, fix the first error, and run it
-   again
+   again. The first answer without errors has the instructions: read whether each step can be done.
+   After a small change, `lists` set to `never` leaves them out
 4. Never weaken or delete a requirement to get rid of an error. When two of them cannot both be met,
    ask the user which one gives way
 5. Take warnings seriously. For a step that is impossible, change the order or the design. For a

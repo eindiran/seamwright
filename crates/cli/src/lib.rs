@@ -1,5 +1,6 @@
 //! What the command line does with a checked design: draw it, print it, and report on it.
 
+mod answer;
 mod cover;
 mod describe;
 mod drawing;
@@ -25,6 +26,7 @@ mod style;
 mod svg;
 mod texts;
 
+pub use answer::{Answer, Brief, Lists};
 pub use describe::instructions;
 pub use drawing::{Drawing, Look};
 pub use film::{Doubt, Film};
@@ -34,7 +36,7 @@ pub use machine::{built_in_machine, built_in_machine_names, load_machine};
 pub use mcp::serve;
 pub use pdf::{Paper, pdf};
 pub use range::{Nest, SizeRange, Sized};
-pub use report::{Brief, Handling, Report};
+pub use report::{Handling, Report};
 pub use scene::scene;
 pub use sheet::{picture, sheet};
 pub use style::{built_in, built_in_names};

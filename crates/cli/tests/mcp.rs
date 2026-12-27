@@ -159,6 +159,14 @@ fn a_check_tells_errors_and_prints() {
 
     let (text, _) = client.told(
         "check_design",
+        &json!({"file": example("pouch"), "lists": "never"}),
+    );
+    assert!(
+        text.contains("pouch: ok") && !text.contains("Sew:"),
+        "{text}"
+    );
+    let (text, _) = client.told(
+        "check_design",
         &json!({"file": example("pouch"), "json": true}),
     );
     let report: Value = serde_json::from_str(&text).unwrap();

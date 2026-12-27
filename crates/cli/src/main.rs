@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use seamwright::{
-    Checked, Film, Job, Made, Page, PaperSize, blocks, built_in, built_in_machine,
-    built_in_machine_names, built_in_names, examples, guide, serve, write,
+    Answer, Brief, Checked, Film, Job, Lists, Made, Page, PaperSize, blocks, built_in,
+    built_in_machine, built_in_machine_names, built_in_names, examples, guide, serve, write,
 };
 
 /// Sewing CAD for agents. Exit code 0 is success, 1 is a design with errors, and 2 is any other
@@ -24,7 +24,7 @@ struct Cli {
 struct Input {
     /// The design file
     file: PathBuf,
-    /// Print the report as JSON
+    /// Print the whole report as JSON
     #[arg(long)]
     json: bool,
     /// Only these sizes of a design that has several, such as M or S,M,L. All of them otherwise,
@@ -45,22 +45,23 @@ struct StyleChoice {
 }
 
 impl Input {
-    /// Checks the design, and prints the report.
-    fn check(&self) -> anyhow::Result<Checked> {
+    /// Checks the design, and prints the report: only the findings when `lists` is `None`.
+    fn check(&self, lists: Option<Lists>) -> anyhow::Result<Checked> {
         let job = Job {
             file: self.file.clone(),
             sizes: self.sizes.clone(),
             machine: self.machine.clone(),
         };
         let checked = job.check()?;
-        for line in &checked.printed {
+        for line in checked.printed() {
             eprintln!("{line}");
         }
-        if self.json {
-            say(&serde_json::to_string_pretty(&checked.report)?)?;
-        } else {
-            say(&checked.report.to_string())?;
-        }
+        let report = &checked.report;
+        say(&match lists {
+            _ if self.json => serde_json::to_string_pretty(report)?,
+            Some(lists) => Answer { report, lists }.to_string(),
+            None => Brief(report).to_string(),
+        })?;
         Ok(checked)
     }
 }
@@ -93,7 +94,14 @@ enum Command {
         name: Option<String>,
     },
     /// Run a design file and report what is wrong with it
-    Check(Input),
+    Check {
+        #[command(flatten)]
+        input: Input,
+        /// When to print the assumptions, the fabric, what to buy, the pieces, and the steps. auto:
+        /// once there are no errors
+        #[arg(long, value_enum, default_value_t, conflicts_with = "json")]
+        lists: Lists,
+    },
     /// Draw the patterns as a PNG, also when the design has errors
     Render {
         #[command(flatten)]
@@ -186,14 +194,14 @@ fn run(command: Command) -> anyhow::Result<bool> {
         }
         Command::Blocks { name } => say(&blocks(name.as_deref())?)?,
         Command::Examples { name } => say(&examples(name.as_deref())?)?,
-        Command::Check(input) => return Ok(input.check()?.report.ok),
+        Command::Check { input, lists } => return Ok(input.check(Some(lists))?.report.ok),
         Command::Render {
             input,
             style,
             output,
             pixels,
         } => {
-            let checked = input.check()?;
+            let checked = input.check(None)?;
             if let Some(Made { result, notes }) = checked.render(&style.style, pixels)? {
                 warn(&notes);
                 write(&output, &result)?;
@@ -209,7 +217,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
             output,
             paper,
         } => {
-            let checked = input.check()?;
+            let checked = input.check(None)?;
             let Some(Made { result, notes }) = checked.export(&style.style, paper, &output)? else {
                 eprintln!("nothing was exported, because the design has errors");
                 return Ok(false);
@@ -225,7 +233,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
             no_film,
             blender,
         } => {
-            let checked = input.check()?;
+            let checked = input.check(None)?;
             let film = Film::new(blender, !no_film, &|| false)?;
             let Some(Made { result, notes }) = checked.shoot(&film, &output)? else {
                 eprintln!("nothing was drawn, because the design has errors");

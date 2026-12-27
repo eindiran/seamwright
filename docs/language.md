@@ -14,8 +14,8 @@ Look at `seamwright blocks` first: part of the design may be there. Then work in
    `--paper letter` for a customer in North America, and `--style own.toml` for other colors, fonts,
    or boxes. Start that file from what `seamwright style` prints
 
-Errors stop an export. Warnings do not, but nearly always point at a real mistake. A passing check
-does not prove that a design can be sewn: walk through the printed instructions.
+Errors stop an export. Warnings do not, but nearly always point at a real mistake. Without errors the
+check also prints the instructions: walk through them, because it cannot see every mistake in them.
 
 ## Numbers
 

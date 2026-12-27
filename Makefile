@@ -56,7 +56,8 @@ examples:
 	set -e; for file in examples/*.star; do \
 		out=examples/output/$$(basename $$file .star); \
 		mkdir -p $$out; \
-		target/release/seamwright render $$file -o $$out/pattern.png > $$out/report.txt; \
+		target/release/seamwright check $$file > $$out/report.txt; \
+		target/release/seamwright render $$file -o $$out/pattern.png > /dev/null; \
 		target/release/seamwright export $$file -o $$out > /dev/null; \
 	done
 

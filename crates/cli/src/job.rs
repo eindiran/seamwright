@@ -14,6 +14,10 @@ use crate::{
     sheet, svg,
 };
 
+/// What a design file prints is for its author to read, so a long text is cut to this.
+const MOST_LINES: usize = 50;
+const MOST_CHARACTERS: usize = 500;
+
 /// A design file, and how to look at it.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -27,8 +31,7 @@ pub struct Job {
 /// A design that ran, or the reason why it did not.
 pub struct Checked {
     pub report: Report,
-    /// What the design file printed.
-    pub printed: Vec<String>,
+    printed: Vec<String>,
     /// `None` when no size ran.
     range: Option<SizeRange>,
     machine: Machine,
@@ -128,6 +131,24 @@ impl Job {
 }
 
 impl Checked {
+    /// What the design file printed, and how much was left out of a long text.
+    #[must_use]
+    pub fn printed(&self) -> Vec<String> {
+        let shown = |line: &String| {
+            let count = line.chars().count();
+            if count <= MOST_CHARACTERS {
+                return line.clone();
+            }
+            let start: String = line.chars().take(MOST_CHARACTERS).collect();
+            format!("{start}... and {} more characters", count - MOST_CHARACTERS)
+        };
+        let mut out: Vec<String> = self.printed.iter().take(MOST_LINES).map(shown).collect();
+        if let Some(more @ 1..) = self.printed.len().checked_sub(MOST_LINES) {
+            out.push(format!("... and {more} more lines"));
+        }
+        out
+    }
+
     /// Draws the patterns as a PNG, also when the design has errors. `None` when an error keeps the
     /// pieces from being drawn.
     pub fn render(&self, style: &str, pixels: u16) -> anyhow::Result<Option<Made<Vec<u8>>>> {

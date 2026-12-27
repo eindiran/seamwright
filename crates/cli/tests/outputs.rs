@@ -293,8 +293,13 @@ fn the_pouchs_notches_are_symmetric() {
     }
 }
 
-/// Runs a design made of rectangles and returns the text of the report.
+/// Runs a design made of rectangles and returns the text of the report with its lists.
 fn check_rectangles(source: &str) -> String {
+    let out = run_rectangles(source, &["--lists", "always"]);
+    String::from_utf8(out.stdout).expect("text")
+}
+
+fn run_rectangles(source: &str, more: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let file = dir.path().join("test.star");
     let head = r#"
@@ -305,8 +310,9 @@ def rectangle(name, w, h):
         edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}))
 "#;
     std::fs::write(&file, head.to_owned() + source).expect("a writable directory");
-    let out = seamwright(&["check", file.to_str().expect("a plain path")]);
-    String::from_utf8(out.stdout).expect("text")
+    let mut args = vec!["check", file.to_str().expect("a plain path")];
+    args.extend(more);
+    seamwright(&args)
 }
 
 #[test]
@@ -559,6 +565,100 @@ fn a_report_has_every_size() {
     }
 }
 
+/// The lists say nothing about an error. The findings and the solved values are always there.
+#[test]
+fn lists_wait_until_there_are_no_errors() {
+    let source = r#"
+one, two = [rectangle(n, 9 * cm, 20 * cm) for n in ["one", "two"]]
+seam("left", one.left, two.right, allowance = 1 * cm)
+steps([sew("left")])
+"#;
+    let check = |source: &str, lists: &str| {
+        let out = run_rectangles(source, &["--lists", lists]);
+        String::from_utf8(out.stdout).expect("text")
+    };
+    let edges = "[one.top, one.right, one.bottom, two.top, two.left, two.bottom]";
+    let good = format!("{source}finish({edges}, 'raw', allowance = 5 * mm)\n");
+    let broken = format!("{good}require('width', 3 * cm, equals = 4 * cm)\n");
+    let (cut, wait) = ("Cut:\n", "come once the errors are fixed");
+    for (source, lists, has_lists, says_so) in [
+        (&good, "auto", true, false),
+        (&good, "never", false, false),
+        (&broken, "auto", false, true),
+        (&broken, "never", false, false),
+        (&broken, "always", true, false),
+    ] {
+        let text = check(source, lists);
+        assert_eq!(text.contains(cut), has_lists, "{lists}: {text}");
+        assert_eq!(text.contains("Sew:\n"), has_lists, "{lists}: {text}");
+        assert_eq!(text.contains(wait), says_so, "{lists}: {text}");
+        assert_eq!(text.contains("error["), *source == broken, "{text}");
+    }
+    let not_run = check("nonsense()", "auto");
+    assert!(!not_run.contains(wait), "{not_run}");
+
+    let solved = |lists| {
+        let out = seamwright(&["check", "examples/top.star", "--lists", lists]);
+        String::from_utf8(out.stdout).expect("text")
+    };
+    let (all, few) = (solved("auto"), solved("never"));
+    assert!(few.contains("Solved, or the best attempt:"), "{few}");
+    assert!(few.lines().all(|line| all.contains(line)), "{few}");
+    assert!(2 * few.len() < all.len(), "{few}");
+}
+
+/// Advice for one step stands below it, and advice for several after all of them.
+#[test]
+fn advice_for_several_steps_is_told_once() {
+    let text = check_rectangles(
+        r#"
+load("@blocks/shapes.star", "circle")
+face = rectangle("face", 20 * cm, 20 * cm)
+eye = circle("eye", canvas, 9 * mm)
+eyes = [piece(n, eye) for n in ["eye_1", "eye_2", "eye_3"]]
+steps([sew_on(eye, onto = face, at = (5 * (i + 1) * cm, 10 * cm), edges = [eye.ne, eye.nw, eye.sw, eye.se]) for i, eye in enumerate(eyes)])
+"#,
+    );
+    let rated = text.split("Difficult to sew").nth(1).expect(&text);
+    assert_eq!(rated.matches("radius of only 9 mm").count(), 3, "{text}");
+    let shared = "  Instead, at steps 1, 2, and 3: sew it on by hand, or embroider it\n";
+    assert!(rated.contains(shared), "{text}");
+    assert!(!rated.contains("    instead:"), "{text}");
+}
+
+/// A mistake in a loop has a finding for every turn, and a print in one has a line.
+#[test]
+fn long_answers_are_cut_and_say_so() {
+    let out = run_rectangles(
+        r#"
+for i in range(60):
+    print("line", i)
+    require("width %d" % i, 3 * cm, equals = 4 * cm)
+print("x" * 2000)
+"#,
+        &[],
+    );
+    let (found, printed) = (
+        String::from_utf8(out.stdout).expect("text"),
+        String::from_utf8(out.stderr).expect("text"),
+    );
+    let shown = found.lines().filter(|l| l.starts_with("error[")).count();
+    assert_eq!(shown, 20, "{found}");
+    // The design has no pieces, which is an error too.
+    let more = "\nand 41 more, which the JSON has: 41 unmet-requirement\n";
+    assert!(found.contains(more), "{found}");
+    assert!(
+        printed.contains("line 49\n... and 11 more lines"),
+        "{printed}"
+    );
+    let wide = run_rectangles("print('x' * 2000)\n", &[]);
+    let wide = String::from_utf8(wide.stderr).expect("text");
+    assert!(
+        wide.ends_with("xxx... and 1500 more characters\n"),
+        "{wide}"
+    );
+}
+
 /// What cannot be sewn is a warning at its step, and what is difficult is listed with another way.
 #[test]
 fn steps_are_rated_for_a_machine() {
@@ -579,7 +679,7 @@ steps([sew("one"), sew("two"), turn(through = a.top), work([a.top, b.top])])
         text.contains("Step 4: a.top + b.top is a ring of 180 mm"),
         "{text}"
     );
-    assert!(text.contains("instead: do it before seam"), "{text}");
+    assert!(text.contains("\n    instead: do it before seam"), "{text}");
     let tiny = check_rectangles(&cuff.replace("9 * cm", "4 * cm"));
     assert!(tiny.contains("warning[cannot-sew]"), "{tiny}");
     assert!(tiny.contains("step 4 cannot be sewn like this"), "{tiny}");
