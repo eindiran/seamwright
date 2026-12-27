@@ -16,6 +16,7 @@ mod outline;
 mod path;
 mod ring;
 mod solve;
+mod spread;
 mod surface;
 mod svd;
 mod trims;

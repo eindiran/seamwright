@@ -134,6 +134,8 @@ sees it, so checks and the solver have no rules of their own for either.
 - `surface.rs` measures around a tube and to its openings, straight across the pieces and from piece to
   piece at places along the seams. The way around passes no place that lies much deeper than where it
   starts. Work whose opening is much wider or narrower than that way lies flat there
+- `spread.rs` follows the cloth away from a stitch, over the seams, to the edge of the work. What does not
+  fit between the needle and the pillar makes a roll, whose size is compared with the opening
 - `hem.rs` rates hems on curves and in corners
 - The expected ratings of known steps are a table in `crates/lang/tests/handling.rs`. A wrong rating from
   practice is added there first
@@ -212,16 +214,14 @@ checks do not know whether a seam can still be reached under a presser foot.
 
 | Next | Work |
 | --- | --- |
-| 1 | How far the work has to crumple around the machine, and how much of it lies near the needle |
-| 2 | Pictures in the instructions, a printed fabric layout, quilting lines |
-| 3 | DXF for pattern software |
+| 1 | Lines of quilting, pictures in the instructions, a printed fabric layout |
+| 2 | DXF for pattern software |
 
 ### Simulation
 
 - Blender runs as a separate headless process, and seamwright works without it
-- `cloth.py` knows no contact. To rate a step, the cloth must not pass through itself or the machine, and
-  the layers near the needle have to be counted
-- A result is compared with steps of known difficulty before it changes a rating
+- Ratings come from lengths on the flat pieces. Cloth that is simulated has no part in them, because the
+  lengths explain nearly all steps of known difficulty. `cloth.py` knows no contact, and would need it
 
 ## Tests
 

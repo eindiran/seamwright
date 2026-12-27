@@ -380,6 +380,76 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             "",
         ),
         (
+            "a line of quilting through a baby quilt",
+            quilt("90 * cm", "2 * mm"),
+            3,
+            Natural,
+            "",
+        ),
+        (
+            "a line of quilting through the middle of a bed quilt",
+            quilt("160 * cm", "4 * mm"),
+            3,
+            Difficult,
+            "800 mm of the work lie to the right",
+        ),
+        (
+            "a line of quilting through the middle of a comforter",
+            quilt("260 * cm", "20 * mm"),
+            3,
+            Impossible,
+            "the opening of the machine is 120 mm high",
+        ),
+        (
+            "a patch in the middle of a tablecloth",
+            patch_on_a_cloth("200 * cm", "0.3 * mm"),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "a patch in the middle of a fleece blanket",
+            patch_on_a_cloth("200 * cm", "3 * mm"),
+            2,
+            Difficult,
+            "to the right of the needle",
+        ),
+        (
+            "a base with corners in a tall body",
+            base_in_a_body("35 * cm"),
+            2,
+            Difficult,
+            "350 mm of the work stand up",
+        ),
+        (
+            "the side of a box cushion around its top",
+            base_in_a_body("8 * cm"),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "the front of a cushion on a back with a zip in it",
+            cushion_with_a_split_back(),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "a band low on a stiff basket",
+            patch_in_a_tube("110 * cm", "50 * cm", "10 * cm").replace("0.5 * mm", "3 * mm"),
+            4,
+            Impossible,
+            "of 3.0 mm fabric have to be pushed together",
+        ),
+        (
+            "a pocket low on a closed coat",
+            patch_in_a_tube("170 * cm", "100 * cm", "50 * cm").replace("0.5 * mm", "2 * mm"),
+            4,
+            Difficult,
+            "of 2.0 mm fabric have to be pushed together",
+        ),
+        (
             "a hem over the felled seams of heavy jeans",
             tube("42 * cm", "50 * cm", "2 * cm")
                 .replace("0.5 * mm", "0.85 * mm")
@@ -635,6 +705,62 @@ seam("around", [a.left, a.bottom, a.right], [b.right, b.bottom, b.left], allowan
 hem([a.top, b.top], depth = 3 * cm, folds = 2)
 handle = strap("handle", fabric = cloth_, width = 3 * cm, length = 40 * cm, fold = "in_four", ends = "square")
 steps(handle.steps + [sew("around"), work([a.top, b.top]), attach(handle.start, to = a, at = "end"), attach(handle.end, to = b, at = "end"), turn(through = a.top)])
+"#
+    )
+}
+
+/// A top of two halves on batting and a back. The line of quilting is step 3.
+fn quilt(width: &str, loft: &str) -> String {
+    format!(
+        r#"{START}
+cotton = material("cotton", construction = "woven", usable_width = 300 * cm, thickness = 0.25 * mm, origin = given_by("test"))
+batting = material("batting", construction = "nonwoven", usable_width = 300 * cm, thickness = {loft}, origin = given_by("test"))
+left, right = [piece(n, rectangle(n, cotton, {width} / 2, {width})) for n in ["left", "right"]]
+middle = piece("middle", rectangle("middle", batting, {width}, {width}))
+back = piece("back", rectangle("back", cotton, {width}, {width}))
+seam("center", left.right, right.left, allowance = 7 * mm)
+raw([e for p in [left, right, middle, back] for e in [p.bottom, p.top]] + [left.left, right.right, middle.left, middle.right, back.left, back.right])
+steps([sew("center"), stack([back, middle, left, right]), topstitch("center")])
+"#
+    )
+}
+
+/// The patch is 20 cm wide, and is sewn on in step 2.
+fn patch_on_a_cloth(width: &str, thickness: &str) -> String {
+    format!(
+        r#"{START}
+soft = material("soft", construction = "woven", usable_width = 300 * cm, thickness = {thickness}, origin = given_by("test"))
+sheet = piece("sheet", rectangle("sheet", soft, {width}, {width}))
+patch = piece("patch", rectangle("patch", canvas, 20 * cm, 20 * cm))
+around = [patch.left, patch.bottom, patch.right, patch.top]
+raw([sheet.left, sheet.bottom, sheet.right, sheet.top] + around)
+steps([work(around), sew_on(patch, onto = sheet, at = ({width} / 2 - 10 * cm, {width} / 2 - 10 * cm), edges = around)])
+"#
+    )
+}
+
+/// A strip that is closed to a ring, and then sewn around a panel of 40 by 16 cm.
+fn base_in_a_body(high: &str) -> String {
+    format!(
+        r#"{START}
+body = piece("body", rectangle("body", canvas, 112 * cm, {high}))
+base = piece("base", rectangle("base", canvas, 40 * cm, 16 * cm))
+seam("close", body.right, body.left, allowance = 1 * cm)
+seam("around", body.bottom, [base.left, base.top, base.right, base.bottom], allowance = 1 * cm)
+raw(body.top)
+steps([sew("close"), sew("around"), turn(through = body.top)])
+"#
+    )
+}
+
+fn cushion_with_a_split_back() -> String {
+    format!(
+        r#"{START}
+front = piece("front", rectangle("front", canvas, 40 * cm, 40 * cm))
+low, high = [piece(n, rectangle(n, canvas, 40 * cm, 20 * cm)) for n in ["low", "high"]]
+seam("split", low.top, high.bottom, allowance = 1 * cm, opening = (10 * pct, 90 * pct))
+seam("around", [front.bottom, front.right, front.top, front.left], [low.bottom, low.left, high.left, high.top, high.right, low.right], allowance = 1 * cm)
+steps([sew("split"), sew("around"), turn(through = "split"), insert_zip("split")])
 "#
     )
 }

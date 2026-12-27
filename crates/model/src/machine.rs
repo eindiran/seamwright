@@ -11,6 +11,9 @@ pub struct Machine {
     pub arm_around: f64,
     /// From the needle to the pillar: how far from its opening a tube can be sewn.
     pub reach: f64,
+    /// How high the opening between the needle and the pillar is. Work to the right of the needle goes
+    /// through it.
+    pub height: f64,
     /// The length of the presser foot. The layers under it have to lie flat.
     pub foot_length: f64,
     /// Layers up to this thickness feed by themselves.
@@ -26,6 +29,7 @@ impl Default for Machine {
             name: "home".into(),
             arm_around: 330.0,
             reach: 170.0,
+            height: 120.0,
             foot_length: 30.0,
             thickness: 4.0,
             lift: 8.0,

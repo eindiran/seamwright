@@ -6,9 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use kurbo::Point;
+use kurbo::{Point, Vec2};
 use seamwright_model::{
-    Attached, Construction, Design, Ease, EdgeName, Face, Finish, Machine, Made, Obstacle,
+    Attached, Construction, Design, Ease, EdgeName, Face, Finish, Layer, Machine, Made, Obstacle,
     Operation, Seam, SeamKind, StripFold, Target,
 };
 
@@ -17,8 +17,9 @@ use crate::cut::SMOOTH_DEG;
 use crate::hem::{self, stretch_along};
 use crate::meet::{Groups, ends_of, joined_by, joints};
 use crate::order::Work;
-use crate::outline::{EdgeShape, distance_to, outward};
+use crate::outline::{EdgeShape, corner_angles, distance_to, outward, sewing_line, signed_area};
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
+use crate::spread::{Outlines, Side, Spread};
 use crate::surface::{Opening, Surface, Tube};
 use crate::trims::{chains, corners, finished_length_mm, spans};
 
@@ -27,12 +28,14 @@ use crate::trims::{chains, corners, finished_length_mm, spans};
 #[must_use]
 pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
     let mut work = Work::new(design);
+    let outlines = Outlines::new(design);
     let mut out = Vec::new();
     for (i, step) in design.steps.iter().enumerate() {
         let handling = Handling {
             design,
             machine,
             work: &work,
+            outlines: &outlines,
         };
         let found = handling.of(&step.operation);
         out.extend(found.into_iter().map(|(ease, reason, instead)| Obstacle {
@@ -176,6 +179,7 @@ struct Handling<'a, 'w> {
     design: &'a Design,
     machine: &'w Machine,
     work: &'w Work<'a>,
+    outlines: &'w Outlines,
 }
 
 impl<'a> Handling<'a, '_> {
@@ -282,27 +286,42 @@ impl<'a> Handling<'a, '_> {
         around >= WIDE_MM || (arm > 0.0 && around >= CLOSE * arm)
     }
 
-    /// Whether a place inside a tube gets under the needle, from an opening at this distance.
-    fn reach_into(&self, around: f64, depth: f64) -> (Ease, String) {
+    /// Whether a place of a piece inside a tube gets under the needle, from an opening at this distance.
+    fn reach_into(&self, piece: &str, around: f64, depth: f64) -> (Ease, String) {
         /// A tube as wide as the body of a shirt is folded out of the way like a flat piece.
         const BODY_MM: f64 = 900.0;
         /// So close to its opening, for its way around, a tube on the arm still turns with the foot.
         const TURNS: f64 = 1.0 / 8.0;
         /// The end of a tube that does not go over the arm folds back by this much of its way around.
         const FOLDS_BACK: f64 = 1.0 / 3.0;
-        /// How many times its reach a machine can take in when the tube is bunched up on the arm.
+        /// How many times its reach a machine takes in of a wide tube before that is noticed.
         const BUNCHED: f64 = 4.0;
-        let (reach, room) = (self.machine.reach, BUNCHED * self.machine.reach);
+        /// What is longer than the reach is pushed together before the pillar, and adds this much to the
+        /// thickness there before it is noticed.
+        const PUSHED_MM: f64 = 2.0;
+        /// Thick fabric resists with the square of its thickness. With more than this times the length
+        /// that is pushed together, as a share of the reach, it does not give way.
+        const RESISTS_MM2: f64 = 5.5;
+        let reach = self.machine.reach;
         let tube = format!("a tube of {around:.0} mm around, {depth:.0} mm from its opening");
         if self.goes_over(around) {
-            let ease = match (depth <= TURNS * around, depth <= room, around >= BODY_MM) {
-                (true, ..) | (_, true, true) => Ease::Natural,
-                (_, true, false) | (_, false, true) => Ease::Difficult,
-                _ => Ease::Impossible,
+            let over = (depth - reach).max(0.0);
+            // A wide tube also goes beside the arm.
+            let share = over / reach / (around / BODY_MM).max(1.0);
+            let thick = self.loose_thickness(piece);
+            let is_noticed =
+                depth > BUNCHED * reach || thick.is_some_and(|t| t * over / reach > PUSHED_MM);
+            let ease = if thick.is_some_and(|t| t * t * share > RESISTS_MM2) {
+                Ease::Impossible
+            } else if depth <= TURNS * around || (around >= BODY_MM && !is_noticed) {
+                Ease::Natural
+            } else {
+                Ease::Difficult
             };
-            let why = if depth > reach {
+            let why = if over > 0.0 {
+                let thick = thick.map_or(String::new(), |t| format!(" of {t:.1} mm fabric"));
                 format!(
-                    "The machine reaches {reach:.0} mm, so the tube has to be bunched up on the way"
+                    "The machine reaches {reach:.0} mm, so {over:.0} mm{thick} have to be pushed together on the way"
                 )
             } else {
                 "There is little room to turn the work in it, and to keep its other side away"
@@ -374,7 +393,7 @@ impl<'a> Handling<'a, '_> {
                     format!("the layers of {what} curve against each other{how}: they {parts}");
                 found.push((Ease::Difficult, reason, instead));
             }
-            None => {}
+            None => found.extend(self.base_with_corners(name, &paths, has_base)),
         }
         found.extend(self.thickness(
             self.stack(seam, &paths),
@@ -382,6 +401,52 @@ impl<'a> Handling<'a, '_> {
             "grade the allowances, or use a thinner fabric for the inner layers",
         ));
         found
+    }
+
+    /// A flat base with corners closes a tube. At each corner the whole tube turns with it.
+    fn base_with_corners(&self, name: &str, paths: &[Path], has_base: bool) -> Option<Found> {
+        /// A lower side is turned with two fingers.
+        const LOW_MM: f64 = 150.0;
+        const CORNER_DEG: f64 = 45.0;
+        const SAME: f64 = 0.1;
+        let joined = self.joined(None);
+        let base = paths
+            .iter()
+            .find(|p| self.course_of(p, &joined) == Course::Flat);
+        let base = &base.filter(|_| has_base)?.legs.first()?.run.piece;
+        let corners = corner_angles(self.design.panel_of(base)?);
+        if corners.iter().all(|(_, angle)| 180.0 - angle < CORNER_DEG) {
+            return None;
+        }
+        let spread = Spread::new(self.outlines, self.work, self.design);
+        let parts = self.outlines.sides(name);
+        // Piping lies in the seam as well, and ends close by.
+        let beside = |sides: &Vec<Side>, is_base: bool| {
+            let those = sides.iter();
+            let those = those.filter(|side| self.outlines.is_of(side, base) == is_base);
+            those.map(|side| spread.beside(side)).fold(0.0, f64::max)
+        };
+        let some = parts.iter().step_by((parts.len() / 12).max(1));
+        // Another flat piece goes on as far as the base does. What goes on further stands up.
+        let stands = some.map(|(_, sides)| (beside(sides, false), beside(sides, true)));
+        let stands = stands.map(|(high, flat)| {
+            if (high - flat).abs() < SAME * flat {
+                0.0
+            } else {
+                high
+            }
+        });
+        let mut high: Vec<f64> = stands.collect();
+        high.sort_by(f64::total_cmp);
+        let high = *high.get(high.len() / 2)?;
+        (high > LOW_MM).then(|| {
+            let high = if high.is_finite() { format!("{high:.0} mm of the work") } else { "all of the work".to_owned() };
+            let reason = format!(
+                "\"{base}\" has corners, and closes a form in seam \"{name}\": {high} stand up beside the needle, and are turned with it at each corner"
+            );
+            let instead = "clip the allowance beside each corner, and sew each side for itself, from its middle out";
+            (Ease::Difficult, reason, Some(instead.to_owned()))
+        })
     }
 
     fn is_round(&self, paths: &[Path]) -> bool {
@@ -490,6 +555,69 @@ impl<'a> Handling<'a, '_> {
         Some(Stack {
             thick_mm: left * loose,
             load_mm: load * left * loose,
+        })
+    }
+
+    /// All that lies on each other at a piece, not pressed. `None` when a thickness is not known.
+    fn loose_thickness(&self, piece: &str) -> Option<f64> {
+        let thick = |name: &str| {
+            let material = &self.design.panel_of(name)?.material;
+            let thickness = self.design.materials.get(material)?.thickness_mm.as_ref();
+            Some(thickness?.value)
+        };
+        let mut layers: BTreeSet<&str> = BTreeSet::from([piece]);
+        // Interfacing can lie on a piece that is in a stack.
+        for _ in 0..2 {
+            let whole = self.work.layered.iter();
+            let on = whole.filter(|l| l.iter().any(|name| layers.contains(name)));
+            layers = layers
+                .iter()
+                .copied()
+                .chain(on.flatten().copied())
+                .collect();
+        }
+        if layers.len() == 1 {
+            return thick(piece);
+        }
+        // Pieces of a top lie side by side, on one back. So the volume is spread over the largest one.
+        let area = |name: &str| {
+            let panel = self.design.panel_of(name);
+            panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
+        };
+        let volume = layers.iter().map(|name| Some(area(name) * thick(name)?));
+        let widest = layers.iter().map(|name| area(name)).fold(1e-9, f64::max);
+        Some(volume.sum::<Option<f64>>()? / widest)
+    }
+
+    /// What goes on to the right of the needle has to be rolled up in the opening of the machine.
+    fn roll(&self, what: &str, piece: &str, right: f64) -> Option<Found> {
+        /// A roll that is held by hand is not wound tightly.
+        const LOOSE: f64 = 1.5;
+        /// A roll of this share of the opening is steered without a thought.
+        const SMALL: f64 = 1.0 / 3.0;
+        /// One that is a little larger is squeezed through.
+        const SQUEEZED: f64 = 1.2;
+        let (reach, height) = (self.machine.reach, self.machine.height);
+        let thick = self.loose_thickness(piece)?;
+        if right.is_infinite() {
+            // A closed form is no sheet that could be rolled up.
+            return None;
+        }
+        let over = (right - reach).max(0.0);
+        let across = (4.0 * LOOSE * over * thick / std::f64::consts::PI).sqrt();
+        if across <= SMALL * height {
+            return None;
+        }
+        let reason = format!(
+            "{right:.0} mm of the work lie to the right of the needle at {what}, {thick:.1} mm thick. Rolled up, they are about {across:.0} mm across, and the opening of the machine is {height:.0} mm high"
+        );
+        Some(if across > SQUEEZED * height {
+            let instead =
+                "use a machine with a larger opening, or sew the work in parts and join them";
+            (Ease::Impossible, reason, Some(instead.to_owned()))
+        } else {
+            let instead = "roll up the right side, and hold up what hangs off the table";
+            (Ease::Difficult, reason, Some(instead.to_owned()))
         })
     }
 
@@ -675,31 +803,96 @@ impl<'a> Handling<'a, '_> {
             let ring = self.ring(length, give, &what, self.lying_flat(&paths));
             return ring.into_iter().collect();
         }
-        // Turned, the seam lies at the edge of the work. Otherwise it is inside a tube, whose other
-        // side has to stay away from the needle.
-        let is_turned = seam.layers.windows(2).any(|pair| {
-            let of = |i: usize| pair[i].runs.iter().map(|r| r.piece.as_str());
-            of(0).any(|a| of(1).any(|b| self.work.turned.contains(&[a.min(b), a.max(b)])))
-        });
-        let middle = paths.first().and_then(|p| p.leg_at(0.5));
-        let (false, Some(leg)) = (is_turned, middle) else {
+        if self.is_edge(name) {
+            return Vec::new();
+        }
+        let Some(first) = paths.first() else {
             return Vec::new();
         };
-        let (on_seam, along) = leg.shape.at(leg.on_edge(0.5));
-        let beside = on_seam - 10.0 * outward(along);
-        let Inside::Tube(tube) = self.inside(&leg.run.piece, &[beside]) else {
+        // The place that is hardest to get to decides.
+        let place = |at: f64| {
+            let leg = first.leg_at(at)?;
+            let (on_seam, along) = leg.shape.at(leg.on_edge(at));
+            let beside = on_seam - 10.0 * outward(along);
+            let piece = leg.run.piece.as_str();
+            let inside = self.inside(piece, &[beside]);
+            let ease = match &inside {
+                Inside::Tube(t) => self.reach_into(piece, t.around_mm, t.depth_mm).0,
+                _ => Ease::Natural,
+            };
+            Some((ease, piece, inside))
+        };
+        let places = [0.5, 0.1, 0.9].into_iter().filter_map(place);
+        let hardest = places.reduce(|a, b| if b.0 > a.0 { b } else { a });
+        let Some((_, piece, inside)) = hardest else {
             return Vec::new();
+        };
+        let tube = match inside {
+            Inside::Tube(tube) => tube,
+            Inside::Flat => {
+                // The better side goes to the right.
+                let spread = Spread::new(self.outlines, self.work, self.design);
+                let narrow = |sides: &Vec<Side>| {
+                    let ways = sides.iter().map(|side| spread.beside(side));
+                    ways.fold(f64::INFINITY, f64::min)
+                };
+                let parts = self.outlines.sides(name);
+                let every = (parts.len() / 12).max(1);
+                let parts = parts
+                    .iter()
+                    .step_by(every)
+                    .filter(|(_, sides)| sides.len() > 1);
+                let all: Vec<f64> = parts.map(|(_, sides)| narrow(sides)).collect();
+                let open = all.iter().copied().filter(|right| right.is_finite());
+                // Some ways end in a sleeve, or another closed part of open work.
+                let right = if 2 * open.clone().count() >= all.len() {
+                    open.fold(0.0, f64::max)
+                } else {
+                    f64::INFINITY
+                };
+                return self.roll(&what, piece, right).into_iter().collect();
+            }
+            Inside::Closed(_) => return Vec::new(),
         };
         // A straight line along the arm needs no room to turn.
         if self.goes_over(tube.around_mm) && tube.depth_mm <= self.machine.reach {
             return Vec::new();
         }
-        let (ease, reason) = self.reach_into(tube.around_mm, tube.depth_mm);
+        let (ease, reason) = self.reach_into(piece, tube.around_mm, tube.depth_mm);
         let others: BTreeSet<&str> = tube.seams.into_iter().filter(|s| *s != name).collect();
         let instead = self
             .last_sewn(&others)
             .map(|other| format!("sew and topstitch it before seam \"{other}\" closes the tube"));
         unless_natural(ease, format!("{what} runs inside {reason}"), instead)
+    }
+
+    /// True when the work was turned at a seam, which is an edge of it now: at the outline of a pillow, or
+    /// where a lining meets its shell. A seam in the middle of a body stays inside it.
+    fn is_edge(&self, name: &str) -> bool {
+        let seam = &self.design.seams[name];
+        let material = |piece: &str| self.design.panel_of(piece).map(|p| &p.material);
+        let mut pairs = seam.layers.windows(2).flat_map(|pair| {
+            let of = |i: usize| pair[i].runs.iter().map(|r| r.piece.as_str());
+            of(0).flat_map(move |a| of(1).map(move |b| [a.min(b), a.max(b)]))
+        });
+        pairs.any(|[a, b]| {
+            // Two pieces that more than one seam holds lie on each other.
+            let is_outline = || {
+                let holds = |other: &str| {
+                    let layers = &self.design.seams[other].layers;
+                    let of = |piece: &str| {
+                        let is_in = |l: &Layer| l.runs.iter().any(|r| r.piece == piece);
+                        layers.iter().position(is_in)
+                    };
+                    of(a)
+                        .zip(of(b))
+                        .is_some_and(|(first, second)| first != second)
+                };
+                let forms = self.work.closed_forms(&[a, b]);
+                forms.contains(&name) || self.work.sewn.iter().any(|o| *o != name && holds(o))
+            };
+            self.work.turned.contains(&[a, b]) && (material(a) != material(b) || is_outline())
+        })
     }
 
     /// Whether some places of a piece are inside a tube by now, and the best way to them.
@@ -735,7 +928,8 @@ impl<'a> Handling<'a, '_> {
         let surface = Surface::new(self.design, sewn(), is_open, (piece, places));
         let tubes = surface.tubes(&openings, piece, places);
         let best = tubes.into_iter().min_by(|a, b| {
-            let [a_ease, b_ease] = [a, b].map(|t| self.reach_into(t.around_mm, t.depth_mm).0);
+            let [a_ease, b_ease] =
+                [a, b].map(|t| self.reach_into(piece, t.around_mm, t.depth_mm).0);
             a_ease.cmp(&b_ease).then(a.depth_mm.total_cmp(&b.depth_mm))
         });
         best.map_or(Inside::Flat, Inside::Tube)
@@ -783,6 +977,7 @@ impl<'a> Handling<'a, '_> {
 
     /// Something is stitched onto a piece, with these outermost places of the stitching.
     fn onto_tube(&self, what: &str, onto: &str, places: &[Point]) -> Vec<Found> {
+        let named = what;
         let what = format!("{what} is stitched onto \"{onto}\"");
         let before = |seam: Option<&str>| {
             seam.map(|s| format!("sew it on before seam \"{s}\", while \"{onto}\" lies flat"))
@@ -798,17 +993,46 @@ impl<'a> Handling<'a, '_> {
             return vec![(Ease::Impossible, reason, instead.or_else(by_hand))];
         }
         match self.inside(onto, places) {
-            Inside::Flat => Vec::new(),
+            Inside::Flat => {
+                let right = self.beside_patch(onto, places);
+                let found = self.roll(&format!("the edge of {named}"), onto, right);
+                found.into_iter().collect()
+            }
             Inside::Closed(seam) => {
                 let reason = format!("{what}, which is part of a closed form with no opening");
                 vec![(Ease::Impossible, reason, before(seam))]
             }
             Inside::Tube(tube) => {
-                let (ease, reason) = self.reach_into(tube.around_mm, tube.depth_mm);
+                let (ease, reason) = self.reach_into(onto, tube.around_mm, tube.depth_mm);
                 let instead = before(self.last_sewn(&tube.seams));
                 unless_natural(ease, format!("{what} inside {reason}"), instead)
             }
         }
+    }
+
+    /// How far the work goes on to the right of the needle while something is stitched on around its
+    /// outermost places. Each side is sewn from the end that leaves less there.
+    fn beside_patch(&self, onto: &str, places: &[Point]) -> f64 {
+        const WAYS: u32 = 4;
+        let is_mirrored = self.design.pieces[onto].mirrored;
+        let seen = |p: &Point| Point::new(if is_mirrored { -p.x } else { p.x }, p.y);
+        let places: Vec<Point> = places.iter().map(seen).collect();
+        let spread = Spread::new(self.outlines, self.work, self.design);
+        let ways = (0..WAYS)
+            .map(|i| Vec2::from_angle(std::f64::consts::TAU * f64::from(i) / f64::from(WAYS)));
+        let narrow = ways.map(|way| {
+            // The side of the patch that faces this way.
+            let out = |p: &Point| p.to_vec2().dot(way);
+            let edge = places.iter().map(out).fold(f64::NEG_INFINITY, f64::max);
+            let on_edge = places.iter().filter(|p| out(p) > edge - 1.0);
+            let both = on_edge.map(|p| spread.from(onto, *p, way).min(spread.from(onto, *p, -way)));
+            both.fold(f64::INFINITY, f64::min)
+        });
+        if places.len() < 3 {
+            // One end of a strap: a short line, sewn from the best side.
+            return narrow.fold(f64::INFINITY, f64::min);
+        }
+        narrow.fold(0.0, f64::max)
     }
 
     /// The end of a strap, or something else, at a marked place.

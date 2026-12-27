@@ -153,6 +153,8 @@ pub(crate) struct Work<'a> {
     late: BTreeSet<&'a str>,
     /// Pieces that lie flat on others, such as a patch pocket. Their edges are no way into the work.
     patches: BTreeSet<&'a str>,
+    /// Pieces that lie on each other as one, by a stack or by fusing.
+    pub layered: Vec<Vec<&'a str>>,
     /// Two pieces with their right sides outside, since the seam between them was turned.
     pub turned: BTreeSet<[&'a str; 2]>,
     zipped: BTreeSet<&'a str>,
@@ -208,6 +210,7 @@ impl<'a> Work<'a> {
             nested: Vec::new(),
             late: BTreeSet::new(),
             patches: BTreeSet::new(),
+            layered: Vec::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
             stuffed: BTreeSet::new(),
@@ -235,6 +238,8 @@ impl<'a> Work<'a> {
             }
             Operation::Turn { through } => self.turn(through),
             Operation::Stack { pieces } => {
+                self.layered
+                    .push(pieces.iter().map(String::as_str).collect());
                 self.join(pieces.iter().map(String::as_str));
                 Vec::new()
             }
@@ -242,6 +247,7 @@ impl<'a> Work<'a> {
                 piece, onto, edges, ..
             } => self.sew_on(piece, onto, edges),
             Operation::Fuse { piece, onto } => {
+                self.layered.push(vec![piece, onto]);
                 self.join([piece.as_str(), onto.as_str()]);
                 Vec::new()
             }

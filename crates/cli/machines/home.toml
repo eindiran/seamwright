@@ -10,6 +10,9 @@ arm_around = 330.0
 # From the needle to the pillar on the right.
 reach = 170.0
 
+# From the bed up to the arm above it, in that opening.
+height = 120.0
+
 # The length of the presser foot that you use.
 foot_length = 30.0
 

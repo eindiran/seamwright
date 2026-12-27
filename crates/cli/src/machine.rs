@@ -40,6 +40,7 @@ fn read(text: &str) -> anyhow::Result<Machine> {
     let machine: Machine = all.try_into()?;
     let sizes = [
         ("reach", machine.reach),
+        ("height", machine.height),
         ("foot_length", machine.foot_length),
         ("thickness", machine.thickness),
         ("lift", machine.lift),

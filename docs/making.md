@@ -16,12 +16,14 @@ the work has at that point. What it says nothing about is natural to sew.
 | Hems on curves and in corners | How much the allowance has to stretch or bunch up |
 | Thickness of seams, hems, and strap ends | Layers at the thickest place, with crossing seams pressed open |
 | Patches, straps, and topstitching inside a tube | The way around the tube there, and the way to its nearest opening |
+| Topstitching, quilting lines, and patches on large work | The roll of fabric to the right of the needle, against the opening of the machine |
+| A base with corners that closes a tube | What stands up beside the needle, and turns with it |
 | Tubes that are turned | Their width |
 
 Two properties of a `material()` count here:
 
-- `thickness`: without it, thickness is not rated. Leather counts double, and batting that is thicker
-  than 1.5 mm counts at 35 percent
+- `thickness`: without it, thickness and rolls are not rated. Under the foot, leather counts double, and
+  batting that is thicker than 1.5 mm counts at 35 percent
 - `stretch`: without it, the fabric counts as firm. A knit is pulled over the arm, takes on a curve, and
   is folded over at a neckline
 
@@ -49,5 +51,6 @@ seconds.
 
 - Steps by hand, such as `close()`, stitching a bow onto a stuffed toy, and what `manual()` says
 - Slippery or stretching fabric, and turning at corners inside a tube
-- Quilting, and the bulk of large work, such as a blanket that is rolled up beside the needle
+- Lines of quilting that no seam lies under, and layers that hang into the way, such as the lining of a
+  skirt
 - Whether a zipper foot gets past a pull or a corner
