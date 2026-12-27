@@ -45,7 +45,9 @@ pub enum Code {
     UnfinishedEdge,
     /// An edge has a finish, but all of it is in seams.
     UnusedFinish,
-    /// A seam is sewn right at the cut edge.
+    /// The design cuts nothing.
+    NoPieces,
+    /// A seam is sewn right at the cut edge, or so close to it that it does not hold.
     NoAllowance,
     /// The same part of an edge is used twice.
     EdgeUsedTwice,
@@ -61,8 +63,6 @@ pub enum Code {
     StepOrder,
     /// The work cannot be turned at that point.
     NoWayToTurn,
-    /// An opening is narrower than a hand. The limit is a rule of thumb.
-    SmallOpening,
     /// The design ends as several things that nothing holds together.
     SeparateParts,
     /// A piece or an edge is too small to be meant.

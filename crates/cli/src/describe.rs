@@ -258,6 +258,14 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
                 bends.around_corners.join(" and ")
             ));
         }
+        if !bends.joined_at_corners.is_empty() {
+            let joints = bends.joined_at_corners.iter();
+            let joints: Vec<String> = joints.map(|[a, b]| format!("{a} and {b}")).collect();
+            sentences.push(format!(
+                "At the corners, open the seam between {} up to the line of this one, so that its allowance spreads",
+                joints.join(", and between ")
+            ));
+        }
         if bends.is_curved {
             sentences.push("Clip the allowance along the curves".to_owned());
         }
@@ -426,6 +434,24 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
                     end: Some(end),
                 } => format!("the {} of {trim}", end.edge()),
                 Attached::Bow { bow } => bow.clone(),
+                Attached::Form { piece: form, edges } => {
+                    let mut names: Vec<&str> = edges.iter().map(|e| e.piece.as_str()).collect();
+                    names.dedup();
+                    let form = if names.is_empty() {
+                        form.clone()
+                    } else {
+                        names.join(" + ")
+                    };
+                    let end = if edges.is_empty() {
+                        String::new()
+                    } else {
+                        let names = edge_names(design, edges).join(" + ");
+                        format!(" with the allowance of {names} turned under,")
+                    };
+                    return Some(format!(
+                        "Sew {form} onto {piece} at the mark \"{mark}\" by hand,{end} all around with a ladder stitch and strong thread"
+                    ));
+                }
             };
             format!("Stitch {what} onto {piece} at the mark \"{mark}\"")
         }

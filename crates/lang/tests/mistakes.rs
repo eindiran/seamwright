@@ -484,23 +484,126 @@ steps([sew("flap"), turn(through = over.bottom), sew("join")])
     assert!(of(&wrong), "{:?}", found(&wrong));
 }
 
-/// A ring of four pieces is open all around, though each edge of it is short.
-#[test]
-fn an_open_ring_is_measured_all_around() {
-    let ring = r#"
-a, b, c, d = [piece(n, rectangle(n, 6 * cm, 20 * cm)) for n in ["a", "b", "c", "d"]]
-for i, (p, q) in enumerate([(a, b), (b, c), (c, d), (d, a)]):
-    seam("side" + str(i), p.right, q.left, allowance = 1 * cm)
-rims = [p.top for p in [a, b, c, d]]
-hem(rims, depth = 1 * cm)
-plain([p.bottom for p in [a, b, c, d]])
-steps([sew("side" + str(i)) for i in range(4)] + [turn(through = a.top), work(rims)])
+/// A cushion with an arm in its right side. The arm is two layers, sewn around and open at its top.
+const DOLL: &str = r#"
+fluff = filling("polyester fiberfill", firmness = "medium")
+arm_shape = rectangle("arm_shape", 6 * cm, 10 * cm)
+arm_a, arm_b = [piece(n, arm_shape) for n in ["arm_a", "arm_b"]]
+front, back = [piece(n, square) for n in ["front", "back"]]
+seam("arm", [arm_a.left, arm_a.bottom, arm_a.right], [arm_b.right, arm_b.bottom, arm_b.left], allowance = 7 * mm)
+seam("low", front.right.part(0, 0.4), back.left.part(0.6, 1), allowance = 1 * cm)
+seam("shoulder", front.right.part(0.4, 0.55), layer(arm_a.top, face = "down"), layer(arm_b.top, face = "up"),
+     back.left.part(0.45, 0.6), allowance = 1 * cm)
+seam("high", front.right.part(0.55, 1), back.left.part(0, 0.45), allowance = 1 * cm)
+seam("rest", [front.top, front.left, front.bottom], [back.top, back.right, back.bottom], allowance = 1 * cm,
+     opening = (40 * pct, 55 * pct))
+steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)])
+steps([sew("low"), sew("shoulder"), sew("high"), sew("rest")])
+steps([turn(through = "rest"), stuff(through = "rest", filling = fluff), close("rest")])
 "#;
-    assert_eq!(found(ring), []);
+
+/// The body is turned through its own opening, and a limb that hangs in its seam is not.
+#[test]
+fn a_limb_is_turned_before_a_seam_catches_it() {
+    let turned =
+        "sew(\"arm\"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)";
+    mistake(DOLL, turned, "sew(\"arm\")", Code::NoWayToTurn);
+    mistake(DOLL, "turn(through = arm_a.top), ", "", Code::Stuffing);
+    // Its right sides go back inside with a second turn, and outside with a third.
+    let turn = "turn(through = arm_a.top)";
+    mistake(DOLL, turn, &[turn; 2].join(", "), Code::NoWayToTurn);
+    assert_eq!(found(&DOLL.replace(turn, &[turn; 3].join(", "))), []);
+    let turn = "turn(through = \"rest\")";
+    mistake(DOLL, turn, &[turn; 2].join(", "), Code::NoWayToTurn);
+}
+
+/// Only what lies between two other layers is held flat while its stuffing lies beside the needle.
+#[test]
+fn a_stuffed_body_is_not_sewn_on() {
+    let close = "stuff(through = \"rest\", filling = fluff), close(\"rest\")])";
+    let early = "stuff(through = \"rest\", filling = fluff), sew(\"high\"), close(\"rest\")])";
+    let source = DOLL.replace("sew(\"high\"), ", "").replace(close, early);
+    assert!(
+        found(&source).contains(&Code::Stuffing),
+        "{:?}",
+        found(&source)
+    );
+}
+
+#[test]
+fn a_limb_that_is_sewn_on_by_hand() {
+    let doll = r#"
+fluff = filling("polyester fiberfill", firmness = "medium")
+arm_shape = rectangle("arm_shape", 6 * cm, 10 * cm)
+arm_a, arm_b = [piece(n, arm_shape) for n in ["arm_a", "arm_b"]]
+seam("arm", [arm_a.left, arm_a.bottom, arm_a.right], [arm_b.right, arm_b.bottom, arm_b.left], allowance = 7 * mm)
+plain([arm_a.top, arm_b.top])
+body = panel("body", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (30 * cm, 0 * cm), "c": (30 * cm, 30 * cm), "d": (0 * cm, 30 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    marks = {"shoulder": (5 * cm, 25 * cm)})
+front, back = [piece(n, body) for n in ["front", "back"]]
+seam("around", [front.bottom, front.right, front.top, front.left], [back.bottom, back.left, back.top, back.right],
+     allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)])
+steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = fluff), close("around")])
+steps([attach([arm_a.top, arm_b.top], to = front, at = "shoulder")])
+"#;
     mistake(
-        ring,
-        "6 * cm, 20 * cm",
-        "3 * cm, 20 * cm",
-        Code::SmallOpening,
+        doll,
+        "[arm_a.top, arm_b.top], to",
+        "[arm_a.top, arm_b.left], to",
+        Code::StepOrder,
+    );
+    mistake(
+        doll,
+        "[arm_a.top, arm_b.top], to",
+        "arm_a.top, to",
+        Code::Stuffing,
+    );
+    let attach = "steps([attach([arm_a.top, arm_b.top], to = front, at = \"shoulder\")])";
+    mistake(doll, attach, "", Code::SeparateParts);
+    let made = "turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)";
+    mistake(doll, made, "press(\"arm\")", Code::NoWayToTurn);
+    mistake(doll, "at = \"shoulder\"", "at = \"hip\"", Code::UnknownName);
+}
+
+/// A flap of two layers hangs in the seam at the top of the back.
+#[test]
+fn batting_is_turned_with_its_shell_and_a_flap_is_not() {
+    let padded = r#"
+shell_a, shell_b, pad_a, pad_b = [piece(n, square) for n in ["shell_a", "shell_b", "pad_a", "pad_b"]]
+for i, (a, b) in enumerate([("left", "right"), ("bottom", "bottom"), ("right", "left")]):
+    seam("side" + str(i), layer(pad_a.edge(a), face = "up"), layer(shell_a.edge(a), face = "up"),
+         layer(shell_b.edge(b), face = "down"), layer(pad_b.edge(b), face = "down"), allowance = 1 * cm)
+plain([p.top for p in [shell_a, shell_b, pad_a, pad_b]])
+steps([sew("side" + str(i)) for i in range(3)] + [turn(through = shell_a.top)])
+"#;
+    mistake(
+        padded,
+        " + [turn(through = shell_a.top)]",
+        "",
+        Code::NoWayToTurn,
+    );
+}
+
+#[test]
+fn a_design_that_cuts_nothing() {
+    assert_eq!(found("design(\"nothing\")"), [Code::NoPieces]);
+}
+
+#[test]
+fn an_allowance_that_does_not_hold() {
+    let bag = r#"
+front, back = [piece(n, square) for n in ["front", "back"]]
+seam("around", [front.left, front.bottom, front.right], [back.right, back.bottom, back.left], allowance = 1 * cm)
+plain([front.top, back.top])
+steps([sew("around"), turn(through = front.top)])
+"#;
+    mistake(
+        bag,
+        "allowance = 1 * cm",
+        "allowance = 1 * mm",
+        Code::NoAllowance,
     );
 }

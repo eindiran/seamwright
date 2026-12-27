@@ -686,6 +686,37 @@ fn a_solved_design_prints_once() {
     assert_eq!(report["unknowns"][0]["name"], "a");
 }
 
+/// The sides of a box meet at the corners of its base, where nothing has to be clipped.
+#[test]
+fn a_joint_at_a_corner_is_opened_on_both_sides() {
+    let text = check_rectangles(
+        r#"
+base = rectangle("base", 30 * cm, 20 * cm)
+near, far = [rectangle(n, 30 * cm, 10 * cm) for n in ["near", "far"]]
+east, west = [rectangle(n, 20 * cm, 10 * cm) for n in ["east", "west"]]
+ring = [near, west, far, east]
+for i in range(4):
+    seam("edge" + str(i), ring[i].right, ring[(i + 1) % 4].left, allowance = 1 * cm)
+seam("around", [base.bottom, base.left, base.top, base.right], [p.bottom for p in ring], allowance = 1 * cm)
+finish([p.top for p in ring], "raw", allowance = 1 * cm)
+steps([sew("edge" + str(i)) for i in range(4)] + [sew("around"), turn(through = near.top)])
+"#,
+    );
+    let line = text
+        .lines()
+        .find(|l| l.contains("(around)"))
+        .expect("the seam");
+    assert!(!line.contains("Clip into"), "{line}");
+    for joint in [
+        "near and west",
+        "far and west",
+        "east and far",
+        "east and near",
+    ] {
+        assert!(line.contains(joint), "{joint}: {line}");
+    }
+}
+
 #[test]
 fn a_missing_file_exits_2() {
     assert_eq!(

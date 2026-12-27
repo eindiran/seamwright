@@ -272,6 +272,9 @@ impl Design {
                 let what = match what {
                     Attached::Trim { trim, .. } => self.trim_error("a step", trim),
                     Attached::Bow { bow } => self.bow_error(bow),
+                    Attached::Form { piece, edges } => {
+                        self.piece_error(piece).or_else(|| self.edge_errors(edges))
+                    }
                 };
                 let has_mark = |panel: &Panel| panel.marks.contains_key(mark);
                 let mark = || {

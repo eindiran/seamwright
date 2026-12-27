@@ -224,6 +224,8 @@ pub(crate) fn pleats_across(design: &Design, seam: &Seam, layer: usize) -> usize
 pub struct Bends {
     /// Pieces that go straight on where another layer turns a corner.
     pub around_corners: Vec<String>,
+    /// Two pieces that are joined just where another layer turns a corner.
+    pub joined_at_corners: Vec<[String; 2]>,
     /// True when an edge is curved enough to need clips or notches in its allowance.
     pub is_curved: bool,
 }
@@ -233,37 +235,57 @@ pub fn bends(design: &Design, seam: &Seam) -> Bends {
     /// The turn of an edge, in radians, above which its allowance does not lie flat.
     const CURVED: f64 = 0.5;
     let paths = paths(design, seam);
-    let turns_at = |path: &Path, place: f64| {
-        path.legs.windows(2).any(|pair| {
-            let is_here = (pair[0].end - place).abs() * path.length_mm < 3.0 * SAME_PLACE_MM;
-            let direction = |leg: &Leg, fraction: f64| {
-                let at = leg.on_edge(fraction);
-                let along = leg.shape.end_directions[usize::from(at > 0.5)];
-                if leg.is_reversed { -along } else { along }
-            };
-            let (arriving, leaving) = (
-                direction(&pair[0], pair[0].end),
-                direction(&pair[1], pair[1].begin),
-            );
-            is_here && pair[0].run.piece == pair[1].run.piece && arriving.cross(leaving).abs() > 0.4
-        })
+    let direction = |leg: &Leg, fraction: f64| {
+        let at = leg.on_edge(fraction);
+        let along = leg.shape.end_directions[usize::from(at > 0.5)];
+        if leg.is_reversed { -along } else { along }
     };
-    let corners: Vec<f64> = paths
-        .iter()
-        .flat_map(|p| {
-            p.joints()
-                .into_iter()
-                .filter(|j| turns_at(p, *j))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let is_ring = paths.iter().any(|path| {
+        let (Some(first), Some(last)) = (path.legs.first(), path.legs.last()) else {
+            return false;
+        };
+        let start = first.shape.at(first.on_edge(first.begin)).0;
+        let end = last.shape.at(last.on_edge(last.end)).0;
+        first.run.piece == last.run.piece && start.distance(end) < SAME_PLACE_MM
+    });
+    // Where each leg goes on in the next one. A seam all around a piece also does so at its start.
+    let joints = |path: &Path| -> Vec<(f64, usize, usize)> {
+        let count = path.legs.len();
+        let inner = (1..count).map(|i| (path.legs[i].begin, i - 1, i));
+        let around = (is_ring && count > 1).then_some((0.0, count.saturating_sub(1), 0));
+        inner.chain(around).collect()
+    };
+    let is_corner = |path: &Path, before: usize, after: usize| {
+        let (before, after) = (&path.legs[before], &path.legs[after]);
+        let (arriving, leaving) = (direction(before, before.end), direction(after, after.begin));
+        before.run.piece == after.run.piece && arriving.cross(leaving).abs() > 0.4
+    };
+    let mut corners: Vec<f64> = Vec::new();
+    for path in &paths {
+        let all = joints(path).into_iter();
+        corners.extend(all.filter(|(_, a, b)| is_corner(path, *a, *b)).map(|j| j.0));
+    }
     let mut out = Bends::default();
     for path in &paths {
-        for corner in corners.iter().filter(|c| !turns_at(path, **c)) {
-            let Some(leg) = path.leg_at(*corner) else {
-                continue;
+        let joints = joints(path);
+        for corner in &corners {
+            let near = |(at, _, _): &&(f64, usize, usize)| {
+                (at - corner).abs() * path.length_mm < 3.0 * SAME_PLACE_MM
             };
-            if !out.around_corners.contains(&leg.run.piece) {
+            let mut here = joints.iter().filter(near);
+            if here.clone().any(|(_, a, b)| is_corner(path, *a, *b)) {
+                continue;
+            }
+            let joined = here.find(|(_, a, b)| path.legs[*a].run.piece != path.legs[*b].run.piece);
+            if let Some((_, a, b)) = joined {
+                let mut names = [*a, *b].map(|i| path.legs[i].run.piece.clone());
+                names.sort_unstable();
+                if !out.joined_at_corners.contains(&names) {
+                    out.joined_at_corners.push(names);
+                }
+            } else if let Some(leg) = path.leg_at(*corner)
+                && !out.around_corners.contains(&leg.run.piece)
+            {
                 out.around_corners.push(leg.run.piece.clone());
             }
         }

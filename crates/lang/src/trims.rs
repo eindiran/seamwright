@@ -625,7 +625,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         Ok(ItemValue::step(Operation::Make { trim }, note))
     }
 
-    /// Stitches a strap, one end of it, or a bow onto a mark of a piece.
+    /// Stitches a strap, one end of it, a bow, or the end of a limb onto a mark of a piece.
     fn attach<'v>(
         what: Value<'v>,
         #[starlark(require = named)] to: Value<'v>,
@@ -642,7 +642,23 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 end: Some(*end),
             },
             Some(Item::Bow { name, .. }) => Attached::Bow { bow: name.clone() },
-            _ => return Err(wrong(what, "a strap, an end of one, or a bow")),
+            Some(Item::Piece { .. }) => Attached::Form {
+                piece: piece_name(what)?,
+                edges: Vec::new(),
+            },
+            _ => {
+                let end = whole_edges(what).ok().filter(|e| !e.is_empty());
+                let edges = end.ok_or_else(|| {
+                    wrong(
+                        what,
+                        "a strap, an end of one, a bow, a piece, or the edges at the open end of a limb",
+                    )
+                })?;
+                Attached::Form {
+                    piece: edges[0].piece.clone(),
+                    edges,
+                }
+            }
         };
         let operation = Operation::Attach {
             what: attached,

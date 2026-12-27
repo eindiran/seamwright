@@ -18,6 +18,9 @@ use crate::trims;
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
 pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
 
+/// A seam with less allowance than this does not hold.
+const NARROW_MM: f64 = 3.0;
+
 /// Runs every check. A design with structure errors gets only those, because the other checks
 /// need names that resolve and outlines that close.
 #[must_use]
@@ -42,7 +45,15 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(marks_outside(design, &patterns));
     found.extend(allowances(design, &patterns));
     found.extend(fabric_width(design, &patterns));
-    found.extend(order::check(design));
+    if design.pieces.is_empty() {
+        let message = "the design has no pieces, so there is nothing to sew".to_owned();
+        found.push(
+            Diagnostic::error(Code::NoPieces, message)
+                .with_help("draw a panel, and cut a piece from it: piece(\"front\", panel)"),
+        );
+    } else {
+        found.extend(order::check(design));
+    }
     found.extend(patches_outside(design));
     found.extend(design.requirements.iter().filter_map(|r| unmet(design, r)));
     found
@@ -232,6 +243,18 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
             found.push(
                 Diagnostic::warning(Code::NoAllowance, message)
                     .with_help("give the layer an allowance. For a dart, give the panel a dart() instead of a cut-out wedge")
+                    .at(at),
+            );
+        } else if let Some(narrow) = seam.layers.iter().map(|l| l.allowance_mm).reduce(f64::min)
+            && has_none
+            && narrow < NARROW_MM
+        {
+            let message = format!(
+                "seam \"{name}\" has an allowance of only {narrow:.1} mm, which slips out of the stitches"
+            );
+            found.push(
+                Diagnostic::warning(Code::NoAllowance, message)
+                    .with_help("5 mm is narrow, and 10 mm is usual. After sewing it can be trimmed")
                     .at(at),
             );
         }

@@ -194,8 +194,9 @@ steps([
 ])
 ```
 
-A seam comes after the seams that it crosses. Work that is sewn right sides together has to be
-turned, and everything has to end as one thing: one file is one product.
+A seam comes after the seams that it crosses. Work that is sewn right sides together has to be turned.
+A limb, collar, or flap between two other layers is not turned with them: `turn()` it before that
+seam. Everything has to end as one thing: one file is one product.
 
 ## Requirements
 

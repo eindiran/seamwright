@@ -30,6 +30,12 @@ pub enum Attached {
     Bow {
         bow: String,
     },
+    /// A form such as a stuffed limb, by one of its pieces. The edges are its open end, which this
+    /// closes. A form that is closed has none.
+    Form {
+        piece: String,
+        edges: Vec<EdgeName>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

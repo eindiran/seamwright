@@ -5,8 +5,9 @@
 //! the machine. The limits of what is difficult are rules of thumb, named where they are used.
 
 use std::collections::BTreeSet;
+use std::f64::consts::PI;
 
-use kurbo::{Point, Vec2};
+use kurbo::{Point, Rect, Vec2};
 use seamwright_model::{
     Attached, Construction, Design, Ease, EdgeName, Face, Finish, Layer, Machine, Made, Obstacle,
     Operation, Seam, SeamKind, StripFold, Target,
@@ -21,7 +22,7 @@ use crate::outline::{EdgeShape, corner_angles, distance_to, outward, sewing_line
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
 use crate::spread::{Outlines, Side, Spread};
 use crate::surface::{Opening, Surface, Tube};
-use crate::trims::{chains, corners, finished_length_mm, spans};
+use crate::trims::{chains, corners, finished_length_mm, spans, volume_mm3};
 
 /// What is not natural about the steps of a design, in their order. The design must have no
 /// structure errors.
@@ -183,15 +184,20 @@ struct Handling<'a, 'w> {
 }
 
 impl<'a> Handling<'a, '_> {
-    fn of(&self, operation: &Operation) -> Vec<Found> {
+    fn of(&self, operation: &'a Operation) -> Vec<Found> {
         match operation {
             Operation::Sew { seam } => self.sew(seam),
             Operation::Finish { edges } => self.finish(edges),
             Operation::Topstitch {
                 target: Target::Seam { seam },
             } => self.topstitch(seam),
+            Operation::Turn { through } => self.turn(through).into_iter().collect(),
+            Operation::Stuff { through, .. } => self.stuff(through).into_iter().collect(),
             Operation::SewOn {
-                piece, onto, at, ..
+                piece,
+                onto,
+                at,
+                edges,
             } => {
                 let outline: Option<Vec<Point>> = self.design.panel_of(piece).map(|p| {
                     let corners = p.points.values();
@@ -199,13 +205,162 @@ impl<'a> Handling<'a, '_> {
                         .map(|c| Point::new(at.x_mm + c.x_mm, at.y_mm + c.y_mm))
                         .collect()
                 });
-                self.onto_tube(&format!("\"{piece}\""), onto, &outline.unwrap_or_default())
+                let outline = outline.unwrap_or_default();
+                let mut found = self.onto_tube(&format!("\"{piece}\""), onto, &outline);
+                found.extend(self.tight_curve(piece, edges));
+                found
             }
             Operation::Make { trim } => self.make(trim),
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Zip { seam, .. } => self.zip(seam),
             _ => Vec::new(),
         }
+    }
+
+    /// All that hangs together is pulled through one gap to turn it.
+    fn turn(&self, through: &'a Target) -> Option<Found> {
+        /// The gap opens to a circle. With so many times the area of the bundle of fabric, the work
+        /// slips through it.
+        const EASY: f64 = 1.5;
+        /// Fabric is pressed together and pulled, but not to less than this.
+        const LEAST: f64 = 0.3;
+        /// Without a thickness, only what is very narrow is known to be hard.
+        const NARROW_MM: f64 = 25.0;
+        const SHUT_MM: f64 = 5.0;
+        let (way, _) = self.work.way(through)?;
+        let (gap, place) = (way.gap_mm, &way.place);
+        let wide = 2.0 * gap / PI;
+        let is_edge = matches!(through, Target::Edges { .. });
+        let tool = "turn it with a blunt stick, tweezers, or a loop turner";
+        let Some(bundle) = self.bundle(way.piece) else {
+            let ease = match gap {
+                g if g < SHUT_MM => Ease::Impossible,
+                g if g < NARROW_MM => Ease::Difficult,
+                _ => return None,
+            };
+            let reason = format!("the work is turned through {gap:.0} mm at {place}");
+            return Some((ease, reason, Some(tool.to_owned())));
+        };
+        let share = (wide / bundle).powi(2);
+        let ease = match share {
+            s if s < LEAST => Ease::Impossible,
+            s if s < EASY => Ease::Difficult,
+            _ => return None,
+        };
+        let enough = (PI / 2.0 * bundle * EASY.sqrt() / 5.0).ceil() * 5.0;
+        let reason = format!(
+            "the work is turned through {gap:.0} mm at {place}, which open to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
+        );
+        let instead = match (is_edge, ease) {
+            (true, Ease::Impossible) => {
+                format!("make this end {enough:.0} mm wide, or use a thinner fabric")
+            }
+            (true, _) => tool.to_owned(),
+            (false, _) => format!("leave {enough:.0} mm open"),
+        };
+        Some((ease, reason, Some(instead)))
+    }
+
+    /// How thick the work of a piece is when it is pulled together to a bundle, as its diameter in
+    /// millimeters. `None` when a thickness is not known.
+    fn bundle(&self, piece: &'a str) -> Option<f64> {
+        /// About the allowance around each piece.
+        const ALLOWANCE_MM: f64 = 7.0;
+        /// Stuffing is squeezed to this share of its volume.
+        const SQUEEZED: f64 = 0.3;
+        // The volume of the fabric, and the greatest extent of a piece.
+        let measured = |pieces: &[&str]| -> Option<(f64, f64)> {
+            let mut out = (0.0, 0.0_f64);
+            for name in pieces {
+                let line = sewing_line(self.design.panel_of(name)?);
+                let next = line.iter().cycle().skip(1);
+                let around: f64 = line.iter().zip(next).map(|(a, b)| a.distance(*b)).sum();
+                let area = signed_area(&line).abs() + around * ALLOWANCE_MM;
+                let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
+                let bounds = bounds.reduce(|a, b| a.union(b))?;
+                out.0 += area * self.thickness_of(name)?.thick_mm;
+                out.1 = out.1.max(bounds.width()).max(bounds.height());
+            }
+            Some(out)
+        };
+        let across = |(volume, long): (f64, f64)| volume / long.max(1.0);
+        let mut most = across(measured(&self.work.joined_to(piece))?);
+        for limb in self.work.stuffed_limbs(piece) {
+            let (fabric, long) = measured(&limb)?;
+            let filled = volume_mm3(self.design, limb).unwrap_or(0.0) * SQUEEZED;
+            most = most.max(across((fabric + filled, long)));
+        }
+        Some((4.0 * most / PI).sqrt())
+    }
+
+    fn stuff(&self, through: &'a Target) -> Option<Found> {
+        /// Stuffing goes in pinch by pinch with a stick, down to this width.
+        const LEAST_MM: f64 = 8.0;
+        /// Two fingers fit through this.
+        const FINGERS_MM: f64 = 25.0;
+        /// A large form is filled by hand.
+        const HAND_MM: f64 = 75.0;
+        const LARGE_MM3: f64 = 1.5e6;
+        let (way, volume) = self.work.way(through)?;
+        let gap = way.gap_mm;
+        let is_large = volume.is_some_and(|v| v > LARGE_MM3);
+        let ease = match gap {
+            g if g < LEAST_MM => Ease::Impossible,
+            g if g < FINGERS_MM || (is_large && g < HAND_MM) => Ease::Difficult,
+            _ => return None,
+        };
+        let liters = volume.filter(|v| *v > 1e5);
+        let liters = liters.map_or(String::new(), |v| format!(", about {:.1} liters", v / 1e6));
+        let reason = format!(
+            "the stuffing{liters} goes through {gap:.0} mm at {}",
+            way.place
+        );
+        let instead = if is_large {
+            format!("leave {HAND_MM:.0} mm open, so that a hand fits through")
+        } else {
+            format!("leave {FINGERS_MM:.0} mm open, or push in small pieces with a blunt stick")
+        };
+        Some((ease, reason, Some(instead)))
+    }
+
+    /// A patch with a small curve is turned under the needle every few stitches.
+    fn tight_curve(&self, piece: &str, edges: &[EdgeName]) -> Option<Found> {
+        const TIGHT_MM: f64 = 12.0;
+        /// The foot covers all of it, and nothing is left to hold.
+        const LEAST_MM: f64 = 5.0;
+        /// Smaller parts of a circle are corners that are rounded off.
+        const ROUND_DEG: f64 = 60.0;
+        let shapes = edges.iter().filter_map(|e| self.shape(e));
+        let radii = shapes.filter_map(|(_, shape)| {
+            let [leaving, arriving] = shape.end_directions;
+            let turn = leaving.cross(arriving).atan2(leaving.dot(arriving)).abs();
+            (turn.to_degrees() > ROUND_DEG).then(|| shape.length_mm / turn)
+        });
+        let radius = radii.fold(f64::INFINITY, f64::min);
+        let ease = match radius {
+            r if r < LEAST_MM => Ease::Impossible,
+            r if r < TIGHT_MM => Ease::Difficult,
+            _ => return None,
+        };
+        let reason = format!(
+            "\"{piece}\" is stitched on around a curve with a radius of only {radius:.0} mm"
+        );
+        let instead = "sew it on by hand, or embroider it";
+        Some((ease, reason, Some(instead.to_owned())))
+    }
+
+    /// The stuffing of a limb that the seam catches lies beside the needle.
+    fn beside_stuffing(&self, name: &str) -> Option<Found> {
+        let caught = self.work.stuffed_in(name);
+        (!caught.is_empty()).then(|| {
+            let reason = format!(
+                "{} is stuffed, and lies beside the needle in seam \"{name}\"",
+                caught.join(" + ")
+            );
+            let instead =
+                "leave the last 2 cm of it empty, baste its end flat, and use a zipper foot";
+            (Ease::Difficult, reason, Some(instead.to_owned()))
+        })
     }
 
     /// What the seams that are sewn by now bring together.
@@ -400,6 +555,7 @@ impl<'a> Handling<'a, '_> {
             &what,
             "grade the allowances, or use a thinner fabric for the inner layers",
         ));
+        found.extend(self.beside_stuffing(name));
         found
     }
 
@@ -1037,7 +1193,10 @@ impl<'a> Handling<'a, '_> {
 
     /// The end of a strap, or something else, at a marked place.
     fn attach(&self, what: &Attached, piece: &str, mark: &str) -> Vec<Found> {
-        let (Attached::Trim { trim: name, .. } | Attached::Bow { bow: name }) = what;
+        // A form is sewn on by hand.
+        let (Attached::Trim { trim: name, .. } | Attached::Bow { bow: name }) = what else {
+            return Vec::new();
+        };
         let places = self.design.panel_of(piece).and_then(|p| p.marks.get(mark));
         let places: Vec<Point> = places
             .into_iter()

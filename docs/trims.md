@@ -109,9 +109,20 @@ steps([..., turn(through = "side"), stuff(through = "side", filling = fluff), cl
 ```
 
 The weight on the shopping list comes from a rough volume, which is guessed from the area of the
-pieces that are joined by then. Give the volume when it is known, and for work with a lining,
-whose pieces count twice: `stuff(..., volume = width * height * depth)`. For a cushion pad or a
-piece of foam, use `buy()` and a `manual()` step.
+pieces around it. Give the volume when it is known, and for work with a lining, whose pieces count
+twice: `stuff(..., volume = width * height * depth)`. For a cushion pad or a piece of foam, use
+`buy()` and a `manual()` step.
+
+A limb is sewn, turned, and stuffed through its open end. Then a seam of the body catches it between
+two layers, or it is sewn onto the finished body by hand:
+
+```python
+seam("shoulder", front.right.part(0.4, 0.6), layer(arm_a.top, face = "down"),
+     layer(arm_b.top, face = "up"), back.left.part(0.4, 0.6), allowance = 7 * mm)
+
+finish([arm_a.top, arm_b.top], "raw", allowance = 1 * cm)                  # is turned under
+steps([..., close("side"), attach([arm_a.top, arm_b.top], to = front, at = "shoulder")])
+```
 
 ## Things to buy
 

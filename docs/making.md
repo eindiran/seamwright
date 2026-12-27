@@ -18,11 +18,13 @@ the work has at that point. What it says nothing about is natural to sew.
 | Patches, straps, and topstitching inside a tube | The way around the tube there, and the way to its nearest opening |
 | Topstitching, quilting lines, and patches on large work | The roll of fabric to the right of the needle, against the opening of the machine |
 | A base with corners that closes a tube | What stands up beside the needle, and turns with it |
-| Tubes that are turned | Their width |
+| Turning, also of a strap or a limb | The gap, against all that goes through it, pulled together to a bundle |
+| Stuffing | The gap: two fingers for a small form, and a hand for a large one |
+| Patches with a small curve | Its radius |
 
 Two properties of a `material()` count here:
 
-- `thickness`: without it, thickness and rolls are not rated. Under the foot, leather counts double, and
+- `thickness`: without it, thickness, rolls, and most gaps are not rated. Under the foot, leather counts double, and
   batting that is thicker than 1.5 mm counts at 35 percent
 - `stretch`: without it, the fabric counts as firm. A knit is pulled over the arm, takes on a curve, and
   is folded over at a neckline
@@ -45,11 +47,11 @@ seconds.
 - `the picture of step N may be wrong` is about the picture. `check` decides about the design
 - The cloth shows how the pieces lie. It is no fitting: it has no weight and no body in it, and folds of
   thick fabric look like thin ones
-- What only a `manual()` says is not acted out
+- What only a `manual()` says is not acted out, and a limb that is sewn on by hand is not shown
 
 ## Not rated
 
-- Steps by hand, such as `close()`, stitching a bow onto a stuffed toy, and what `manual()` says
+- Steps by hand, such as `close()`, sewing a limb or a bow onto a stuffed toy, and what `manual()` says
 - Slippery or stretching fabric, and turning at corners inside a tube
 - Lines of quilting that no seam lies under, and layers that hang into the way, such as the lining of a
   skirt

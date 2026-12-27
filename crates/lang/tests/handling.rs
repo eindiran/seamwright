@@ -450,6 +450,98 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             "of 2.0 mm fabric have to be pushed together",
         ),
         (
+            "turning a fleece cushion through a gap of 10 cm",
+            cushion("1.8 * mm", 100.0),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "turning a fleece cushion through a gap of 4 cm",
+            cushion("1.8 * mm", 40.0),
+            2,
+            Difficult,
+            "through 40 mm at seam \"around\"",
+        ),
+        (
+            "turning a fleece cushion through a gap of 1 mm",
+            cushion("1.8 * mm", 1.0),
+            2,
+            Impossible,
+            "a bundle about",
+        ),
+        (
+            "turning a cotton cushion through a gap of 4 cm",
+            cushion("0.25 * mm", 40.0),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "stuffing a small cushion through a gap of 4 cm",
+            cushion("0.25 * mm", 40.0),
+            3,
+            Natural,
+            "",
+        ),
+        (
+            "stuffing a cushion through a gap of 2 cm",
+            cushion("0.25 * mm", 20.0),
+            3,
+            Difficult,
+            "goes through 20 mm",
+        ),
+        (
+            "turning the arm of a fleece toy",
+            arm_in_a_seam("5 * cm", "1.8 * mm"),
+            2,
+            Natural,
+            "",
+        ),
+        (
+            "turning a finger of fleece",
+            arm_in_a_seam("6 * mm", "1.8 * mm"),
+            2,
+            Impossible,
+            "a bundle about 10 mm",
+        ),
+        (
+            "a seam that catches a stuffed arm",
+            arm_in_a_seam("5 * cm", "1.8 * mm"),
+            5,
+            Difficult,
+            "is stuffed, and lies beside the needle",
+        ),
+        (
+            "a body with stuffed arms turned through a wide gap",
+            arm_in_a_seam("5 * cm", "1.8 * mm"),
+            8,
+            Natural,
+            "",
+        ),
+        (
+            "a tube of four narrow pieces, open all around",
+            narrow_ring("6 * mm"),
+            5,
+            Difficult,
+            "through 12 mm",
+        ),
+        (
+            "an eye of felt with a radius of 9 mm",
+            eye("9 * mm"),
+            1,
+            Difficult,
+            "a radius of only 9 mm",
+        ),
+        (
+            "an eye of felt with a radius of 2 mm",
+            eye("2 * mm"),
+            1,
+            Impossible,
+            "a radius of only 2 mm",
+        ),
+        ("a round patch of 8 cm", eye("4 * cm"), 1, Natural, ""),
+        (
             "a hem over the felled seams of heavy jeans",
             tube("42 * cm", "50 * cm", "2 * cm")
                 .replace("0.5 * mm", "0.85 * mm")
@@ -705,6 +797,67 @@ seam("around", [a.left, a.bottom, a.right], [b.right, b.bottom, b.left], allowan
 hem([a.top, b.top], depth = 3 * cm, folds = 2)
 handle = strap("handle", fabric = cloth_, width = 3 * cm, length = 40 * cm, fold = "in_four", ends = "square")
 steps(handle.steps + [sew("around"), work([a.top, b.top]), attach(handle.start, to = a, at = "end"), attach(handle.end, to = b, at = "end"), turn(through = a.top)])
+"#
+    )
+}
+
+/// A square of 20 cm. It is turned in step 2, and stuffed in step 3.
+fn cushion(thickness: &str, gap_mm: f64) -> String {
+    let end = 0.05 + gap_mm / 800.0;
+    format!(
+        r#"{START}
+soft = cloth("soft", {thickness})
+fluff = filling("polyester fiberfill", firmness = "medium")
+front, back = [piece(n, rectangle(n, soft, 20 * cm, 20 * cm)) for n in ["front", "back"]]
+seam("around", [front.bottom, front.right, front.top, front.left], [back.bottom, back.left, back.top, back.right], allowance = 7 * mm, opening = (0.05, {end}))
+steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = fluff), close("around")])
+"#
+    )
+}
+
+/// An arm of 10 cm in the side of a cushion. It is turned in step 2, and stuffed before step 4.
+fn arm_in_a_seam(width: &str, thickness: &str) -> String {
+    format!(
+        r#"{START}
+soft = cloth("soft", {thickness})
+fluff = filling("polyester fiberfill", firmness = "medium")
+share = {width} / (20 * cm)
+arm_a, arm_b = [piece(n, rectangle(n, soft, {width}, 10 * cm)) for n in ["arm_a", "arm_b"]]
+front, back = [piece(n, rectangle(n, soft, 20 * cm, 20 * cm)) for n in ["front", "back"]]
+seam("arm", [arm_a.left, arm_a.bottom, arm_a.right], [arm_b.right, arm_b.bottom, arm_b.left], allowance = 2 * mm if share < 0.1 else 7 * mm)
+seam("low", front.right.part(0, 0.4), back.left.part(0.6, 1), allowance = 7 * mm)
+seam("shoulder", front.right.part(0.4, 0.4 + share), layer(arm_a.top, face = "down"), layer(arm_b.top, face = "up"), back.left.part(0.6 - share, 0.6), allowance = 7 * mm)
+seam("high", front.right.part(0.4 + share, 1), back.left.part(0, 0.6 - share), allowance = 7 * mm)
+seam("rest", [front.top, front.left, front.bottom], [back.top, back.right, back.bottom], allowance = 7 * mm, opening = (0.4, 0.57))
+steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)])
+steps([sew("low"), sew("shoulder"), sew("high"), sew("rest"), turn(through = "rest"), stuff(through = "rest", filling = fluff), close("rest")])
+"#
+    )
+}
+
+/// It is turned in step 5.
+fn narrow_ring(width: &str) -> String {
+    format!(
+        r#"{START}
+a, b, c, d = [piece(n, rectangle(n, canvas, {width}, 20 * cm)) for n in ["a", "b", "c", "d"]]
+for i, (p, q) in enumerate([(a, b), (b, c), (c, d), (d, a)]):
+    seam("side" + str(i), p.right, q.left, allowance = 3 * mm)
+raw([p.top for p in [a, b, c, d]] + [p.bottom for p in [a, b, c, d]])
+steps([sew("side" + str(i)) for i in range(4)] + [turn(through = a.top)])
+"#
+    )
+}
+
+/// It is topstitched onto a flat square in step 1.
+fn eye(radius: &str) -> String {
+    format!(
+        r#"{START}
+face = piece("face", rectangle("face", canvas, 20 * cm, 20 * cm))
+eye = piece("eye", circle("eye", canvas, {radius}))
+around = [eye.ne, eye.nw, eye.sw, eye.se]
+finish(around, "raw", allowance = 0 * mm)
+raw([face.left, face.right, face.bottom, face.top])
+steps([sew_on(eye, onto = face, at = (10 * cm, 10 * cm), edges = around)])
 "#
     )
 }

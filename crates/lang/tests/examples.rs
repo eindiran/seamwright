@@ -197,11 +197,6 @@ fn each_mistake_is_reported_as_itself() {
         ),
         (
             "base_opening = (30 * pct, 70 * pct)",
-            "base_opening = (45 * pct, 55 * pct)",
-            &[Code::SmallOpening],
-        ),
-        (
-            "base_opening = (30 * pct, 70 * pct)",
             "base_opening = (70 * pct, 30 * pct)",
             &[Code::Evaluation],
         ),

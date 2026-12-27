@@ -110,7 +110,7 @@ sees it, so checks and the solver have no rules of their own for either.
 - A seam holds the ends of trims that it catches, each at a fraction of its length. The end gets the
   seam's allowance, and every layer gets the marks. The layers do not have to be split for it
 - A bow is three trims and a step that joins them
-- The weight of stuffing rests on a guess of the volume: 0.6 of a ball with the same surface
+- The weight of stuffing rests on a guess of the volume: 0.6 of a ball with the surface of its form
 - Bought trims, stuffing, binding, and `buy()` make up the shopping list
 
 ## Sizes
@@ -201,10 +201,10 @@ suggested change where one is known.
 | Group | Checks |
 | --- | --- |
 | Structure | Undefined names, open, clockwise, or self-crossing outlines, bad edge runs |
-| Seams | Layer lengths against ease, pieces of one shape that do not lie on each other, corners that seams tear apart, twisted boxes, two seams that turn a piece around against each other, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
+| Seams | Layer lengths against ease, allowances that do not hold, pieces of one shape that do not lie on each other, corners that seams tear apart, twisted boxes, two seams that turn a piece around against each other, an edge that runs on where its partner jumps, edges that follow each other but are not joined, left and right pieces that are not sewn in as mirror images, edges in no seam and without a finish, finishes that a seam covers, edges used twice |
 | Cutting | Edges without length, pieces narrower than their allowance, allowances that overlap, marks outside their panel, pieces wider than the fabric |
 | Straps and stuffing | Straps that hang over a seam, lie in its opening, over a corner, or on each other, or are held at one end only, tunnels that are too narrow or have no way in, elastic that does not hold, straps used before they are made, work stuffed before it is turned or with an open edge |
-| Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out or through a narrow gap, work that ends inside out or in several parts |
+| Order | Seams never sewn or sewn twice, seams that cross a dart or a seam that is not sewn yet, work before its seam, turning with no way out, limbs that a seam catches inside out, work that ends inside out or in several parts |
 | Solver | Limits in the way, conditions that contradict each other, unknowns that nothing decides |
 | Finished size | Requirements |
 | Sizes | Measurements that go up and down, sizes with other pieces or steps, patterns that jump while the measurements grow evenly |
@@ -213,8 +213,8 @@ The order checks play the steps through on a record of what is sewn, closed, joi
 its right sides inside. Two pieces make a pocket when their seams go around more than 135 degrees, or
 more than 100 where both pieces turn the same way, as at the tip of a triangle. Pleats can be folded
 after a seam across them, when every layer has the same ones.
-A piece that every seam holds between two others is a flap, and does not count as an opening. The
-checks do not know whether a seam can still be reached under a presser foot.
+A piece that every seam holds between two others is a flap, and does not count as an opening. What the
+outer layers of a seam only catch is a form of its own (`form_of`), which is turned and stuffed apart.
 
 ## Planned
 
