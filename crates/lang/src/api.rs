@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
 use seamwright_kernel::{
-    DartPlan, DartTip, EdgeShape, PleatPlan, Toward, corner_angles, insert_darts, pleat, unfold,
+    DartPlan, DartTip, EdgeShape, PleatPlan, Toward, corner_angles, insert_darts, pleat, rise_mm,
+    unfold,
 };
 use seamwright_model::{
     Construction, Curve, Dart, Design, Edge, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
@@ -1264,6 +1265,28 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         };
         let number = Number::expect(value, dimension, "the number")? / scale;
         Ok(format!("{number:.*} {unit}", digits.min(9) as usize))
+    }
+
+    /// The height of a curve from (0, 0) to (across, height) that is `length` long. `lean` is how far it
+    /// goes across for each step up at its start and at its end. Its control points are a third of
+    /// the height from the ends.
+    fn rise<'v>(
+        across: Value<'v>,
+        #[starlark(require = named)] length: Value<'v>,
+        #[starlark(require = named)] lean: Pair<'v>,
+        heap: Heap<'v>,
+    ) -> anyhow::Result<Value<'v>> {
+        let across = self::length(across, "the way across")?;
+        let length = self::length(length, "the length of the curve")?;
+        let plain = |value| Number::expect(value, Dimension::NONE, "lean");
+        let lean = [plain(lean.0)?, plain(lean.1)?];
+        let Some(height) = rise_mm(across, length, lean) else {
+            bail!(
+                "a curve of {length:.1} mm cannot go {:.1} mm to the side",
+                across.abs()
+            );
+        };
+        Ok(Number::new(height, Dimension::LENGTH).alloc(heap))
     }
 
     fn sqrt<'v>(value: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {

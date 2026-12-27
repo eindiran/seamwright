@@ -27,6 +27,7 @@ steps in motion, and needs [Blender](https://www.blender.org).
 | [shirt.star](examples/shirt.star) | The same top from built-in blocks, in five sizes |
 | [tote.star](examples/tote.star) | Handles and ties that are caught in a seam |
 | [bunny.star](examples/bunny.star) | A stuffed toy with a bow |
+| [dinosaur.star](examples/dinosaur.star) | Limbs, spikes, eyes, and a belly from built-in blocks |
 | [mask.star](examples/mask.star) | Pleats across two layers, and elastic that is caught in a seam |
 
 Their patterns, reports, and pictures are in [examples](examples/README.md).

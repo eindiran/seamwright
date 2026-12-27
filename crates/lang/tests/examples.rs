@@ -31,6 +31,7 @@ fn the_examples_have_no_problems() {
         "shirt.star",
         "tote.star",
         "bunny.star",
+        "dinosaur.star",
         "mask.star",
         "pencil_case.star",
     ] {

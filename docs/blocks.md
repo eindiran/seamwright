@@ -37,6 +37,18 @@ one. To change more than its arguments allow, save it beside the design and load
 - Hem the piece and sew its own seams first. Sew it on while the panel is a single layer
 - A panel that is cut on a fold is printed whole when only one side has a patch
 
+## Toys
+
+`@blocks/toy.star` has parts of a stuffed animal, and `seamwright examples dinosaur` uses all of them.
+
+- `gusset()` makes a belly or the top of a head that is as long as the edges of the sides, part by part
+- `limbs()` makes a left and a right one that are sewn, turned, and stuffed before the body holds them
+- `points()` makes spikes or teeth, and `eyes()` two patches
+- A curve that has to be as long as an edge needs no `free()`. With `lean = (a, b)`, the numbers of
+  millimeters that it goes to the side for each one up at its ends, `up = rise(across, length = edge.length,
+  lean = lean)` is its height. Its control points are `(a * up / 3, up / 3)` and
+  `(across - b * up / 3, up * 2 / 3)`, seen from its start
+
 ## Writing one
 
 ```python

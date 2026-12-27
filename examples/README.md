@@ -14,6 +14,7 @@ it, the PDF for A4 paper and the SVG from `export`, and the finished work from `
 | [shirt.star](shirt.star)<br>[report](output/shirt/report.txt)<br>[PDF](output/shirt/shirt-a4.pdf)<br>[SVG](output/shirt/shirt.svg) | <img src="output/shirt/pattern.png" alt="The pattern of the shirt" width="280"> | <img src="output/shirt/finished.png" alt="The finished shirt" width="280"> |
 | [tote.star](tote.star)<br>[report](output/tote/report.txt)<br>[PDF](output/tote/tote-a4.pdf)<br>[SVG](output/tote/tote.svg) | <img src="output/tote/pattern.png" alt="The pattern of the tote" width="280"> | <img src="output/tote/finished.png" alt="The finished tote" width="280"> |
 | [bunny.star](bunny.star)<br>[report](output/bunny/report.txt)<br>[PDF](output/bunny/bunny-a4.pdf)<br>[SVG](output/bunny/bunny.svg) | <img src="output/bunny/pattern.png" alt="The pattern of the bunny" width="280"> | <img src="output/bunny/finished.png" alt="The finished bunny" width="280"> |
+| [dinosaur.star](dinosaur.star)<br>[report](output/dinosaur/report.txt)<br>[PDF](output/dinosaur/dinosaur-a4.pdf)<br>[SVG](output/dinosaur/dinosaur.svg) | <img src="output/dinosaur/pattern.png" alt="The pattern of the dinosaur" width="280"> | |
 | [mask.star](mask.star)<br>[report](output/mask/report.txt)<br>[PDF](output/mask/face-mask-a4.pdf)<br>[SVG](output/mask/face-mask.svg) | <img src="output/mask/pattern.png" alt="The pattern of the mask" width="280"> | <img src="output/mask/finished.png" alt="The finished mask" width="280"> |
 
 `make examples` writes everything but the pictures of the finished work again.

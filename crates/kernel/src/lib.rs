@@ -30,7 +30,7 @@ pub use handle::obstacles;
 pub use layout::{FabricNeed, Rows, fabric_needs, rows};
 pub use mouth::{PleatLines, Pressed, pleats, pressed};
 pub use order::{is_folded_late, stuffed_volume_mm3, worked_on};
-pub use outline::{EdgeShape, corner_angles, signed_area};
+pub use outline::{EdgeShape, corner_angles, rise_mm, signed_area};
 pub use path::{
     Bends, LayerLength, SeamEnd, bends, edge_around, edge_names, layer_lengths, run_names,
     seam_ends,

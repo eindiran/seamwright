@@ -17,12 +17,13 @@ pub(crate) const LIBRARY: &str = "@blocks/";
 /// The blocks that make a panel and nothing else.
 pub(crate) const SHAPES: &str = "@blocks/shapes.star";
 
-const BUILT_IN: [(&str, &str); 5] = [
+const BUILT_IN: [(&str, &str); 6] = [
     ("bag.star", include_str!("../blocks/bag.star")),
     ("pocket.star", include_str!("../blocks/pocket.star")),
     ("shapes.star", include_str!("../blocks/shapes.star")),
     ("skirt.star", include_str!("../blocks/skirt.star")),
     ("top.star", include_str!("../blocks/top.star")),
+    ("toy.star", include_str!("../blocks/toy.star")),
 ];
 
 /// The files of the built-in library, with their contents.

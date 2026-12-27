@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use seamwright_kernel::{CutPattern, check, cut_patterns};
+use seamwright_kernel::{CutPattern, check, cut_patterns, layer_lengths};
 use seamwright_lang::{evaluate, library};
 use seamwright_model::{Code, Design, Diagnostic};
 
@@ -93,6 +93,66 @@ fn the_top_blocks_make_the_top() {
     let theirs = design(&example("top.star"));
     let pieces = ["front", "back", "sleeve_left"].map(|p| (p, p));
     assert_same_cut(&ours, &theirs, &pieces);
+}
+
+/// Each part of the belly is as long as the edge that it is sewn to, and nothing was solved for that.
+#[test]
+fn a_gusset_is_as_long_as_the_sides() {
+    let toy = design(&example("dinosaur.star"));
+    assert!(toy.unknowns.is_empty(), "{:?}", toy.unknowns);
+    let mut parts = 0;
+    for (name, seam) in toy
+        .seams
+        .iter()
+        .filter(|(name, _)| name.starts_with("belly_"))
+    {
+        let last = seam.layers.len() - 1;
+        let lengths = layer_lengths(&toy, seam);
+        let length = lengths.iter().find(|l| l.layer == last).expect("a belly");
+        let miss = (length.actual_mm - length.first_mm).abs();
+        assert!(miss < 0.05, "{name} misses by {miss} mm");
+        parts += 1;
+    }
+    assert_eq!(parts, 10);
+}
+
+/// Ends that are not points are edges, and a wrong number of widths is told.
+#[test]
+fn a_gusset_can_have_blunt_ends() {
+    let strip = |widths: &str| {
+        in_folder(
+            &format!(
+                r#"load("@blocks/shapes.star", "rectangle")
+load("@blocks/toy.star", "gusset")
+f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
+side = piece("side", rectangle("side", f, 10 * cm, 30 * cm))
+belly = gusset(f, along = [side.right.part(0, 0.4), side.right.part(0.4, 1)], widths = {widths})
+print(belly.strip.last.length, belly.strip.first.length)
+"#
+            ),
+            &[],
+        )
+    };
+    let blunt = strip("[4 * cm, 8 * cm, 6 * cm]").expect("it runs");
+    // It leans outward and back in, so it is a little less high than the 300 mm of its sides.
+    let height = blunt.panels["strip"].points["side_2_r"].y_mm;
+    assert!((290.0..300.0).contains(&height), "{height}");
+    assert!(
+        strip("[0 * cm, 8 * cm, 6 * cm]").is_err(),
+        "a point is no edge"
+    );
+    let wrong = strip("[4 * cm, 8 * cm]").expect_err("a width is missing");
+    assert!(
+        wrong.message.contains("needs 3 widths, and has 2"),
+        "{}",
+        wrong.message
+    );
+    let wide = strip("[4 * cm, 60 * cm, 6 * cm]").expect_err("too wide");
+    assert!(
+        wide.message.contains("cannot go 280.0 mm to the side"),
+        "{}",
+        wide.message
+    );
 }
 
 /// Every built-in file says what it is for, and every function that a design can call says what it

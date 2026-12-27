@@ -8,6 +8,33 @@ const FLATTEN_TOLERANCE_MM: f64 = 0.02;
 /// Points closer than this are one point. Rounding decides which way a shorter line runs.
 const SAME_POINT_MM: f64 = 1e-4;
 
+/// How far up a curve gets that is `length_mm` long and goes `across_mm` to the side on its way. `lean`
+/// says how far it goes to the side for each step up, at its two ends. Its control points are a third of
+/// the height from there. `None` when the curve is too short for the way across.
+#[must_use]
+pub fn rise_mm(across_mm: f64, length_mm: f64, lean: [f64; 2]) -> Option<f64> {
+    if length_mm <= across_mm.abs() {
+        return None;
+    }
+    let length = |up: f64| {
+        let step = |lean: f64| Vec2::new(lean, 1.0) * (up / 3.0);
+        let end = Point::new(across_mm, up);
+        let first = Point::ZERO + step(lean[0]);
+        CubicBez::new(Point::ZERO, first, end - step(lean[1]), end).arclen(1e-7)
+    };
+    // A curve never rises by more than its length.
+    let (mut low, mut high) = (0.0, length_mm);
+    while high - low > 1e-9 * length_mm {
+        let middle = f64::midpoint(low, high);
+        if length(middle) < length_mm {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Some(high)
+}
+
 /// One edge, flattened to a polyline from its `from` point to its `to` point.
 #[derive(Debug, Clone)]
 pub struct EdgeShape {
