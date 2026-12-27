@@ -246,6 +246,29 @@ def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
     assert last[held][:, 2].max() > last[body][:, 2].max()
 
 
+def test_a_step_whose_cloth_has_no_place_is_undone_and_reported() -> None:
+    """
+    Its pictures would be blank. The steps around it are still shown.
+    """
+    pieces = [_ring([(0.0, 0.0), (90.0, 0.0), (90.0, 90.0), (0.0, 90.0)], "mat")]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": {}, "trims": {}, "bows": {}, "on_top": []}
+    steps = [{"operation": {"type": kind}, "lies": None} for kind in ("manual", "spoil", "manual")]
+    work = Work({**scene, "steps": steps})
+    played = Steps(work)
+
+    def spoil(_operation: dict) -> None:
+        played.snap()
+        work.at[0] = np.nan
+        played.snap()
+
+    vars(played)["_spoil"] = spoil
+    played.play()
+    assert played.missed[0] == (1, "the cloth flew apart")
+    assert [step for step, _ in played.missed] == [1, 2, -1]
+    assert all(np.isfinite(frame.at).all() for frame in played.frames)
+    assert sorted(played.pictures) == [-1, 0, 1, 2]
+
+
 def test_neighbors_share_a_side() -> None:
     """
     Two triangles of a square are neighbors once.

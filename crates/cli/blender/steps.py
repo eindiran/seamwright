@@ -55,18 +55,10 @@ class Steps(Bodies):
             self.step = i
             operation = step["operation"]
             act: Callable[[dict], None] = getattr(self, "_" + operation["type"], self._manual)
-            try:
-                act(operation)
-            except (
-                ArithmeticError,
-                LookupError,
-                StopIteration,
-                ValueError,
-                np.linalg.LinAlgError,
-            ) as error:
+            wrong = self._attempt(lambda act=act, operation=operation: act(operation))
+            if wrong:
                 # One step that cannot be shown does not spoil the others.
-                self.missed.append((i, f"{type(error).__name__}: {error}"))
-                self.glow = []
+                self.missed.append((i, wrong))
                 failed = i if failed is None else failed
             else:
                 doubt = self.doubt()
@@ -78,15 +70,49 @@ class Steps(Bodies):
                 self.shown = [0]
             self.wait(10)
             self.pictures.setdefault(i, len(self.frames) - 1)
+        wrong = self._attempt(self._show_finished)
+        self.pictures.setdefault(FINISHED, len(self.frames) - 1)
+        doubt = wrong or self._doubt_of_finished()
+        doubt = doubt or (failed is not None and "a step could not be drawn")
+        if doubt:
+            self.missed.append((FINISHED, doubt))
+
+    def _show_finished(self) -> None:
         self._close_zips()
         body = self.body_shown()
         if body:
             self.step = FINISHED
             self.show(body)
         self.go_around(96)
-        doubt = self._doubt_of_finished() or (failed is not None and "a step could not be drawn")
-        if doubt:
-            self.missed.append((FINISHED, doubt))
+
+    def _attempt(self, act: Callable[[], None]) -> str | None:
+        """
+        Show something, and say why that did not work. Where the cloth has no place any more, the
+        work goes back to where it was before, and the frames without it are dropped.
+        """
+        before, count, wrong = self.work.at.copy(), len(self.frames), None
+        try:
+            act()
+        except (
+            ArithmeticError,
+            LookupError,
+            StopIteration,
+            ValueError,
+            np.linalg.LinAlgError,
+        ) as error:
+            wrong = f"{type(error).__name__}: {error}"
+            self.glow = []
+        if not np.isfinite(self.work.at).all():
+            wrong = wrong or "the cloth flew apart"
+            self.work.at = before
+        is_whole = [bool(np.isfinite(frame.at).all()) for frame in self.frames[count:]]
+        if not all(is_whole):
+            wrong = wrong or "the cloth flew apart"
+            del self.frames[count + is_whole.index(False) :]
+            last = len(self.frames)
+            self.pictures = {step: at for step, at in self.pictures.items() if at < last}
+            self.views = {}
+        return wrong
 
     def _doubt_of_finished(self) -> str | None:
         """

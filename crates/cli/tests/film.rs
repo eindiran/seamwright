@@ -104,7 +104,7 @@ fn the_scripts_place_pieces_as_they_should() {
             "3",
             "--python",
         ])
-        .arg(tests)
+        .arg(&tests)
         .output()
         .expect("Blender starts");
     let said = String::from_utf8_lossy(&out.stdout);
@@ -113,7 +113,9 @@ fn the_scripts_place_pieces_as_they_should() {
         "{said}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(said.matches("passed test_").count(), 10, "{said}");
+    let written = std::fs::read_to_string(&tests).expect("the tests can be read");
+    let count = written.matches("\ndef test_").count();
+    assert_eq!(said.matches("passed test_").count(), count, "{said}");
 }
 
 /// A program in the place of Blender that writes empty pictures of the steps up to a number.
