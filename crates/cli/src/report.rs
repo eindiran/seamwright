@@ -9,16 +9,19 @@ use serde::Serialize;
 
 use crate::cover::slashes;
 use crate::describe::instructions;
-use crate::lists::{cutting_list, fabric_list, shopping_list};
+use crate::lists::{cutting_list, fabric_list};
 use crate::merge::words;
 use crate::range::{SizeRange, Sized};
 use crate::repeat::{Repeat, repeats};
+use crate::shopping::shopping_list;
 
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub schema: u32,
     pub design: String,
     /// False when there is an error. Warnings do not stop an export.
+    /// How many of the finished product are made.
+    pub make: usize,
     pub ok: bool,
     pub diagnostics: Vec<Diagnostic>,
     /// The results of each size, from small to large. Empty for a design without sizes.
@@ -38,6 +41,7 @@ pub struct Report {
     pub fabric_list: Vec<String>,
     /// What to buy besides the fabric.
     pub shopping_list: Vec<String>,
+    /// How to sew one of what is made. The lists before are for all of them.
     pub instructions: Vec<String>,
     /// The instructions that say again what others have said.
     #[serde(skip)]
@@ -285,6 +289,7 @@ impl Report {
         Self {
             schema: SCHEMA,
             design: base.design.name.clone(),
+            make: base.design.make,
             ok: !has_error(&diagnostics),
             sizes,
             requirements: results(&base.design.requirements),
@@ -292,8 +297,8 @@ impl Report {
             unknowns: base.design.unknowns.clone(),
             assumptions: range.list(|s| assumptions(&s.design)),
             cutting_list: range.list(|s| cutting_list(&s.patterns)),
-            fabric_list: range.list(|s| fabric_list(&s.design, &s.patterns)),
-            shopping_list: drawn(&|s| shopping_list(&s.design)),
+            fabric_list: range.list(|s| fabric_list(&[(&s.design, &s.patterns)])),
+            shopping_list: drawn(&|s| shopping_list(&[&s.design])),
             instructions: drawn(&|s| instructions(&s.design)),
             repeats: repeats(range),
             handling,
@@ -309,6 +314,7 @@ impl Report {
         Self {
             schema: SCHEMA,
             design: design.to_owned(),
+            make: 1,
             ok: false,
             diagnostics: vec![diagnostic],
             sizes: Vec::new(),

@@ -88,6 +88,18 @@ impl Kind {
     }
 }
 
+fn one() -> usize {
+    1
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_one(count: &usize) -> bool {
+    *count == 1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Design {
     pub schema: u32,
@@ -95,6 +107,9 @@ pub struct Design {
     /// The youngest child that a toy is for, in years. `None` for a design that is no toy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_age_years: Option<f64>,
+    /// How many of the finished product are made. The steps are for one of them.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub make: usize,
     /// The edges that are on top of the finished work, for its pictures.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_top: Vec<EdgeName>,
@@ -127,6 +142,7 @@ impl Default for Design {
             schema: SCHEMA,
             name: String::new(),
             for_age_years: None,
+            make: 1,
             on_top: Vec::new(),
             sizes: None,
             inputs: BTreeMap::new(),

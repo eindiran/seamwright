@@ -8,7 +8,7 @@ use rmcp::schemars::JsonSchema;
 use seamwright_model::{Diagnostic, Ease, Severity};
 use serde::Deserialize;
 
-use crate::repeat::Repeat;
+use crate::describe::sew_heading;
 use crate::report::{Handling, Report, SizeResult};
 
 /// More findings than this are only counted. Most of them follow from the first ones.
@@ -53,9 +53,10 @@ fn write_list(f: &mut fmt::Formatter<'_>, title: &str, lines: &[String]) -> fmt:
     Ok(())
 }
 
-fn write_steps(f: &mut fmt::Formatter<'_>, steps: &[String], repeats: &[Repeat]) -> fmt::Result {
+fn write_steps(f: &mut fmt::Formatter<'_>, report: &Report) -> fmt::Result {
+    let (steps, repeats) = (&report.instructions, &report.repeats);
     if !steps.is_empty() {
-        writeln!(f, "Sew:")?;
+        writeln!(f, "{}:", sew_heading(report.make))?;
     }
     for (i, step) in steps.iter().enumerate() {
         match repeats.iter().find(|r| r.steps.contains(&i)) {
@@ -110,7 +111,7 @@ impl fmt::Display for Answer<'_> {
             for (title, lines) in lists {
                 write_list(f, title, lines)?;
             }
-            write_steps(f, &report.instructions, &report.repeats)?;
+            write_steps(f, report)?;
         }
         if report.ok || has_lists {
             report.write_difficult(f)?;

@@ -89,6 +89,15 @@ fn fold_pleat(design: &Design, name: &str, letter: &str, seam: &Seam, is_late: b
     )
 }
 
+/// The heading of the steps, which are for one product.
+pub(crate) fn sew_heading(make: usize) -> String {
+    match make {
+        1 => "Sew".to_owned(),
+        2 => "Sew both, each like this".to_owned(),
+        n => format!("Sew all {n}, each like this"),
+    }
+}
+
 /// What a seam is called to a person: its title, or its name.
 pub(crate) fn told<'a>(design: &'a Design, seam: &'a str) -> &'a str {
     let title = design.seams.get(seam).and_then(|s| s.title.as_deref());

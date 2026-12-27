@@ -1,5 +1,7 @@
 //! The pages before the patterns: how to print, an overview, what to cut, and how to sew it.
 
+use std::collections::BTreeMap;
+
 use kurbo::{Point, Vec2};
 use seamwright_kernel::rows;
 
@@ -7,12 +9,13 @@ use crate::cutting;
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
 use crate::guide;
 use crate::ink::Sides;
-use crate::lists::{cutting_list, fabric_list, shopping_list};
+use crate::lists::{cutting_list, fabric_list};
 use crate::pdf::{Paper, Plan};
-use crate::range::{Nest, SizeRange};
+use crate::range::{Nest, SizeRange, Sized};
 use crate::report::Handling;
 use crate::report::assumptions;
 use crate::sheet::{colors, legend, text_height};
+use crate::shopping::shopping_list;
 use crate::style::{Role, TitleLine};
 
 /// The side of the square that shows whether the printer kept the scale.
@@ -287,9 +290,9 @@ pub(crate) fn pages(
         text.section("Sizes", &sizes, false);
         let cut = range.list(|s| cutting_list(&s.patterns));
         text.section("Cut", &cut, false);
-        let fabric = range.list(|s| fabric_list(&s.design, &s.patterns));
+        let fabric = range.list(|s| fabric_list(&[(&s.design, &s.patterns)]));
         text.section("Fabric", &fabric, false);
-        let buy = range.list(|s| shopping_list(&s.design));
+        let buy = range.list(|s| shopping_list(&[&s.design]));
         text.section("Buy, besides the fabric", &buy, false);
         let assumed = range.list(|s| assumptions(&s.design));
         text.section("Assumed, and not confirmed by anyone", &assumed, false);
@@ -304,15 +307,49 @@ pub(crate) fn pages(
     } else {
         usual
     });
+    let sides = sides(nests, &[range.base()], colored);
+    pages.extend(cutting::pages(&[range.base()], look, &sides, size));
+    pages.extend(guide::pages(range, look, &sides, handling, size));
+    for page in &mut pages {
+        (page.width_mm, page.height_mm) = paper.size_mm();
+    }
+    pages
+}
+
+/// The colors of both sides of each fabric.
+fn sides(nests: &[Nest], designs: &[&Sized], colored: &Look) -> BTreeMap<String, Sides> {
     let sides = colors(nests, &colored.style).into_iter();
     let sides = sides.map(|(name, color)| {
-        let fabric = range.base().design.materials.get(&name);
-        let own = fabric.and_then(|m| m.color).filter(|_| color.0.is_some());
+        let mut fabrics = designs.iter().filter_map(|s| s.design.materials.get(&name));
+        let own = fabrics.find_map(|m| m.color).filter(|_| color.0.is_some());
         (name, own.map_or_else(|| Sides::new(color), Sides::of))
     });
-    let sides = sides.collect();
-    pages.extend(cutting::pages(range, look, &sides, size));
-    pages.extend(guide::pages(range, look, &sides, handling, size));
+    sides.collect()
+}
+
+/// What to buy for some designs together, and how to cut it.
+pub(crate) fn shared_pages(
+    lists: &[(&str, Vec<String>)],
+    nests: &[Nest],
+    designs: &[&Sized],
+    [look, colored]: [&Look; 2],
+    paper: Paper,
+) -> Vec<Drawing> {
+    let size = Vec2::from(paper.size_mm());
+    let mut text = Text {
+        look,
+        size,
+        page: Drawing::default(),
+        y: size.y - MARGIN_MM,
+        done: Vec::new(),
+    };
+    for (title, lines) in lists {
+        text.section(title, lines, false);
+    }
+    text.turn_page();
+    let mut pages = text.done;
+    let sides = sides(nests, designs, colored);
+    pages.extend(cutting::pages(designs, look, &sides, size));
     for page in &mut pages {
         (page.width_mm, page.height_mm) = paper.size_mm();
     }

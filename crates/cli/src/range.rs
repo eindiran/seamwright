@@ -63,11 +63,13 @@ impl SizeRange {
     /// The design's name, with its sizes.
     #[must_use]
     pub fn title(&self) -> String {
-        let name = &self.base().design.name;
-        match sizes_text(self.sizes.iter().filter_map(|s| s.size.as_ref())) {
-            None => name.clone(),
-            Some(sizes) => format!("{name}, {sizes}"),
-        }
+        let design = &self.base().design;
+        let sizes = sizes_text(self.sizes.iter().filter_map(|s| s.size.as_ref()));
+        let make = (design.make > 1).then(|| format!("make {}", design.make));
+        let parts = std::iter::once(design.name.clone())
+            .chain(sizes)
+            .chain(make);
+        parts.collect::<Vec<_>>().join(", ")
     }
 
     /// A list of every size as one.

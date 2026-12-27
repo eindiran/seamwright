@@ -180,8 +180,7 @@ Each edge that is not raw needs a `work()` step. Interfacing and loose batting a
 ```python
 steps([
     stack([back, batting, front], note = "quilt in lines 3 cm apart"),
-    sew("side"), sew("base"),
-    turn(through = "base"),              # or an edge that is still open
+    sew("side"), sew("base"), turn(through = "base"),    # or through an edge that is still open
     close("base"),                       # or insert_zip("base"). With a lining, see `guide trims`
     work([front.top, back.top]),         # sews the hem or finish of edges in one go
     press("side", note = "toward the back"), topstitch("side"),
@@ -193,11 +192,12 @@ steps([
 ```
 
 `stack()` lists the lowest layer first. Batting that no seam holds has the finished size, and goes
-against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`.
-`at` is where (0, 0) of the patch's panel lies on the other panel as it is drawn, or a mark there:
-`at = "pocket"`. A seam comes after the seams that it crosses. Work that is sewn right sides together
-has to be turned. A limb, collar, or flap between two other layers is not turned with them: `turn()`
-it before that seam. Everything has to end as one thing: one file is one product.
+against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`. `at` is
+where (0, 0) of the patch's panel lies on the other panel as it is drawn, or the name of a mark there. A
+seam comes after the seams that it crosses. Work that is sewn right sides together has to be turned. A
+limb, collar, or flap between two other layers is not turned with them: `turn()` it before that seam.
+Everything has to end as one thing. `design("cover", make = 2)` is for two of it, and `seamwright shop
+a.star b.star` adds up what several products need.
 
 ## Requirements
 

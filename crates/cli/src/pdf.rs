@@ -196,6 +196,15 @@ struct Page {
     layers: Vec<(Vec<Mark>, Vec2, Option<Rect>)>,
 }
 
+impl From<Drawing> for Page {
+    fn from(page: Drawing) -> Self {
+        Self {
+            size: Vec2::new(page.width_mm, page.height_mm),
+            layers: vec![(page.marks, Vec2::ZERO, None)],
+        }
+    }
+}
+
 /// The pages of a pattern, in rows from the top, as they lie on the table.
 fn tiles(name: &str, drawn: &Drawing, plan: &Plan, look: &Look) -> Vec<Page> {
     let margin = Vec2::new(MARGIN_MM, MARGIN_MM);
@@ -522,18 +531,34 @@ pub fn pdf(
     let looks = [&on_paper, look];
     let cover =
         cover::pages(range, nests, looks, (&plans, sheets.len()), paper, handling).into_iter();
-    let cover = cover.map(|page| Page {
-        size: Vec2::new(page.width_mm, page.height_mm),
-        layers: vec![(page.marks, Vec2::ZERO, None)],
-    });
-    let mut pages: Vec<Page> = cover.collect();
+    let mut pages: Vec<Page> = cover.map(Page::from).collect();
     pages.extend(sheets);
+    bound(pages, &title, &on_paper, look)
+}
+
+/// A PDF of finished pages.
+pub(crate) fn plain_pdf(pages: Vec<Drawing>, title: &str, look: &Look) -> anyhow::Result<Vec<u8>> {
+    bound(
+        pages.into_iter().map(Page::from).collect(),
+        title,
+        look,
+        look,
+    )
+}
+
+/// Numbers the pages, and writes them with the fonts of a look.
+fn bound(
+    mut pages: Vec<Page>,
+    title: &str,
+    on_paper: &Look,
+    look: &Look,
+) -> anyhow::Result<Vec<u8>> {
     let count = pages.len();
     for (i, page) in pages.iter_mut().enumerate() {
         let mut footer = Drawing::default();
         let at = Point::new(page.size.x - MARGIN_MM, MARGIN_MM - 5.0);
         let text = format!("{title}, page {} of {count}", i + 1);
-        footer.text(&on_paper, Role::Note, at, Anchor::End, 0.0, &text);
+        footer.text(on_paper, Role::Note, at, Anchor::End, 0.0, &text);
         page.layers.push((footer.marks, Vec2::ZERO, None));
     }
 

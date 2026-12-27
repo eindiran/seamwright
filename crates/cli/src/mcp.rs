@@ -26,8 +26,9 @@ use tokio::sync::Mutex;
 
 use crate::job::write;
 use crate::{
-    Answer, Brief, Checked, Film, Job, Lists, Made, Memory, Page, PaperSize, Progress, Watch,
-    blocks, built_in, built_in_machine, built_in_machine_names, built_in_names, examples, guide,
+    Answer, Brief, Checked, Film, Job, Lists, Made, Memory, Page, PaperSize, Progress, Shop, Sizes,
+    Watch, blocks, built_in, built_in_machine, built_in_machine_names, built_in_names, examples,
+    guide,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -42,7 +43,7 @@ errors it lists the steps: read whether they can be done in that order.
 3. render_design and look at the picture: a design without errors can still have the wrong shape.
 4. film_design shows the work after each step, and the finished product. Look at finished.png and at \
 the steps that turn, close, or stuff the work.
-5. export_design writes the patterns for a printer.
+5. export_design writes the patterns for a printer. shop_for_designs adds up what several designs need.
 
 Where the guide names a command such as `seamwright check`, use the tool. Every path is absolute. \
 Put the assumptions of a check to the user: they are numbers that you chose. \
@@ -117,7 +118,7 @@ macro_rules! design_request {
 
         impl $name {
             fn check(&self, memory: &Memory) -> anyhow::Result<Arc<Checked>> {
-                check(&self.file, &self.sizes, &self.machine, memory)
+                check(&self.file, self.sizes.clone().into(), &self.machine, memory)
             }
         }
     };
@@ -166,6 +167,24 @@ design_request!(FilmRequest {
     film: bool,
 });
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ShopRequest {
+    /// Absolute paths of the design files. design(..., make = 2) in a file says how many are made.
+    files: Vec<PathBuf>,
+    /// The size of those that have sizes. The base size otherwise.
+    size: Option<String>,
+    /// Absolute path of a directory to write a PDF with the lists and the cutting layout to.
+    output_dir: Option<PathBuf>,
+    /// studio, mono, blueprint, or the absolute path of a style file.
+    #[serde(default = "studio")]
+    style: String,
+    /// The paper of the PDF.
+    #[serde(default)]
+    paper: PaperSize,
+}
+
 fn home() -> String {
     "home".to_owned()
 }
@@ -200,7 +219,7 @@ fn known_or_absolute(name_or_file: &str, known: &[&str]) -> anyhow::Result<()> {
 
 fn check(
     file: &Path,
-    sizes: &[String],
+    sizes: Sizes,
     machine: &str,
     memory: &Memory,
 ) -> anyhow::Result<Arc<Checked>> {
@@ -208,7 +227,7 @@ fn check(
     known_or_absolute(machine, &built_in_machine_names())?;
     let job = Job {
         file: file.to_owned(),
-        sizes: sizes.to_owned(),
+        sizes,
         machine: machine.to_owned(),
     };
     memory.check(&job)
@@ -456,6 +475,51 @@ impl Server {
             let files = files.collect::<Vec<_>>().join("\n");
             let said = findings(&checked, &notes, &request.file);
             Ok(text(format!("{said}\n{files}")))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add up what several designs without errors need, such as the covers of one bed: how much of each fabric when their pieces share it, what else to buy, and all pieces to cut. With output_dir it also writes a PDF with these lists and one cutting layout for each fabric. The patterns and steps of each design come from export_design.",
+        annotations(
+            title = "Shop for several designs",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn shop_for_designs(&self, request: Parameters<ShopRequest>) -> CallToolResult {
+        let request = request.0;
+        let memory = Arc::clone(&self.memory);
+        work(move || {
+            ensure!(
+                !request.files.is_empty(),
+                "files needs at least one design file"
+            );
+            known_or_absolute(&request.style, &built_in_names())?;
+            if let Some(output) = &request.output_dir {
+                absolute(output)?;
+            }
+            let mut checked = Vec::new();
+            for file in &request.files {
+                let one = check(file, Sizes::One(request.size.clone()), "home", &memory)?;
+                if !one.report.ok {
+                    return Ok(has_errors(&one, file));
+                }
+                checked.push(one);
+            }
+            let all: Vec<&Checked> = checked.iter().map(|c| &**c).collect();
+            let shop = Shop::new(&all)?.context("a design has errors")?;
+            let mut said = shop.to_string();
+            if let Some(output) = &request.output_dir {
+                let Made { result, notes } = shop.export(&request.style, request.paper, output)?;
+                for note in notes {
+                    said = format!("{said}\nnote: {note}");
+                }
+                said = format!("{said}\nwrote {}", result.display());
+            }
+            Ok(text(said))
         })
         .await
     }

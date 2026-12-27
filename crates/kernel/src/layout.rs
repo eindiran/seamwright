@@ -85,7 +85,9 @@ fn in_order(sizes: &[Vec2], order: &[usize], width: f64, gap: f64) -> Rows {
 /// One piece on the fabric.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lain {
-    /// The place of its pattern in the list of patterns.
+    /// The place of its design in the list of designs.
+    pub design: usize,
+    /// The place of its pattern in the list of patterns of that design.
     pub pattern: usize,
     pub is_turned_over: bool,
     /// Its cut line, unfolded. The fabric starts at (0, 0), x runs across it, and y along it.
@@ -106,13 +108,16 @@ pub struct FabricLayout {
     pub pieces: Vec<Lain>,
 }
 
-/// A layout for every material whose width is known. A tighter one may take less.
+/// A layout for every material whose width is known, for all that is made of some designs with their
+/// patterns. A tighter one may take less. A material has to be the same in all designs that have it.
 #[must_use]
-pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLayout> {
+pub fn fabric_layouts(designs: &[(&Design, &[CutPattern])]) -> Vec<FabricLayout> {
     /// Between pieces, for the scissors.
     const GAP_MM: f64 = 5.0;
     let mut shapes: BTreeMap<&str, Vec<Shape>> = BTreeMap::new();
-    for (i, pattern) in patterns.iter().enumerate() {
+    let patterns = designs.iter().enumerate();
+    let patterns = patterns.flat_map(|(d, (_, all))| all.iter().enumerate().map(move |p| (d, p)));
+    for (d, (i, pattern)) in patterns {
         for is_turned_over in [false, true] {
             let turned = pattern.mirrored;
             let count = if is_turned_over {
@@ -124,7 +129,7 @@ pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLay
                 continue;
             }
             let shape = Shape::new(pattern, is_turned_over);
-            let pieces = std::iter::repeat_n((i, is_turned_over), count);
+            let pieces = std::iter::repeat_n((d, i, is_turned_over), count * pattern.make);
             let all = shapes.entry(&pattern.material).or_default();
             // Strips on the bias lie close together also when each has a pattern of its own.
             match all.iter_mut().find(|known| known.is_alike(&shape)) {
@@ -137,7 +142,7 @@ pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLay
         }
     }
     let layout = |(name, shapes): (&str, Vec<Shape>)| {
-        let material = &design.materials[name];
+        let material = designs.iter().find_map(|(d, _)| d.materials.get(name))?;
         let width_mm = material.usable_width_mm.as_ref()?.value;
         let shrinkage = material
             .shrinkage
@@ -158,8 +163,9 @@ pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLay
         for ((shape, inside, size), corner) in boxes.iter().zip(&rows.corners) {
             let low = Vec2::new(corner.x, length - corner.y - size.y);
             let mut by = low;
-            for (pattern, is_turned_over) in *inside {
+            for (design, pattern, is_turned_over) in *inside {
                 pieces.push(Lain {
+                    design: *design,
                     pattern: *pattern,
                     is_turned_over: *is_turned_over,
                     cut_line: shape.cut_line.iter().map(|p| *p + by).collect(),
@@ -178,10 +184,12 @@ pub fn fabric_layouts(design: &Design, patterns: &[CutPattern]) -> Vec<FabricLay
     shapes.into_iter().filter_map(layout).collect()
 }
 
+/// The design and the pattern of a piece, and whether it is turned over.
+type Cut = (usize, usize, bool);
+
 /// Pieces with the same outline that lie the same way.
 struct Shape {
-    /// The pattern of each, and whether it is turned over.
-    pieces: Vec<(usize, bool)>,
+    pieces: Vec<Cut>,
     /// Unfolded, with its lowest corner at (0, 0).
     cut_line: Vec<Point>,
     size: Vec2,
@@ -225,7 +233,7 @@ impl Shape {
 
     /// The boxes that the pieces take when they are moved as close together as possible, with those that
     /// are in each.
-    fn side_by_side(&self, width: f64, gap: f64) -> Vec<(&[(usize, bool)], Vec2)> {
+    fn side_by_side(&self, width: f64, gap: f64) -> Vec<(&[Cut], Vec2)> {
         let step = self.next_mm + gap;
         let is_slanted = self.next_mm < 0.8 * self.size.x;
         let in_one = if is_slanted {

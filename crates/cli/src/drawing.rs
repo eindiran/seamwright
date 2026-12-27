@@ -834,15 +834,27 @@ impl Card {
 fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
     let pattern = nest.base();
     let wanted = &style.lines;
-    let count = pattern.pieces.len();
+    let (count, make) = (pattern.pieces.len(), pattern.make);
+    let all = count * make;
+    let each = if make > 1 {
+        format!(" ({count} for each)")
+    } else {
+        String::new()
+    };
     let cut = match pattern.mirrored {
         // Unfolded, a piece is the same turned over.
-        _ if pattern.fold.is_some() => format!("Cut {count} on the fold from {}", pattern.material),
-        0 => format!("Cut {count} from {}", pattern.material),
-        m if m == count => format!("Cut {count} from {}, pattern turned over", pattern.material),
+        _ if pattern.fold.is_some() => {
+            format!("Cut {all} on the fold from {}{each}", pattern.material)
+        }
+        0 => format!("Cut {all} from {}{each}", pattern.material),
+        m if m == count => format!(
+            "Cut {all} from {}{each}, pattern turned over",
+            pattern.material
+        ),
         m => format!(
-            "Cut {} as drawn and {m} turned over, from {}",
-            count - m,
+            "Cut {} as drawn and {} turned over, from {}{each}",
+            (count - m) * make,
+            m * make,
             pattern.material
         ),
     };

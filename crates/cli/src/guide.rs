@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use kurbo::{Point, Vec2};
 use seamwright_model::Ease;
 
-use crate::describe::{capitalized, instructions};
+use crate::describe::{capitalized, instructions, sew_heading};
 use crate::drawing::{Anchor, Drawing, LINE, Look};
 use crate::figure::Figures;
 use crate::ink::{Sides, ZIP};
@@ -199,7 +199,14 @@ pub(crate) fn pages(
     let mut page = Drawing::default();
     let mut y = size.y - MARGIN_MM - look.capital(Role::Title);
     let title = Point::new(MARGIN_MM, y);
-    page.text(look, Role::Title, title, Anchor::Start, 0.0, "Sew");
+    page.text(
+        look,
+        Role::Title,
+        title,
+        Anchor::Start,
+        0.0,
+        &sew_heading(design.make),
+    );
     let width = size.x - 2.0 * MARGIN_MM;
     let key = key(look, colors, !design.zippers.is_empty(), width);
     y -= key.height_mm + 3.5;

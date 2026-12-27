@@ -457,7 +457,7 @@ for i in range(4):
     finish([p.low, p.end, p.high, p.start], "raw", allowance = 0 * mm)
 "#;
     let design = evaluate("test.star", &(START.to_owned() + strips)).expect("the design runs");
-    let needs = fabric_layouts(&design, &cut_patterns(&design));
+    let needs = fabric_layouts(&[(&design, &cut_patterns(&design))]);
     // One row of 63 cm. Squares would take two.
     assert!((needs[0].length_mm - 630.0).abs() < 1.0, "{needs:?}");
 }

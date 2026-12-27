@@ -23,12 +23,32 @@ const MOST_CHARACTERS: usize = 500;
 /// Only so many checks are remembered.
 const REMEMBERED: usize = 4;
 
+/// Which sizes of a design to look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sizes {
+    All,
+    /// A design without sizes has none of these.
+    These(Vec<String>),
+    /// One size, or the base size. A design without sizes is taken as it is.
+    One(Option<String>),
+}
+
+impl From<Vec<String>> for Sizes {
+    /// No size stands for all of them.
+    fn from(names: Vec<String>) -> Self {
+        if names.is_empty() {
+            Self::All
+        } else {
+            Self::These(names)
+        }
+    }
+}
+
 /// A design file, and how to look at it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub file: PathBuf,
-    /// The sizes to use. All of them when it is empty.
-    pub sizes: Vec<String>,
+    pub sizes: Sizes,
     /// The name of a built-in sewing machine, or a file.
     pub machine: String,
 }
@@ -62,6 +82,16 @@ pub enum PaperSize {
     Letter,
 }
 
+impl PaperSize {
+    /// The paper, and how a file name says it.
+    pub(crate) fn named(self) -> (Paper, &'static str) {
+        match self {
+            Self::A4 => (Paper::A4, "a4"),
+            Self::Letter => (Paper::Letter, "letter"),
+        }
+    }
+}
+
 impl Job {
     /// Runs the design file in the sizes that were asked for, and checks it.
     pub fn check(&self) -> anyhow::Result<Checked> {
@@ -81,7 +111,7 @@ impl Job {
             printed,
             range,
             machine,
-            has_some_sizes: !self.sizes.is_empty(),
+            has_some_sizes: matches!(self.sizes, Sizes::These(_)),
         };
         let base = match design {
             Ok(base) => base,
@@ -91,8 +121,11 @@ impl Job {
             }
         };
         let Some(table) = base.sizes.clone() else {
-            if let Some(size) = self.sizes.first() {
-                bail!("there is no size \"{size}\": the design has no sizes()");
+            if let Sizes::These(sizes) = &self.sizes {
+                bail!(
+                    "there is no size \"{}\": the design has no sizes()",
+                    sizes.join(", ")
+                );
             }
             let range = SizeRange {
                 sizes: vec![Sized::new(base)],
@@ -112,13 +145,11 @@ impl Job {
                 )
             })
         };
-        let wanted: Vec<usize> = if self.sizes.is_empty() {
-            (0..table.names.len()).collect()
-        } else {
-            self.sizes
-                .iter()
-                .map(place)
-                .collect::<anyhow::Result<_>>()?
+        let wanted: Vec<usize> = match &self.sizes {
+            Sizes::All => (0..table.names.len()).collect(),
+            Sizes::These(sizes) => sizes.iter().map(place).collect::<anyhow::Result<_>>()?,
+            Sizes::One(Some(size)) => vec![place(size)?],
+            Sizes::One(None) => vec![table.base],
         };
         let mut runs = evaluate_sizes(&name, &source, &base, &wanted);
         if wanted.contains(&table.base) {
@@ -207,7 +238,7 @@ impl Checked {
             return Ok(None);
         };
         let nests = range.nests()?;
-        let (look, notes) = load_look(style, &nests, &range.base().design)?;
+        let (look, notes) = load_look(style, &nests, &[&range.base().design])?;
         let drawing = picture(&range.title(), &nests, &look, pixels);
         let result = png(&drawing, &look, pixels)?;
         Ok(Some(Made { result, notes }))
@@ -225,16 +256,13 @@ impl Checked {
             return Ok(None);
         };
         let nests = range.nests()?;
-        let (look, notes) = load_look(style, &nests, &range.base().design)?;
+        let (look, notes) = load_look(style, &nests, &[&range.base().design])?;
         std::fs::create_dir_all(output).with_context(|| format!("making {}", output.display()))?;
         let mut stem = file_stem(&range.base().design.name);
         if self.has_some_sizes {
             stem = format!("{stem}-{}", file_stem(&range.names().join("-")));
         }
-        let (paper, size) = match paper {
-            PaperSize::A4 => (Paper::A4, "a4"),
-            PaperSize::Letter => (Paper::Letter, "letter"),
-        };
+        let (paper, size) = paper.named();
         let drawing = output.join(format!("{stem}.svg"));
         let print = output.join(format!("{stem}-{size}.pdf"));
         write(
@@ -281,20 +309,24 @@ impl Checked {
     }
 
     /// The sizes of a design without errors.
-    fn right(&self) -> Option<&SizeRange> {
+    pub(crate) fn right(&self) -> Option<&SizeRange> {
         self.range.as_ref().filter(|_| self.report.ok)
     }
 }
 
 /// A look, and what the author should know about it.
-fn load_look(style: &str, nests: &[Nest], design: &Design) -> anyhow::Result<(Look, Vec<String>)> {
+pub(crate) fn load_look(
+    style: &str,
+    nests: &[Nest],
+    designs: &[&Design],
+) -> anyhow::Result<(Look, Vec<String>)> {
     let mut look = Look::load(style)?;
     let unused = look
         .unused_materials(nests)
         .into_iter()
         .map(|name| format!("the style has a color for \"{name}\", but no piece is cut from it"));
     let notes = unused.chain(look.missing_fonts()).collect();
-    let fabrics = design.materials.iter();
+    let fabrics = designs.iter().flat_map(|d| &d.materials);
     let colored = fabrics.filter_map(|(name, m)| Some((name.as_str(), m.color?)));
     look.style.take_fabrics(colored);
     Ok((look, notes))
@@ -343,7 +375,7 @@ p = piece("p", panel("p", fabric = f, points = {{"a": (0 * cm, 0 * cm), "b": ({w
         let memory = Memory::default();
         let job = |sizes: &[&str]| Job {
             file: folder.path().join("a.star"),
-            sizes: sizes.iter().map(|s| (*s).to_owned()).collect(),
+            sizes: Sizes::from(sizes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()),
             machine: "home".to_owned(),
         };
         let check = || memory.check(&job(&[])).unwrap();

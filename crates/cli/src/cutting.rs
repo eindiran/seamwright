@@ -9,7 +9,7 @@ use seamwright_kernel::{FabricLayout, Lain, fabric_layouts};
 
 use crate::drawing::{Anchor, Drawing, LINE, Look};
 use crate::ink::{Sides, WHITE};
-use crate::range::SizeRange;
+use crate::range::Sized;
 use crate::style::{Line, Paint, Rgb, Role, lightness};
 
 const MARGIN_MM: f64 = 14.0;
@@ -17,15 +17,18 @@ const GAP_MM: f64 = 9.0;
 /// Room for the arrow beside the fabric.
 const ARROW_MM: f64 = 8.0;
 
-/// The pages, for the design's base size. None when no fabric has a known width.
+/// The pages, for some designs together in one size each. None when no fabric has a known width.
 pub(crate) fn pages(
-    range: &SizeRange,
+    designs: &[&Sized],
     look: &Look,
     colors: &BTreeMap<String, Sides>,
     size: Vec2,
 ) -> Vec<Drawing> {
-    let base = range.base();
-    let layouts = fabric_layouts(&base.design, &base.patterns);
+    let all: Vec<_> = designs
+        .iter()
+        .map(|s| (&s.design, &s.patterns[..]))
+        .collect();
+    let layouts = fabric_layouts(&all);
     if layouts.is_empty() {
         return Vec::new();
     }
@@ -36,8 +39,16 @@ pub(crate) fn pages(
     page.text(look, Role::Title, title, Anchor::Start, 0.0, "Lay out");
     y -= 3.0;
     let mut how = "The fabric lies in one layer with its right side up, and its grain along the arrow. Turn the pattern over for a piece in the pale color.".to_owned();
-    if let Some((name, _)) = &base.size {
-        let _ = write!(how, " The pieces are drawn in size {name}."); // A String takes all.
+    let shown = designs.iter().filter_map(|s| s.size.as_ref());
+    let mut shown: Vec<&str> = shown.map(|(name, _)| name.as_str()).collect();
+    shown.dedup();
+    if !shown.is_empty() {
+        // A String takes all.
+        let _ = write!(
+            how,
+            " The pieces are drawn in size {}.",
+            shown.join(" and ")
+        );
     }
     let line = look.style.text.body.size * LINE;
     for text in look.wrap(Role::Body, &how, width) {
@@ -55,11 +66,28 @@ pub(crate) fn pages(
     let full = size.y - 2.0 * MARGIN_MM;
     let mut out = Vec::new();
     for layout in &layouts {
-        let one_way = base.design.materials[&layout.material].one_way;
-        let names = |piece: &Lain| base.patterns[piece.pattern].title.clone();
+        let material = |s: &&Sized| s.design.materials.get(&layout.material).cloned();
+        let one_way = designs.iter().find_map(material).is_some_and(|m| m.one_way);
+        let names = |piece: &Lain| {
+            let own = designs[piece.design];
+            let title = &own.patterns[piece.pattern].title;
+            let has_it = |s: &&&Sized| s.patterns.iter().any(|p| p.title == *title);
+            if designs.iter().filter(has_it).count() > 1 {
+                format!("{title}, {}", own.design.name)
+            } else {
+                title.clone()
+            }
+        };
         let sides = colors.get(&layout.material).copied();
         let sides = sides.unwrap_or_else(|| Sides::new(Paint(None)));
-        let drawn = fabric(look, layout, sides, one_way, &names, Vec2::new(width, full));
+        // The first one lies below the text when most of the page is left for it.
+        let rest = y - MARGIN_MM;
+        let high = if out.is_empty() && rest > 0.7 * full {
+            rest
+        } else {
+            full
+        };
+        let drawn = fabric(look, layout, sides, one_way, &names, Vec2::new(width, high));
         if y - drawn.height_mm < MARGIN_MM {
             out.push(std::mem::take(&mut page));
             y = size.y - MARGIN_MM;

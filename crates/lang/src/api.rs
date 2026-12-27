@@ -538,9 +538,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     const gsm: Number = Number::new(1e-6, Dimension::AREAL_MASS);
     const pct: f64 = 0.01;
 
-    /// The name of the design, and for a toy the age in years of the youngest child that it is for.
+    /// The name of the design, how many of it are made, and for a toy the age in years of the youngest
+    /// child that it is for.
     fn design<'v>(
         name: &str,
+        #[starlark(require = named, default = 1)] make: i32,
         #[starlark(require = named)] for_age: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
@@ -549,8 +551,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         if age.is_some_and(|years| years < 0.0) {
             bail!("for_age is in years, and cannot be negative");
         }
+        let make = usize::try_from(make)
+            .ok()
+            .filter(|n| (1..=1000).contains(n));
+        let Some(make) = make else {
+            bail!("make says how many of the finished product are made, from 1 to 1000");
+        };
         edit(eval, |design, _| {
             design.for_age_years = age;
+            design.make = make;
             name.clone_into(&mut design.name);
             Ok(NoneType)
         })

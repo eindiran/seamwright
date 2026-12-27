@@ -106,9 +106,11 @@ fn every_tool_says_what_it_takes() {
     for name in &names {
         assert!(instructions.contains(name), "the instructions name {name}");
     }
-    assert_eq!(names.len(), 6, "{names:?}");
+    assert_eq!(names.len(), 7, "{names:?}");
     let skill = include_str!("../../../skills/seamwright/SKILL.md");
-    let is_tool = |word: &&str| word.ends_with("_design") || word.starts_with("read_");
+    let is_tool = |word: &&str| {
+        word.ends_with("_design") || word.starts_with("read_") || word.starts_with("shop_")
+    };
     for word in skill.split('`').filter(is_tool) {
         assert!(names.contains(&word), "the skill names {word}");
     }
@@ -247,8 +249,20 @@ fn patterns_are_shown_and_written() {
     assert!(files.iter().all(|f| f.is_file()), "{said}");
     assert!(files[1].ends_with("patterns/bunny-letter.pdf"), "{said}");
 
+    // A shirt in sizes is taken in its base size, beside a bunny that has none.
+    let both = json!([example("bunny"), example("shirt")]);
+    let (said, _) = client.told(
+        "shop_for_designs",
+        &json!({"files": both, "output_dir": to}),
+    );
+    assert!(said.contains("  1. bunny\n  2. shirt, size M\n"), "{said}");
+    assert!(to.join("cutting-layout-a4.pdf").is_file(), "{said}");
+
     let wrong = folder.path().join("wrong.star");
     std::fs::write(&wrong, "require('w', 3 * cm, equals = 4 * cm)\n").unwrap();
+    let both = json!([example("bunny"), wrong]);
+    let (why, is_error) = client.told("shop_for_designs", &json!({"files": both}));
+    assert!(is_error && why.contains("wrong.star:1:"), "{why}");
     let none = folder.path().join("none");
     let (why, is_error) = client.told("export_design", &json!({"file": wrong, "output_dir": none}));
     assert!(is_error && why.contains("wrong.star:1:"), "{why}");

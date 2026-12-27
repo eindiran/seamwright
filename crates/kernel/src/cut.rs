@@ -57,7 +57,10 @@ pub struct CutPattern {
     pub same_as: Option<String>,
     pub panel: String,
     pub material: String,
+    /// The pieces of one product.
     pub pieces: Vec<String>,
+    /// How many of the product are made, each with all these pieces.
+    pub make: usize,
     /// How many of `pieces` are cut with the pattern turned over.
     pub mirrored: usize,
     pub cut_line: Vec<Point>,
@@ -593,6 +596,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             panel: piece.panel.clone(),
             material: panel.material.clone(),
             pieces: vec![name.clone()],
+            make: design.make,
             mirrored: usize::from(piece.mirrored),
             cut_line: cut_line(design, name, panel),
             sewing_line: sewing_line(panel),

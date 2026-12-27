@@ -367,6 +367,89 @@ steps([sew("side"), stuff(through = box.bottom, filling = fluff, volume = 10 * c
     assert!(text.contains("2 x snap"), "{text}");
 }
 
+const COVER: &str = r#"
+cotton = material("cotton", construction = "woven", usable_width = WIDE * cm, origin = given_by("test"))
+def rectangle(name, w, h):
+    return panel(name, fabric = cotton,
+        points = {"a": (0 * mm, 0 * mm), "b": (w, 0 * mm), "c": (w, h), "d": (0 * mm, h)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+        marks = {"spot": (20 * cm, 20 * cm)})
+p = piece("cover", rectangle("cover", 40 * cm, LONG * cm))
+finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
+tie = strap("tie", bought = "cotton tape", width = 1 * cm, length = 20 * cm)
+buy("snap", count = 3)
+steps([attach(tie, to = p, at = "spot"), manual("Attach the snaps")])
+"#;
+
+fn cover(folder: &Path, name: &str, design: &str, wide: &str, long: &str) -> String {
+    let source = format!("design({design})\n{COVER}");
+    let source = source.replace("WIDE", wide).replace("LONG", long);
+    let file = folder.join(name);
+    std::fs::write(&file, source).expect("a writable directory");
+    file.to_str().expect("a plain path").to_owned()
+}
+
+/// One long cover, and two short ones that fit beside it on the same fabric.
+#[test]
+fn several_designs_are_bought_and_cut_together() {
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    let long = cover(folder.path(), "long.star", "\"long one\"", "90", "190");
+    let short = cover(
+        folder.path(),
+        "short.star",
+        "\"short one\", make = 2",
+        "90",
+        "90",
+    );
+    let alone = seamwright(&["check", &short]);
+    let alone = String::from_utf8(alone.stdout).expect("text");
+    for part in [
+        "cotton: 90 cm of fabric that is 90 cm wide",
+        "1. cotton tape, 10 mm wide: 40 cm, cut into 20 cm + 20 cm\n",
+        "2. 6 x snap\n",
+        "1. cover: cut 2 from cotton, 1 for each (400 mm",
+        "Sew both, each like this:\n",
+    ] {
+        assert!(alone.contains(part), "{part}: {alone}");
+    }
+
+    let to = folder.path().join("out");
+    let to = to.to_str().expect("a plain path");
+    let out = seamwright(&["shop", &long, &short, "-o", to, "--paper", "letter"]);
+    let text = String::from_utf8(out.stdout).expect("text");
+    assert!(out.status.success(), "{text}");
+    for part in [
+        "1. long one\n  2. 2 x short one\n",
+        "1. cotton: 190 cm of fabric",
+        "1. cotton tape, 10 mm wide: 60 cm, cut into 20 cm + 20 cm + 20 cm\n",
+        "2. 9 x snap\n",
+        "2. short one, cover: cut 2 from cotton, 1 for each",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let pdf = folder.path().join("out/cutting-layout-letter.pdf");
+    let pages = Document::load(pdf)
+        .expect("a readable PDF")
+        .get_pages()
+        .len();
+    assert_eq!(pages, 2);
+
+    // One name for two fabrics, a design with an error, and a file that is not there.
+    let other = cover(folder.path(), "other.star", "\"other\"", "140", "50");
+    let out = seamwright(&["shop", &long, &other]);
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        said.contains("\"cotton\" is not the same fabric in \"long one\" and \"other\""),
+        "{said}"
+    );
+    let none = cover(folder.path(), "none.star", "\"none\", make = 0", "90", "50");
+    let out = seamwright(&["shop", &long, &none]);
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("make says how many"), "{said}");
+}
+
 /// Its thread is on the list once, and its place is on the pattern, by a mark or by its own name.
 #[test]
 fn embroidery_has_a_place_and_a_thread() {

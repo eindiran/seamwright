@@ -1,13 +1,13 @@
 //! The seamwright command.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use seamwright::{
-    Answer, Brief, Checked, Film, Job, Lists, Made, Page, PaperSize, blocks, built_in,
+    Answer, Brief, Checked, Film, Job, Lists, Made, Page, PaperSize, Shop, Sizes, blocks, built_in,
     built_in_machine, built_in_machine_names, built_in_names, examples, guide, serve, write,
 };
 
@@ -49,7 +49,7 @@ impl Input {
     fn check(&self, lists: Option<Lists>) -> anyhow::Result<Checked> {
         let job = Job {
             file: self.file.clone(),
-            sizes: self.sizes.clone(),
+            sizes: self.sizes.clone().into(),
             machine: self.machine.clone(),
         };
         let checked = job.check()?;
@@ -127,6 +127,22 @@ enum Command {
         #[arg(long, value_enum, default_value_t = PaperSize::A4)]
         paper: PaperSize,
     },
+    /// Add up what several designs need: one shopping list, and one cutting layout for all of them
+    Shop {
+        /// The design files. Say in each with design(..., make = 2) how many are made
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// The size of those that have sizes. The base size otherwise
+        #[arg(long)]
+        size: Option<String>,
+        #[command(flatten)]
+        style: StyleChoice,
+        /// Also write a PDF with the lists and the layout to this directory
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = PaperSize::A4)]
+        paper: PaperSize,
+    },
     /// Show the steps in motion: a picture of each and a film. Blender has to be installed
     Film {
         #[command(flatten)]
@@ -172,6 +188,41 @@ fn warn(notes: &[String]) {
     for note in notes {
         eprintln!("warning: {note}");
     }
+}
+
+/// True when no design has errors.
+fn shop(
+    files: &[PathBuf],
+    size: Option<&String>,
+    style: &str,
+    output: Option<&Path>,
+    paper: PaperSize,
+) -> anyhow::Result<bool> {
+    let mut checked = Vec::new();
+    for file in files {
+        let job = Job {
+            file: file.clone(),
+            sizes: Sizes::One(size.cloned()),
+            machine: "home".to_owned(),
+        };
+        let one = job.check()?;
+        if !one.report.ok {
+            say(&format!("{}:\n{}", file.display(), Brief(&one.report)))?;
+        }
+        checked.push(one);
+    }
+    let all: Vec<&Checked> = checked.iter().collect();
+    let Some(shop) = Shop::new(&all)? else {
+        eprintln!("nothing was added up, because a design has errors");
+        return Ok(false);
+    };
+    say(&shop.to_string())?;
+    if let Some(output) = output {
+        let Made { result, notes } = shop.export(style, paper, output)?;
+        warn(&notes);
+        eprintln!("wrote {}", result.display());
+    }
+    Ok(true)
 }
 
 /// True when the design has no errors.
@@ -226,6 +277,21 @@ fn run(command: Command) -> anyhow::Result<bool> {
             for file in result {
                 eprintln!("wrote {}", file.display());
             }
+        }
+        Command::Shop {
+            files,
+            size,
+            style,
+            output,
+            paper,
+        } => {
+            return shop(
+                &files,
+                size.as_ref(),
+                &style.style,
+                output.as_deref(),
+                paper,
+            );
         }
         Command::Film {
             input,

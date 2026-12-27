@@ -436,7 +436,7 @@ fn a_mirrored_pair_is_printed_once() {
 fn pieces_lie_side_by_side_on_the_fabric() {
     for name in ["dinosaur.star", "shirt.star", "tote.star", "skirt.star"] {
         let design = evaluate("test.star", &example(name)).expect("it runs");
-        let layouts = fabric_layouts(&design, &cut_patterns(&design));
+        let layouts = fabric_layouts(&[(&design, &cut_patterns(&design))]);
         let count: usize = layouts.iter().map(|l| l.pieces.len()).sum();
         assert_eq!(count, design.pieces.len(), "{name}");
         for layout in &layouts {
