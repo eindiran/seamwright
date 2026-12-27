@@ -1,0 +1,34 @@
+Solved, or the best attempt:
+  1. front neck depth is 156.12 mm
+  2. sleeve cap height is 140 mm
+  3. ease around the arm is 145 mm
+  4. sleeve cap peak, toward the front is -5.24 mm
+Not as preferred, because of a requirement, a limit, or another preference:
+  1. a neckline that is not deep is 156.12 mm, and 100 mm was preferred
+Assumed, so ask the user:
+  1. ease around the chest is 140 mm: a boxy fit in a fabric that does not stretch
+  2. ease in the sleeve cap is 0.03: usual for a set-in sleeve in a light fabric
+  3. head opening is 600 mm: most heads pass through 60 cm
+  4. length from the neck is 620 mm: ends at the hip
+  5. linen (weight, width): typical light linen
+Fabric:
+  1. linen: 100 cm of fabric that is 140 cm wide, with the pieces in simple rows
+Buy, besides the fabric:
+  1. Binding: 60 cm of edges to bind, and some more for the joins
+Cut:
+  1. back: cut 1 from linen (570 mm across the grain, 669 mm along it): back
+  2. front: cut 1 from linen (570 mm across the grain, 669 mm along it): front
+  3. sleeve: cut 2 from linen, 1 with the pattern turned over (467 mm across the grain, 300 mm along it): sleeve_left, sleeve_right
+Sew:
+  1. Sew seam A (shoulder_right): front.shoulder_l to back.shoulder_r, right sides together, 10 mm allowance.
+  2. Sew seam B (shoulder_left): front.shoulder_r to back.shoulder_l, right sides together, 10 mm allowance.
+  3. Bind front.neck + back.neck in one go: 600 mm of binding, and some more to join or finish its ends.
+  4. Sew seam C (armhole_right): back.armhole_r + front.armhole_l to sleeve_right.cap_back + sleeve_right.cap_front, right sides together, 10 mm allowance. Ease 543 mm of sleeve_right.cap_back + sleeve_right.cap_front to 528 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
+  5. Sew seam D (armhole_left): front.armhole_r + back.armhole_l to sleeve_left.cap_front + sleeve_left.cap_back, right sides together, 10 mm allowance. Ease 543 mm of sleeve_left.cap_front + sleeve_left.cap_back to 528 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
+  6. Sew seam E (side_right): sleeve_right.under_front + front.side_l to sleeve_right.under_back + back.side_r, right sides together, 10 mm allowance.
+  7. Sew seam F (side_left): front.side_r + sleeve_left.under_front to back.side_l + sleeve_left.under_back, right sides together, 10 mm allowance.
+  8. Turn the work right side out through front.hem.
+  9. Hem sleeve_right.cuff: fold 15 mm to the wrong side twice, and stitch.
+  10. Hem sleeve_left.cuff: fold 15 mm to the wrong side twice, and stitch.
+  11. Hem front.hem + back.hem: fold 20 mm to the wrong side twice, and stitch.
+top: ok, 8 of 8 requirements met

@@ -1,0 +1,33 @@
+Assumed, so ask the user:
+  1. handle, from end to end is 620 mm: goes over a shoulder
+  2. canvas (weight, width): typical 10 oz canvas
+  3. cotton (weight, width): typical quilting cotton
+Fabric:
+  1. canvas: 65 cm of fabric that is 145 cm wide, with the pieces in simple rows
+  2. cotton: 45 cm of fabric that is 110 cm wide, with the pieces in simple rows
+Buy, besides the fabric:
+  1. 1 x matching thread
+Cut:
+  1. handle_back: cut 2 from canvas (120 mm across the grain, 640 mm along it): handle_back, handle_front. Measure this strip on the fabric. The PDF has no pages for it
+  2. lining: cut 2 from cotton (380 mm across the grain, 420 mm along it): lining_back, lining_front
+  3. outer: cut 2 from canvas (380 mm across the grain, 420 mm along it): outer_back, outer_front
+  4. tie: cut 2 from cotton (60 mm across the grain, 424 mm along it): tie, tie_back
+Sew:
+  1. Make handle_front: press both long edges to the middle with wrong sides together, fold the strip in half along the middle, and stitch along both long sides. It is 30 mm wide then.
+  2. Make handle_back: press both long edges to the middle with wrong sides together, fold the strip in half along the middle, and stitch along both long sides. It is 30 mm wide then.
+  3. Make tie: fold the strip in half along its length with right sides together, and sew the long side and the closed end with 10 mm allowance. Trim the corners, turn it right side out, and press. It is 20 mm wide then.
+  4. Make tie_back: fold the strip in half along its length with right sides together, and sew the long side and the closed end with 10 mm allowance. Trim the corners, turn it right side out, and press. It is 20 mm wide then.
+  5. Sew seam A (top_outer_front): outer_front.top to lining_front.top, right sides together, 10 mm allowance. Catch the start of handle_front between the layers, with its middle 100 mm from the right end of outer_front.top and the rest of it lying inward. Catch the start of tie between the layers, with its middle 180 mm from the right end of outer_front.top and the rest of it lying inward. Catch the end of handle_front between the layers, with its middle 100 mm from the left end of outer_front.top and the rest of it lying inward.
+  6. Sew seam B (top_outer_back): outer_back.top to lining_back.top, right sides together, 10 mm allowance. Catch the start of handle_back between the layers, with its middle 100 mm from the right end of outer_back.top and the rest of it lying inward. Catch the start of tie_back between the layers, with its middle 180 mm from the right end of outer_back.top and the rest of it lying inward. Catch the end of handle_back between the layers, with its middle 100 mm from the left end of outer_back.top and the rest of it lying inward.
+  7. Sew seam C (sides): outer_front.right to outer_back.left, right sides together, 10 mm allowance. From the outer base over the top to the lining base.
+  8. Sew seam D (sides_2): outer_front.left to outer_back.right, right sides together, 10 mm allowance.
+  9. Sew seam E (lining_side): lining_front.right to lining_back.left, right sides together, 10 mm allowance.
+  10. Sew seam F (lining_side_2): lining_front.left to lining_back.right, right sides together, 10 mm allowance.
+  11. Sew seam G (base): outer_front.base to outer_back.base, right sides together, 10 mm allowance.
+  12. Sew seam H (lining_base): lining_front.base to lining_back.base, right sides together, 10 mm allowance. Leave it open between the notches at 108 mm and 252 mm from the right end of lining_front.base.
+  13. Turn the work right side out through seam H (lining_base).
+  14. Sew the opening of seam H (lining_base) shut by hand, or close to the edge.
+  15. Push the lining into the outer bag.
+  16. Topstitch seam A (top_outer_front).
+  17. Topstitch seam B (top_outer_back).
+tote: ok, 2 of 2 requirements met
