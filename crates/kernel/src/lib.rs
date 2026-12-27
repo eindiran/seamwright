@@ -17,6 +17,7 @@ mod path;
 mod ring;
 mod solve;
 mod spread;
+mod stop;
 mod surface;
 mod svd;
 mod trims;
@@ -36,6 +37,7 @@ pub use path::{
 };
 pub use ring::{Ring, SeamPoints, rings};
 pub use solve::solve;
+pub use stop::stops;
 pub use trims::{
     Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,
     tunnel_length_mm, uncut_length_mm, zip_length_mm, zips_crossed,

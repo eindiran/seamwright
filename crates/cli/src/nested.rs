@@ -94,6 +94,7 @@ pub(crate) fn nested(
         }
         sketch.look = own;
         sketch.notches(shape);
+        sketch.dots(shape);
         if own.style.show.marks {
             sketch.marks(shape);
         }

@@ -73,6 +73,7 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
     };
     let is_mark_here = |mark: &&(String, Vec<Point>)| mark.1.iter().all(|p| is_here(*p));
     Some(CutPattern {
+        dots: dots_here(whole, axis, side),
         fold: Some([*cut_line.last()?, *cut_line.first()?]),
         is_uneven: false,
         sewing_line: half_of(&whole.sewing_line, axis, side)?,
@@ -110,6 +111,19 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
         labels,
         ..whole.clone()
     })
+}
+
+/// The dots of both sides on one of them. One that only one side needs does no harm on the other.
+fn dots_here(whole: &CutPattern, axis: f64, side: f64) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::new();
+    for dot in &whole.dots {
+        let away = (dot.x - axis).abs();
+        let here = Point::new(axis + side * away, dot.y);
+        if out.iter().all(|known| known.distance(here) > SAME_PLACE_MM) {
+            out.push(here);
+        }
+    }
+    out
 }
 
 /// The part of a closed polygon on one side of an upright line, from the line and back to it.

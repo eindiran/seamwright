@@ -534,6 +534,19 @@ impl Sketch<'_> {
         }
     }
 
+    /// Where a seam has to start or stop, on the sewing line.
+    pub fn dots(&mut self, pattern: &CutPattern) {
+        let line = &self.look.style.lines.notch;
+        let ink = Line {
+            dash: Vec::new(),
+            ..line.clone()
+        };
+        for dot in &pattern.dots {
+            // The pen fills the circle.
+            self.out.circle(*dot, line.width / 2.0, "dot", &ink);
+        }
+    }
+
     /// Marks and the tips of darts stay where they are, so they take their space first.
     pub fn marks(&mut self, pattern: &CutPattern) {
         let line = &self.look.style.lines.mark;
@@ -937,6 +950,7 @@ pub(crate) fn pattern_across(
         sketch.fold(ends);
     }
     sketch.notches(&pattern);
+    sketch.dots(&pattern);
     if style.show.marks {
         sketch.marks(&pattern);
     }
@@ -978,6 +992,7 @@ pub(crate) fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
         .chain(fold)
         .chain(notches)
         .chain(labels)
+        .chain(&mut out.dots)
     {
         *p += by;
     }

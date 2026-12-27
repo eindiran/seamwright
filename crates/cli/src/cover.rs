@@ -169,7 +169,7 @@ fn first_page(
         "Print at 100 percent, without \"fit to page\". The square has to measure 100 mm on every side.",
         cut,
         "Lay the crosses of neighboring pages on each other, and tape. Pages are named by column and row, as in the overview.",
-        "Match the small triangles when you sew.",
+        "Match the small triangles when you sew. A dot on the sewing line is where a seam starts or stops.",
     ] {
         for (i, line) in look.wrap(Role::Body, note, width).into_iter().enumerate() {
             y -= if i == 0 {

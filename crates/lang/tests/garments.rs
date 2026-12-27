@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use kurbo::{Affine, Point};
-use seamwright_kernel::{CutPattern, EdgeShape, check, cut_patterns};
+use seamwright_kernel::{CutPattern, EdgeShape, check, cut_patterns, stops};
 use seamwright_lang::evaluate;
 use seamwright_model::{Code, Design, Severity};
 
@@ -839,4 +839,45 @@ steps([sew("center"), stack([back, left, right]), sew("edge")])
 "#,
     );
     assert_eq!(codes(&quilt), []);
+}
+
+/// Three squares that meet in a corner, and four that meet in a plane.
+#[test]
+fn seams_stop_where_three_of_them_end() {
+    let squares = |seams: &str| {
+        design(&format!(
+            r#"load("@blocks/shapes.star", "rectangle")
+f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
+a, b, c, d = [piece(n, rectangle(n, f, 10 * cm, 10 * cm)) for n in "abcd".elems()]
+{seams}
+"#
+        ))
+    };
+    let corner = squares(
+        "seam('ab', a.right, b.left, allowance = 1 * cm)
+seam('bc', b.bottom, c.right, allowance = 1 * cm)
+seam('ca', c.top, a.bottom, allowance = 1 * cm)",
+    );
+    // Each seam ends in the corner with one of its ends only.
+    let ends: Vec<(&str, [bool; 2])> = stops(&corner).into_iter().collect();
+    assert_eq!(ends.len(), 3, "{ends:?}");
+    assert!(ends.iter().all(|(_, e)| e[0] != e[1]), "{ends:?}");
+    let patterns = cut_patterns(&corner);
+    let dots = |piece: &str| {
+        let dots = pattern(&patterns, piece).dots.iter();
+        dots.map(|p| (p.x.round(), p.y.round())).collect::<Vec<_>>()
+    };
+    assert_eq!(dots("a"), [(100.0, 0.0)]);
+    assert_eq!(dots("b"), [(0.0, 0.0)]);
+    assert_eq!(dots("c"), [(100.0, 100.0)]);
+    assert_eq!(dots("d"), []);
+
+    let flat = squares(
+        "seam('ab', a.right, b.left, allowance = 1 * cm)
+seam('cd', c.right, d.left, allowance = 1 * cm)
+seam('ac', a.bottom, c.top, allowance = 1 * cm)
+seam('bd', b.bottom, d.top, allowance = 1 * cm)",
+    );
+    let none = stops(&flat);
+    assert_eq!(none.len(), 0, "{none:?}");
 }

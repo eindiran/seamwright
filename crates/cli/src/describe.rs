@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use seamwright_kernel::{
     LAP_MM, LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm,
     is_folded_late, is_tunnel_closed, layer_lengths, pressed, run_names, seam_ends, seam_letters,
-    tunnel_length_mm, worked_on, zips_crossed,
+    stops, tunnel_length_mm, worked_on, zips_crossed,
 };
 use seamwright_model::{
     Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
@@ -284,6 +284,7 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
         }
     }
     sentences.extend(sides_after_turning(seam));
+    sentences.extend(at_dots(design, name, seam));
     let bends = bends(design, seam);
     if !is_edge_bound {
         if !bends.around_corners.is_empty() {
@@ -305,6 +306,25 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
         }
     }
     sentences.join(". ")
+}
+
+/// Where the seam must not run on into the allowance.
+fn at_dots(design: &Design, name: &str, seam: &Seam) -> Option<String> {
+    let ends = stops(design).get(name).copied()?;
+    let place = |is_last| origin(design, seam, is_last);
+    Some(match ends {
+        [true, true] => {
+            "Start and stop at the dots, on the sewing line, and secure both ends there".to_owned()
+        }
+        [true, false] => format!(
+            "Start at the dot at {}, on the sewing line, and secure the seam there",
+            place(false)
+        ),
+        _ => format!(
+            "Stop at the dot at {}, on the sewing line, and secure the seam there",
+            place(true)
+        ),
+    })
 }
 
 /// An end of a seam in words.

@@ -9,6 +9,7 @@ use crate::halve::halved;
 use crate::mouth::{Mouth, PleatLines, other_end, pleats};
 use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line};
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
+use crate::stop::dots;
 use crate::trims::{StrapLines, catching, caught_allowance, spans, straps_on};
 
 /// Seams shorter than this get no notch: their ends are enough to match them by.
@@ -62,6 +63,8 @@ pub struct CutPattern {
     pub cut_line: Vec<Point>,
     pub sewing_line: Vec<Point>,
     pub notches: Vec<Notch>,
+    /// On the sewing line, where a seam has to start or stop.
+    pub dots: Vec<Point>,
     pub labels: Vec<EdgeLabel>,
     /// Named places and lines inside the shape.
     pub marks: Vec<(String, Vec<Point>)>,
@@ -573,6 +576,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             cut_line: cut_line(design, name, panel),
             sewing_line: sewing_line(panel),
             notches: notches(design, name),
+            dots: dots(design, name),
             labels: labels(design, &letters, name, panel),
             marks: marks(panel)
                 .into_iter()
@@ -598,6 +602,15 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         };
         if let Some(shared) = out.iter_mut().find(same) {
             let own = pattern.pieces.join(" and ");
+            for dot in pattern.dots {
+                if shared
+                    .dots
+                    .iter()
+                    .all(|known| known.distance(dot) > SAME_PLACE_MM)
+                {
+                    shared.dots.push(dot);
+                }
+            }
             shared.pieces.extend(pattern.pieces);
             shared.mirrored += pattern.mirrored;
             for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
