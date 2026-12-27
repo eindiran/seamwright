@@ -143,8 +143,6 @@ design_request!(RenderRequest {
     #[serde(default = "pixels")]
     #[schemars(range(min = 100, max = 8000))]
     pixels: u16,
-    /// Absolute path of a .png file to write the picture to as well.
-    output: Option<PathBuf>,
 });
 
 design_request!(ExportRequest {
@@ -156,6 +154,9 @@ design_request!(ExportRequest {
     /// The paper of the PDF.
     #[serde(default)]
     paper: PaperSize,
+    /// Also write a picture of the patterns, as a PNG.
+    #[serde(default)]
+    picture: bool,
 });
 
 design_request!(FilmRequest {
@@ -408,9 +409,7 @@ impl Server {
         description = "Draw the pattern pieces of a design and return the picture, also when the design has errors. Look at it: a design that checks as right can still have the wrong shape.",
         annotations(
             title = "Draw the patterns",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = true,
+            read_only_hint = true,
             open_world_hint = false
         )
     )]
@@ -424,13 +423,6 @@ impl Server {
                 (100..=8000).contains(&pixels),
                 "pixels has to be from 100 to 8000, and is {pixels}"
             );
-            if let Some(output) = &request.output {
-                absolute(output)?;
-                let is_png = output
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("png"));
-                ensure!(is_png, "output has to end in .png");
-            }
             let checked = request.check(&memory)?;
             let Some(Made { result, notes }) = checked.render(&request.style, pixels)? else {
                 let found = findings(&checked, &[], &request.file);
@@ -438,11 +430,7 @@ impl Server {
                     "there is nothing to draw until these errors are fixed:\n{found}"
                 )));
             };
-            let mut said = findings(&checked, &notes, &request.file);
-            if let Some(output) = &request.output {
-                write(output, &result)?;
-                said = format!("{said}\nwrote {}", output.display());
-            }
+            let said = findings(&checked, &notes, &request.file);
             Ok(with_picture(said, &result))
         })
         .await
@@ -469,9 +457,15 @@ impl Server {
             let Some(Made { result, notes }) = made else {
                 return Ok(has_errors(&checked, &request.file));
             };
-            let files = result
-                .iter()
-                .map(|file| format!("wrote {}", file.display()));
+            let mut files = result;
+            if request.picture
+                && let Some(drawn) = checked.render(&request.style, pixels())?
+            {
+                let file = files[0].with_extension("png");
+                write(&file, &drawn.result)?;
+                files.push(file);
+            }
+            let files = files.iter().map(|file| format!("wrote {}", file.display()));
             let files = files.collect::<Vec<_>>().join("\n");
             let said = findings(&checked, &notes, &request.file);
             Ok(text(format!("{said}\n{files}")))

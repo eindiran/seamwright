@@ -348,7 +348,11 @@ fn file_stem(name: &str) -> String {
     }
 }
 
+/// Writes a file, and makes its folder when it does not exist.
 pub fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    if let Some(folder) = path.parent().filter(|f| !f.as_os_str().is_empty()) {
+        std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
+    }
     std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
 }
 

@@ -7,9 +7,10 @@ use seamwright_lang::library;
 use serde::Deserialize;
 
 /// Whole designs, by the name of their file.
-const EXAMPLES: [(&str, &str); 10] = [
+const EXAMPLES: [(&str, &str); 11] = [
     ("bunny", include_str!("../../../examples/bunny.star")),
     ("cushion", include_str!("../../../examples/cushion.star")),
+    ("dinosaur", include_str!("../../../examples/dinosaur.star")),
     (
         "glasses_case",
         include_str!("../../../examples/glasses_case.star"),

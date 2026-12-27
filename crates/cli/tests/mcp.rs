@@ -115,6 +115,10 @@ fn every_tool_says_what_it_takes() {
         assert!(names.contains(&word), "the skill names {word}");
     }
     for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        // What writes a file waits behind a film in some clients.
+        let writes = ["export_design", "film_design", "shop_for_designs"].contains(&name);
+        assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{name}");
         let schema = &tool["inputSchema"];
         assert_eq!(schema["additionalProperties"], false, "{tool}");
         for (name, property) in schema["properties"].as_object().unwrap() {
@@ -150,7 +154,7 @@ fn texts_can_be_read_without_the_repository() {
     let (page, _) = client.told("read_guide", &json!({"page": "making"}));
     assert!(page.contains("--machine"), "{page}");
     for (kind, name, part) in [
-        ("example", "bunny", "stuff"),
+        ("example", "dinosaur", "@blocks/toy.star"),
         ("blocks", "bag", "def "),
         ("style", "mono", "["),
         ("machine", "home", "reach"),
@@ -219,8 +223,6 @@ fn a_wrong_call_is_told_what_is_wrong() {
     let answer = client.call("check_design", &json!({"file": skirt, "size": "M"}));
     let why = answer.to_string();
     assert!(why.contains("unknown field `size`"), "{why}");
-    let (why, is_error) = client.told("render_design", &json!({"file": skirt, "output": skirt}));
-    assert!(is_error && why.contains("end in .png"), "{why}");
 }
 
 #[test]
@@ -239,13 +241,15 @@ fn patterns_are_shown_and_written() {
     );
 
     let to = folder.path().join("patterns");
-    let arguments = json!({"file": example("bunny"), "output_dir": to, "paper": "letter"});
+    let arguments =
+        json!({"file": example("bunny"), "output_dir": to, "paper": "letter", "picture": true});
     let (said, _) = client.told("export_design", &arguments);
     let files: Vec<PathBuf> = said
         .lines()
         .filter_map(|line| line.strip_prefix("wrote ").map(PathBuf::from))
         .collect();
-    assert_eq!(files.len(), 2, "{said}");
+    assert_eq!(files.len(), 3, "{said}");
+    assert!(files[2].ends_with("patterns/bunny.png"), "{said}");
     assert!(files.iter().all(|f| f.is_file()), "{said}");
     assert!(files[1].ends_with("patterns/bunny-letter.pdf"), "{said}");
 

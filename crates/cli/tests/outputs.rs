@@ -1061,6 +1061,32 @@ steps([sew("edge" + str(i)) for i in range(4)] + [sew("around"), turn(through = 
     }
 }
 
+/// Each design in the examples folder can be printed, and so can each that a page names.
+#[test]
+fn every_example_comes_with_the_program() {
+    let list = seamwright(&["examples"]);
+    let list = String::from_utf8(list.stdout).expect("text");
+    let designs = std::fs::read_dir(root().join("examples")).expect("a folder");
+    let designs = designs.filter_map(|entry| {
+        let name = entry.expect("a file").file_name().into_string().ok()?;
+        name.strip_suffix(".star").map(str::to_owned)
+    });
+    let mut names: Vec<String> = designs.collect();
+    for name in &names {
+        assert!(list.contains(&format!("{name}: ")), "{name}: {list}");
+    }
+    for page in ["design", "trims", "sizes", "blocks", "making"] {
+        let page = seamwright(&["guide", page]);
+        let page = String::from_utf8(page.stdout).expect("text");
+        let told = page.split("`seamwright examples ").skip(1);
+        names.extend(told.filter_map(|rest| Some(rest.split_once('`')?.0.to_owned())));
+    }
+    assert!(names.len() > 12, "{names:?}");
+    for name in names {
+        assert!(seamwright(&["examples", &name]).status.success(), "{name}");
+    }
+}
+
 #[test]
 fn a_missing_file_exits_2() {
     assert_eq!(
@@ -1072,7 +1098,7 @@ fn a_missing_file_exits_2() {
 #[test]
 fn render_draws_a_png_of_the_asked_size() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("pouch.png");
+    let file = dir.path().join("a new folder/pouch.png");
     let out = seamwright(&[
         "render",
         "examples/pouch.star",
