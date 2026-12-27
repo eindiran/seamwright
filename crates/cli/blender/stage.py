@@ -302,7 +302,16 @@ class Stage:
             * (1 - CAPTION)
             * 0.84
         )
-        away = float(max((np.abs(x) / wide + z).max(), (np.abs(y) / high + z).max()))
+        # The allowances that are not folded back reach beyond the points.
+        lie_open = [
+            float(self.work.parts[i].allowance[k])
+            for i in frame.shown
+            for k in range(len(self.work.parts[i].allowance))
+            if frame.folded.get((i, k), 0.0) < 0.5
+        ]
+        more = max(lie_open, default=0.0)
+        x, y = np.abs(x) + more, np.abs(y) + more
+        away = float(max((x / wide + z).max(), (y / high + z).max()))
         return np.array([*middle, away, rise, turn])
 
     def _look(self, number: int) -> float:

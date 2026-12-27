@@ -260,11 +260,14 @@ impl Checked {
             !design.steps.is_empty(),
             "there is nothing to show, because the design has no steps"
         );
-        let doubts = film.shoot(design, &self.machine, output)?;
+        let mut doubts = film.shoot(design, &self.machine, output)?;
         let size = range.base().size.as_ref();
         let size = size.map(|(name, _)| format!("the pictures show size {name}"));
-        let note = |Doubt { step, reason }: &Doubt| {
-            format!("the picture of step {step} may be wrong: {reason}")
+        // finished.png is the one that is looked at first.
+        doubts.sort_by_key(|doubt| doubt.step);
+        let note = |Doubt { step, reason }: &Doubt| match step {
+            0 => format!("{FINISHED} may be wrong: {reason}"),
+            _ => format!("the picture of step {step} may be wrong: {reason}"),
         };
         let pictures = (1..=design.steps.len()).map(|step| format!("{step:02}.png"));
         let others = [FINISHED, MOVIE].map(str::to_owned);

@@ -7,7 +7,8 @@ from collections.abc import Callable
 
 import numpy as np
 
-from play import CLOSE, FINISHED, FLAT, Play, Way, blend, slide
+from bodies import Bodies
+from play import CLOSE, FINISHED, FLAT, Way, blend, slide
 from poses import (
     Indices,
     Points,
@@ -25,9 +26,11 @@ from work import MM, Rider, Rows, Work
 
 # What is folded this far lies inside the work and is not seen.
 GONE = 2.0
+# From outside, finished work that was turned shows less of its wrong side than this.
+WRONG_SIDE = 0.2
 
 
-class Steps(Play):
+class Steps(Bodies):
     """
     Plays the steps of a design through.
     """
@@ -46,6 +49,7 @@ class Steps(Play):
         """
         All steps in their order.
         """
+        failed = None
         for i, step in enumerate(self.work.scene["steps"]):
             self.step = i
             operation = step["operation"]
@@ -62,8 +66,11 @@ class Steps(Play):
                 # One step that cannot be shown does not spoil the others.
                 self.missed.append((i, f"{type(error).__name__}: {error}"))
                 self.glow = []
+                failed = i if failed is None else failed
             else:
                 doubt = self.doubt()
+                if failed is not None and not doubt:
+                    doubt = f"it goes on from step {failed + 1}, which could not be drawn"
                 if doubt:
                     self.missed.append((i, doubt))
             if not self.shown:
@@ -71,7 +78,32 @@ class Steps(Play):
             self.wait(10)
             self.pictures.setdefault(i, len(self.frames) - 1)
         self._close_zips()
+        body = self.body_shown()
+        if body:
+            self.step = FINISHED
+            self.show(body)
         self.go_around(96)
+        doubt = self._doubt_of_finished() or (failed is not None and "a step could not be drawn")
+        if doubt:
+            self.missed.append((FINISHED, doubt))
+
+    def _doubt_of_finished(self) -> str | None:
+        """
+        What is wrong with the finished work, also when it shows its wrong side.
+        """
+        found = self.doubt()
+        kinds = {step["operation"]["type"] for step in self.work.scene["steps"]}
+        if found or self.stand < 0.5 or "turn" not in kinds:
+            return found
+        seen = self.sides_seen()
+        right, wrong = (sum(sides[i] for sides in seen.values()) for i in (0, 1))
+        if wrong > WRONG_SIDE * (right + wrong):
+            return f"{100 * wrong / (right + wrong):.0f} percent of what is seen is a wrong side"
+        body = self.body_shown()
+        for part, sides in seen.items():
+            if body and sum(sides) == 0:
+                return f'"{self.work.parts[part].name}" cannot be seen'
+        return None
 
     # Seams.
 
@@ -84,6 +116,11 @@ class Steps(Play):
         if data["kind"] == "pleat":
             self._pleat(seam, rows)
             return
+        body = self.body_of(int(self.work.owner[rows.points[0, 0]]))
+        if body and (body.here or not self._can_lie(rows, groups)):
+            self.join(body, seam, rows, groups)
+            self._stitch(seam, rows)
+            return
         if len(groups) == 1:
             self._bring_together(rows)
             self._catch(data["caught"], seam, rows)
@@ -95,6 +132,32 @@ class Steps(Play):
             for run in self.along(self.strips_at(rows.points[:, 0])):
                 self.bands.setdefault(int(self.work.owner[run[0]]), []).append((run, 0.0, "zip"))
         self._open_out(rows)
+
+    def _can_lie(self, rows: Rows, groups: list[list[int]]) -> bool:
+        """
+        True when a seam can be sewn while everything lies flat on the table.
+        """
+        work = self.work
+        if any(set(group) & self.tube for group in groups[:1]):
+            return False
+        if len(groups) == 1:
+            if self.rows_now(rows) < 2 * CLOSE:
+                return True
+            if not self.is_flat(groups[0]):
+                return False
+            a, b = rows.points[:, 0], rows.points[:, 1]
+            flat, _ = self.laid(groups[0], right_side_up=not rows.flips[0])
+            middle = flat[work.points_of(groups[0])].mean(axis=0)
+            return fold_between(flat[a], flat[b], middle)[1] < 0.12 * work.size(groups[0])
+        base, columns = groups[0], work.owner[rows.points]
+        for group in groups[1:]:
+            a, b = _facing(rows.points, np.isin(columns, base), np.isin(columns, group))
+            # A strip gives way to a curve.
+            limit = FLAT if set(group) <= work.between else CLOSE
+            if self._best(base, group, a, b, rows)[1] > limit * work.size(base):
+                return False
+            base = base + group
+        return True
 
     def _close_zips(self) -> None:
         """
@@ -141,8 +204,17 @@ class Steps(Play):
         for part in dict.fromkeys(self.work.owner[rows.points.T.ravel()].tolist()):
             if not any(part in group for group in groups):
                 groups.append(self.work.group(part))
-        # The largest part stays where it is.
-        return sorted(groups, key=lambda g: -self.work.size(g))
+        # The largest of the outer layers stays where it is, and the others come in the order of the
+        # seam.
+        owner = self.work.owner[rows.points]
+        layers = {
+            i: min(k for k in range(owner.shape[1]) if np.isin(owner[:, k], group).any())
+            for i, group in enumerate(groups)
+        }
+        outside = [i for i, group in enumerate(groups) if np.isin(owner[:, [0, -1]], group).any()]
+        first = max(outside, key=lambda i: self.work.size(groups[i]))
+        order = sorted(layers, key=lambda i: (i != first, abs(layers[i] - layers[first])))
+        return [groups[i] for i in order]
 
     def _bring_together(self, rows: Rows) -> None:
         """
@@ -153,7 +225,7 @@ class Steps(Play):
         group = work.group(int(work.owner[a[0]]))
         if self.rows_now(rows) < CLOSE:
             return
-        lit = self._lines_of(a) + self._lines_of(b)
+        lit = self.lines_of(a) + self.lines_of(b)
         if self.is_flat(group):
             # Right sides together means that they face each other when one half is folded over.
             flat, _ = self.laid(group, right_side_up=not rows.flips[0])
@@ -216,10 +288,11 @@ class Steps(Play):
                 base = work.group(base[0])
                 goal[work.points_of(base)] = work.at[work.points_of(base)]
                 goal[work.points_of(group), 2] += 2 * self.gap()
-            self.glow = self._lines_of(a) + self._lines_of(b)
+            self.glow = self.lines_of(a) + self.lines_of(b)
             self.wait(8)
             # What lies between the layers is seen best before the second one covers it.
-            self.go(group, goal, 26, best=0.42 if caught else None)
+            is_covering = bool(caught) or (group is groups[-1] and len(rows.flips) > 2)
+            self.go(group, goal, 26, best=(0.42 if caught else 0.2) if is_covering else None)
             if set(base) & self.tube and miss > CLOSE * work.size(base):
                 # Nothing opens out after this one, so a band is stretched to its place now.
                 self.simulate(base + group, 14, extra=np.column_stack([a, b]), is_flat=True)
@@ -367,7 +440,7 @@ class Steps(Play):
             goal = foot + np.outer(away, (0.0, 0.0, up))
             start = work.at[points].copy()
             ways[part] = blend(start, goal)
-        self.glow = self._lines_of(a) + self._lines_of(b)
+        self.glow = self.lines_of(a) + self.lines_of(b)
         self.wait(6)
         self.move(ways, 30)
         self._settle(base + group, a, b)
@@ -378,7 +451,7 @@ class Steps(Play):
         """
         for part in group:
             self.lying.setdefault(part, self.work.at[self.work.parts[part].points].copy())
-        self.glow = self._lines_of(a) + self._lines_of(b)
+        self.glow = self.lines_of(a) + self.lines_of(b)
         self.simulate(group, 44, extra=np.column_stack([a, b]), pressure=0.5, stand=1.0)
         self.glow = []
         self.solid.update(group)
@@ -454,7 +527,7 @@ class Steps(Play):
         """
         work = self.work
         if seam in work.sewn:
-            self.glow = self._lines_of(rows.points[:, 0]) + self._lines_of(rows.points[:, 1])
+            self.glow = self.lines_of(rows.points[:, 0]) + self.lines_of(rows.points[:, 1])
             self.wait(14)
             self.picture()
             self.glow = []
@@ -783,6 +856,12 @@ class Steps(Play):
         opening = self._points_at(operation["through"])
         group = work.group(int(work.owner[opening[0]]))
         self.enter([group])
+        body = self.body_of(int(work.owner[opening[0]]))
+        if body:
+            if not body.here:
+                self.stand_up(body, group)
+            self.turn_body(body, opening)
+            return
         if not set(group) & self.solid:
             self.inflate(group)
         self.wait(4)
@@ -835,8 +914,16 @@ class Steps(Play):
         return False
 
     def _stuff(self, operation: dict) -> None:
-        group = self.work.group(int(self.work.owner[self._points_at(operation["through"])[0]]))
+        part = int(self.work.owner[self._points_at(operation["through"])[0]])
+        group = self.work.group(part)
         self.enter([group])
+        body = self.body_of(part)
+        if body:
+            if not body.here:
+                body.is_out = True
+                self.stand_up(body, group)
+            self.fill_body(body)
+            return
         self.simulate(group, 34, pressure=4.0)
         self.picture()
 
@@ -850,6 +937,9 @@ class Steps(Play):
         group = work.group(int(work.owner[line[0, 0]]))
         self.enter([group])
         self.face(line[:, 0])
+        if self.body_of(int(work.owner[line[0, 0]])):
+            self._run([line[:, 0]], 20)
+            return
         self.simulate(group, 12, pressure=0.6)
         self._run([line[:, 0]], 20)
         self.waiting = self._halves(seam, group)
@@ -1136,9 +1226,9 @@ class Steps(Play):
         self.enter([self.work.group(int(self.work.owner[points[0]]))])
         self.face(points)
         self.glow = (
-            self._lines_of(points)
+            self.lines_of(points)
             if "seam" not in target
-            else self._lines_of(self.work.rows(target["seam"]).points[:, 0])
+            else self.lines_of(self.work.rows(target["seam"]).points[:, 0])
         )
         self.wait(16)
         self.picture()
@@ -1163,13 +1253,6 @@ class Steps(Play):
             rows = self.work.rows(target["seam"])
             return rows.points[rows.gap].ravel() if rows.gap.any() else rows.points[:, 0]
         return np.concatenate(self.along(self._strips_of(target)))
-
-    def _lines_of(self, points: Indices) -> list[Indices]:
-        """
-        Lines of points, split where they go to another part.
-        """
-        cuts = np.flatnonzero(np.diff(self.work.owner[points])) + 1
-        return [run for run in np.split(points, cuts) if len(run) > 1]
 
 
 def _facing(points: Indices, first: Indices, second: Indices) -> tuple[Indices, Indices]:

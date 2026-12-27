@@ -47,6 +47,9 @@ seconds.
 - `the picture of step N may be wrong` is about the picture. `check` decides about the design
 - The cloth shows how the pieces lie. It is no fitting: it has no weight and no body in it, and folds of
   thick fabric look like thin ones
+- A toy stands on its limbs, or as its largest piece is drawn. `on_top(left.back)` names the edge that is
+  on top instead
+- The picture of a turning step shows the work on its way
 - What only a `manual()` says is not acted out, and a limb that is sewn on by hand is not shown
 
 ## Not rated

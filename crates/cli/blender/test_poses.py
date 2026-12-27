@@ -12,8 +12,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 
 from cloth import Cloth, neighbors
+from form import volume
 from play import Play
 from poses import carry, closed, fit, fit_space, fold_between, through, wrapped
+from steps import Steps
 from work import MM, Work
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
@@ -172,6 +174,76 @@ def test_a_band_that_is_folded_back_in_places_is_twisted() -> None:
         up = np.where(flat[:, 0] < share * wide * MM + 1e-9 * share, -1.0, 1.0)
         work.at[band] = flat * np.column_stack([up**2, up, up**2]) + (0.0, high * MM, 0.0)
         assert play.is_twisted(1, rows) == expected, share
+
+
+def _ring(points: list[tuple[float, float]], name: str, fabric: str = "cotton") -> dict:
+    return {
+        "piece": name,
+        "fabric": fabric,
+        "points": [{"x_mm": x, "y_mm": y} for x, y in points],
+        "allowance_mm": [5.0] * len(points),
+        "creases": [],
+        "marks": {},
+        "edges": ["edge"] * len(points),
+        "finishes": {},
+        "is_filling": False,
+    }
+
+
+def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
+    """
+    A small cushion with a strip in its upper seam: the strip is inside until the cushion is turned.
+    """
+    side, high, n = 100.0, 20.0, 10
+    way = [side * i / n for i in range(n)]
+    square = [(x, 0.0) for x in way] + [(side, y) for y in way]
+    square += [(side - x, side) for x in way] + [(0.0, side - y) for y in way]
+    strip = [(x, 0.0) for x in [*way, side]] + [(side - x, high) for x in [*way, side]]
+    # The back lies on the front with its left and right exchanged.
+    back = [square.index((side - x, y)) for x, y in square]
+    around = [*range(3 * n, 4 * n), *range(2 * n + 1)]
+    top = list(range(2 * n, 3 * n + 1))
+    faces = [{"face": "up"}, {"face": "down"}]
+
+    def seam(places: list, opening: list[float] | None, layers: list[dict]) -> dict:
+        at = np.linspace(0, 1, len(places)).tolist()
+        plain = {"kind": "plain", "caught": [], "zip": None}
+        return {**plain, "places": places, "at": at, "opening": opening, "layers": layers}
+
+    seams = {
+        "top": seam([[[0, i], [2, k], [1, back[i]]] for k, i in enumerate(top)], None, faces),
+        "around": seam([[[0, i], [1, back[i]]] for i in around], [0.4, 0.6], faces),
+    }
+    seams["top"]["layers"] = [faces[0], *faces]
+    through = {"on": "seam", "seam": "around"}
+    operations = [
+        {"type": "sew", "seam": "top"},
+        {"type": "sew", "seam": "around"},
+        {"type": "turn", "through": through},
+        {"type": "stuff", "through": through},
+        {"type": "close", "seam": "around"},
+    ]
+    pieces = [_ring(square, "front"), _ring(square, "back"), _ring(strip, "spikes")]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    steps = [{"operation": operation, "lies": None} for operation in operations]
+    work = Work({**scene, "steps": steps, "on_top": []})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    toy = played.body_of(0)
+    assert toy is not None
+    body, held = np.concatenate([work.parts[0].points, work.parts[1].points]), work.parts[2].points
+    outside = played.pose(toy)
+    toy.is_out = False
+    inside = played.pose(toy)
+    assert inside[held][:, 1].max() < inside[body][:, 1].max() + 0.003
+    assert outside[held][:, 1].max() > outside[body][:, 1].max() + 0.8 * high * MM
+    faces = work.faces_of([0, 1])
+    assert np.isclose(volume(outside, faces), -volume(inside, faces))
+    assert volume(outside, faces) > 0.1 * (side * MM) ** 3
+    # The finished work has the strip on top. The third direction is up in a picture.
+    last = played.frames[played.pictures[-1]].at
+    assert last[held][:, 2].max() > last[body][:, 2].max()
 
 
 def test_neighbors_share_a_side() -> None:

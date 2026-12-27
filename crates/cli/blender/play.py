@@ -6,6 +6,8 @@ import math
 from collections.abc import Callable
 
 import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 from cloth import Cloth, neighbors
 from poses import Indices, Mask, Points, about, carry, ease_in_out, fit, fold_between
@@ -68,6 +70,8 @@ class Play:
         self.fixed: set[int] = set()
         # Which way pressure pushes a form open: -1 while it is inside out.
         self.outward: dict[int, float] = {}
+        # What was turned right side out, so that its seams are not seen.
+        self.outside: set[int] = set()
         # Where the parts lay before they stood up.
         self.lying: dict[int, Points] = {}
         self.stand, self.rise, self.turn = 0.0, SOLID_RISE, SOLID_TURN
@@ -90,7 +94,12 @@ class Play:
         seen = [i for i in self.shown if not (is_filling[i] and self.stand > 0.5)] or list(
             self.shown
         )
-        lines = [line for part in seen for line in self.lines.get(part, [])]
+        lines = [
+            line
+            for part in seen
+            for line in self.lines.get(part, [])
+            if part not in self.outside or not line.is_hidden
+        ]
         solid = self.rise, self.turn
         rise, turn = (a + (b - a) * self.stand for a, b in zip(FLAT_LOOK, solid, strict=True))
         at = self.work.at @ about(np.array([1.0, 0.0, 0.0]), math.pi / 2 * self.stand).T
@@ -403,6 +412,29 @@ class Play:
             if i == 1:
                 self.picture()
 
+    def sides_seen(self) -> dict[int, tuple[float, float]]:
+        """
+        How much of the right side and of the wrong side of each part is seen from around the work.
+        """
+        work, parts = self.work, self.shown
+        faces, owner = (
+            work.faces_of(parts),
+            np.repeat(parts, [len(work.parts[i].faces) for i in parts]),
+        )
+        a, b, c = (work.at[faces[:, i]] for i in range(3))
+        cross, middle = np.cross(b - a, c - a), (a + b + c) / 3
+        cloth = BVHTree.FromPolygons(work.at.tolist(), faces.tolist())
+        size, seen = work.size(parts), {part: np.zeros(2) for part in parts}
+        some = np.unique(np.linspace(0, len(faces) - 1, min(len(faces), 1500)).astype(int))
+        for turn in np.linspace(0, 2 * math.pi, 12, endpoint=False):
+            way = np.array([math.sin(turn), 0.25, math.cos(turn)])
+            facing = cross[some] @ way
+            for face, much in zip(some.tolist(), facing.tolist(), strict=True):
+                start = Vector(middle[face] + 1e-3 * size * way)
+                if cloth.ray_cast(start, Vector(way))[0] is None:
+                    seen[int(owner[face])][0 if much > 0 else 1] += abs(much)
+        return {part: (float(sides[0]), float(sides[1])) for part, sides in seen.items()}
+
     def doubt(self) -> str | None:
         """
         What is wrong with the work as it lies there, when the cloth did not settle.
@@ -413,7 +445,7 @@ class Play:
             return None
         # Each piece for itself: in a large work, a small one that is ruined hardly counts.
         for part in parts:
-            found = self._doubt_of(part)
+            found = self.doubt_of(part, is_body=self.stand > 0.5)
             if found:
                 return found
         if self.stand > 0.5:
@@ -432,9 +464,9 @@ class Play:
                 return f"seams are open by {100 * widest:.0f} percent of the size of the work"
         return None
 
-    def _doubt_of(self, part: int) -> str | None:
+    def doubt_of(self, part: int, *, is_body: bool) -> str | None:
         """
-        What is wrong with the cloth of one piece.
+        What is wrong with the cloth of one piece, which has more folds when it lies on the table.
         """
         work = self.work
         name, faces = work.parts[part].name, work.parts[part].faces
@@ -444,7 +476,7 @@ class Play:
         strain = float(np.percentile(np.abs(now / flat - 1), 90))
         if strain > STRAINED:
             return f'"{name}" is stretched or squeezed by {100 * strain:.0f} percent'
-        if self.stand > 0.5:
+        if is_body:
             folds = self.sharp_folds(faces)
             if folds.sum() >= FEW and folds.mean() > PIECE_CRUMPLED:
                 return f'"{name}" is crumpled'

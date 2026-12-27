@@ -34,7 +34,8 @@ fn film(example: &str, more: &[&str], output: &Path) -> Output {
         .expect("the program starts")
 }
 
-/// Straps, a lining, and turning are in the tote. The mask has pleats, and the skirt darts and a zip.
+/// Straps, a lining, and turning are in the tote. The mask has pleats, and the skirt darts and a zip. The
+/// dinosaur is stuffed, and has limbs and spikes in its seams.
 #[test]
 fn every_step_has_a_picture_that_is_not_in_doubt() {
     if blender().is_none() {
@@ -60,6 +61,7 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
         ("mask", 15),
         ("skirt", 16),
         ("pencil_case", 12),
+        ("dinosaur", 31),
     ]
     .map(one)
     .into();
@@ -91,7 +93,7 @@ fn the_scripts_place_pieces_as_they_should() {
         "{said}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(said.matches("passed test_").count(), 9, "{said}");
+    assert_eq!(said.matches("passed test_").count(), 10, "{said}");
 }
 
 /// A program in the place of Blender that writes empty pictures of the steps up to a number.

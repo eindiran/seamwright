@@ -2,12 +2,12 @@
 //! the steps with their text and their rating.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use seamwright_kernel::{Ring, obstacles, rings, seam_letters};
 use seamwright_model::{
-    Attached, Construction, Dart, Design, Ease, Finish, Machine, Operation, Panel, Point, Seam,
-    Trim,
+    Attached, Construction, Dart, Design, Ease, EdgeName, Finish, Machine, Operation, Panel, Point,
+    Seam, Trim,
 };
 use serde::Serialize;
 
@@ -25,6 +25,7 @@ pub struct Scene<'a> {
     trims: &'a BTreeMap<String, Trim>,
     bows: &'a BTreeMap<String, seamwright_model::Bow>,
     steps: Vec<SceneStep<'a>>,
+    on_top: &'a [EdgeName],
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +83,36 @@ fn drawn(operation: &Operation) -> Cow<'_, Operation> {
     }
 }
 
+/// Whether a piece disappears inside the work, such as batting or interfacing. Felt can be a patch, or
+/// stand out of a seam.
+fn is_filling(design: &Design, piece: &str) -> bool {
+    let Some(panel) = design.panel_of(piece) else {
+        return false;
+    };
+    if design.materials[&panel.material].construction != Construction::Nonwoven {
+        return false;
+    }
+    let is_laid_in = design.steps.iter().any(|step| match &step.operation {
+        Operation::Stack { pieces } => pieces.iter().any(|p| p == piece),
+        Operation::Fuse { piece: fused, .. } => fused == piece,
+        _ => false,
+    });
+    let between = design.seams.values().flat_map(|seam| {
+        let count = seam.layers.len();
+        seam.layers.iter().take(count.saturating_sub(1)).skip(1)
+    });
+    let held: BTreeSet<&str> = between
+        .flat_map(|layer| &layer.runs)
+        .filter(|run| run.piece == piece)
+        .map(|run| run.edge.as_str())
+        .collect();
+    is_laid_in
+        || panel
+            .outline
+            .iter()
+            .all(|edge| held.contains(edge.as_str()))
+}
+
 /// The design must have no errors.
 #[must_use]
 pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
@@ -121,7 +152,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
         let marks = marks.map(|(name, at)| (name.as_str(), at.iter().map(seen).collect()));
         ScenePiece {
             fabric: &panel.material,
-            is_filling: design.materials[&panel.material].construction == Construction::Nonwoven,
+            is_filling: is_filling(design, &ring.piece),
             is_strap: design.is_strap(&ring.piece),
             marks: marks.collect(),
             creases: creases(panel, seen),
@@ -143,6 +174,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
         bows: &design.bows,
         steps,
         colors: colors.collect(),
+        on_top: &design.on_top,
     }
 }
 

@@ -113,6 +113,10 @@ class Work:
             self.owner[part.points] = i
         self.sewn: list[str] = []
         self.closed: set[str] = set()
+        # The pieces that seams only hold between their outer layers, such as spikes.
+        layers = [self.owner[self.rows(seam).points] for seam in scene["seams"]]
+        inner = {int(i) for owner in layers for i in np.unique(owner[:, 1:-1])}
+        self.between = inner - {int(i) for owner in layers for i in np.unique(owner[:, [0, -1]])}
 
     def _add(self, name: str, fabric: str, points: Points, faces: Indices) -> Part:
         index = np.arange(len(points)) + self._count
@@ -336,6 +340,9 @@ class Work:
             points = self.parts[best[0]].points
             at[points] = best[1].of(flat[points])
             placed.add(best[0])
+        for part in parts:
+            if part in self.between:
+                at[self.parts[part].points, 2] += 0.006 * self.size(parts)
         for strap in straps:
             host = self.parts[self.hosts[strap]].points
             points = self.parts[strap].points

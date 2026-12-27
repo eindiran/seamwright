@@ -27,7 +27,7 @@ class Cloth:
         across = _across(faces)
         self.across = across
         self.span = np.linalg.norm(rest[across[:, 0]] - rest[across[:, 1]], axis=1)
-        self.point = _merged(self.count, pairs)
+        self.point = merged(self.count, pairs)
         self.merged = int(self.point.max()) + 1
         a, b, c = (rest[faces[:, i]] for i in range(3))
         size = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2
@@ -71,7 +71,7 @@ class Cloth:
         out = []
         for frame in range(1, frames + 1):
             before = at.copy()
-            at = at + 0.86 * speed + push * _outward(at, faces[walls])
+            at = at + 0.86 * speed + push * vertex_normals(at, faces[walls])
             share = min(1.0, frame / (0.67 * frames))
             for _ in range(rounds):
                 self._keep(at, edges, self.length, 1.0)
@@ -107,7 +107,10 @@ class Cloth:
         at += 1.6 * change / np.maximum(count, 1)[:, None]
 
 
-def _outward(at: Points, faces: Indices) -> Points:
+def vertex_normals(at: Points, faces: Indices) -> Points:
+    """
+    The direction in which each point looks, from the triangles around it.
+    """
     a, b, c = (at[faces[:, i]] for i in range(3))
     normal = np.cross(b - a, c - a)
     whole = np.zeros_like(at)
@@ -144,7 +147,7 @@ def _across(faces: Indices) -> Indices:
     )
 
 
-def _merged(count: int, pairs: Indices) -> Indices:
+def merged(count: int, pairs: Indices) -> Indices:
     """
     A number for each point, the same for all that are held together.
     """

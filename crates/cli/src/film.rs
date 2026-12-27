@@ -12,9 +12,11 @@ use seamwright_model::{Design, Machine};
 use crate::scene::{is_not_drawn, scene};
 
 /// The first one is started, and reads the others.
-const SCRIPTS: [(&str, &str); 7] = [
+const SCRIPTS: [(&str, &str); 9] = [
     ("film.py", include_str!("../blender/film.py")),
+    ("bodies.py", include_str!("../blender/bodies.py")),
     ("cloth.py", include_str!("../blender/cloth.py")),
+    ("form.py", include_str!("../blender/form.py")),
     ("play.py", include_str!("../blender/play.py")),
     ("poses.py", include_str!("../blender/poses.py")),
     ("stage.py", include_str!("../blender/stage.py")),
@@ -70,7 +72,7 @@ pub struct Progress {
 /// A step whose picture is missing or may be wrong.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Doubt {
-    /// Its number in the instructions, which count from 1.
+    /// Its number in the instructions, which count from 1, or 0 for the finished work.
     pub step: usize,
     pub reason: String,
 }
