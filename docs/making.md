@@ -50,7 +50,7 @@ a picture of each step, `finished.png`, and `steps.mp4`, and for work that stand
 - A toy stands on its limbs, or as its largest piece is drawn. `on_top(left.back)` names the edge that is
   on top instead
 - The picture of a turning step shows the work on its way
-- What only a `manual()` says is not acted out, and a limb that is sewn on by hand is not shown
+- What only a `manual()` says is not acted out
 
 ## Not rated
 

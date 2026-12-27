@@ -757,6 +757,13 @@ class Steps(Bodies):
         host = work.number[operation["piece"]]
         mark = work.scene["pieces"][host]["marks"][operation["mark"]]
         place = np.array([(p["x_mm"], p["y_mm"]) for p in mark]).mean(axis=0) * MM
+        if what["what"] == "form":
+            limb = work.group(work.number[what["piece"]])
+            self.enter([work.group(host), limb])
+            strips = self._strips_of({"edges": what["edges"]} if what["edges"] else what)
+            self.sew_limb(host, limb, place, np.concatenate(self.along(strips)))
+            self._run([self.limb_seam(limb)], 24)
+            return
         ribbon = work.ribbon[what.get("trim") or what["bow"]]
         self.enter([work.group(host)])
         spot = work.on(host, place[None])

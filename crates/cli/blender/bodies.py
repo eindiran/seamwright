@@ -196,10 +196,11 @@ class Bodies(Play):
 
     def body_shown(self) -> Body | None:
         """
-        The body on the table, when one stands there in its form.
+        The body that stands on the table in its form. A limb that hangs on it is not meant.
         """
-        found = (self.body_of(part) for part in self.shown)
-        return next((body for body in found if body and body.here), None)
+        found = [body for part in self.shown if (body := self.body_of(part)) and body.here]
+        held = {part for body in found for hung in body.hung for part in hung.parts}
+        return next((body for body in found if not body.here & held), None)
 
     def pose(self, body: Body) -> Points:
         """
@@ -428,6 +429,54 @@ class Bodies(Play):
         body.fill = 1.0
         self.show(body, None, 34)
         self.picture()
+
+    def sew_limb(self, host: int, limb: list[int], place: Points, end: Indices) -> None:
+        """
+        Set the open end of a stuffed limb, or a form that is closed, on a place of a body.
+        """
+        work, body = self.work, self.body_of(host)
+        if not body or host not in body.here:
+            message = "a limb is sewn on by hand before the body stands"
+            raise ValueError(message)
+        spot = work.on(host, place[None])
+        near = work.parts[host].points[
+            np.argsort(np.linalg.norm(work.rest[work.parts[host].points] - place, axis=1))[:12]
+        ]
+        self.face(near)
+        points = work.points_of(limb)
+        spot.above = 0.0
+        there = spot.place(work.at)[0]
+        spot.above = 1.0
+        away = spot.place(work.at)[0] - there
+        shape = work.at[points]
+        into = shape.mean(axis=0) - work.at[end].mean(axis=0)
+        # Turned the shortest way, so that what was up on the limb stays up.
+        into /= max(float(np.linalg.norm(into)), 1e-12)
+        axis = np.cross(into, away)
+        angle = math.atan2(float(np.linalg.norm(axis)), float(into @ away))
+        axis = (
+            axis / np.linalg.norm(axis)
+            if np.linalg.norm(axis) > 1e-9
+            else np.array([0.0, 0.0, 1.0])
+        )
+        goal = work.at.copy()
+        goal[points] = (shape - work.at[end].mean(axis=0)) @ about(axis, angle).T + there
+        # Each point of the end goes to the closest one of the body.
+        skin = work.points_of(sorted(body.here))
+        gap = np.linalg.norm(goal[end][:, None] - work.at[skin][None], axis=2)
+        seam = skin[gap.argmin(axis=1)]
+        body.hung.append(Hung(sorted(limb), end, seam, goal[points].copy()))
+        work.held += list(zip(end.tolist(), seam.tolist(), strict=True))
+        self.go_as_one(limb, self._seen(body, self.pose(body), near), 30)
+        self.show(body, near)
+
+    def limb_seam(self, limb: list[int]) -> Indices:
+        """
+        The line around the end of a limb that was sewn on last.
+        """
+        body = self.body_shown()
+        found = [hung.mine for hung in body.hung if set(hung.parts) & set(limb)] if body else []
+        return found[-1] if found else self.work.points_of(limb)[:2]
 
     def tuck_body(self, body: Body, inner: list[int]) -> None:
         """

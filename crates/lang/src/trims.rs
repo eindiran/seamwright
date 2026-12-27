@@ -293,10 +293,15 @@ fn marked(design: &Design, piece: &str, mark: &str) -> anyhow::Result<Point> {
     match marks.get(mark).map(Vec::as_slice) {
         Some([place]) => Ok(*place),
         Some(_) => bail!("the mark \"{mark}\" of {piece} is a line. Give a place on it as (x, y)"),
-        None => match nearest(mark, marks.keys()) {
-            Some(near) => bail!("{piece} has no mark \"{mark}\", did you mean \"{near}\"?"),
-            None => bail!("{piece} has no mark \"{mark}\""),
-        },
+        None => {
+            let known: Vec<&str> = marks.keys().map(String::as_str).collect();
+            let hint = match nearest(mark, marks.keys()) {
+                Some(near) => format!(", did you mean \"{near}\"?"),
+                None if known.is_empty() => String::new(),
+                None => format!(". Its marks are: {}", known.join(", ")),
+            };
+            bail!("{piece} has no mark \"{mark}\"{hint}")
+        }
     }
 }
 

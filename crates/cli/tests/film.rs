@@ -73,17 +73,21 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
     }
 }
 
-/// The usual way does not get a round base onto a tube, and the other one does.
+/// A round base in a bag with a lining, and limbs that are sewn onto a stuffed bear by hand. The scripts
+/// themselves say when the lining is outside, or when a limb is not seen in the end.
 #[test]
-fn a_round_lined_bag_ends_with_its_lining_inside() {
+fn round_bags_and_bears_are_whole_in_the_end() {
     if blender().is_none() {
         return;
     }
-    let directory = tempfile::tempdir().expect("a directory");
-    let out = film_of("crates/cli/tests/round_bag.star", &[], directory.path());
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{said}");
-    assert!(!said.contains("may be wrong"), "{said}");
+    for name in ["round_bag", "bear"] {
+        let directory = tempfile::tempdir().expect("a directory");
+        let design = format!("crates/cli/tests/{name}.star");
+        let out = film_of(&design, &[], directory.path());
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {said}");
+        assert!(!said.contains("may be wrong"), "{name}: {said}");
+    }
 }
 
 #[test]

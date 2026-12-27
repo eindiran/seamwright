@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail, ensure};
 use seamwright_model::{Design, Machine};
 
-use crate::scene::{is_not_drawn, scene};
+use crate::scene::scene;
 
 /// The first one is started, and reads the others.
 const SCRIPTS: [(&str, &str); 9] = [
@@ -134,18 +134,7 @@ impl<'a> Film<'a> {
             .prefix("seamwright-film-")
             .tempdir()
             .context("making a temporary directory")?;
-        let mut doubts = self.draw(design, machine, output, work.path())?;
-        let missing = design.steps.iter().enumerate();
-        let missing = missing.filter(|(_, step)| is_not_drawn(&step.operation));
-        doubts.extend(missing.map(|(i, _)| {
-            Doubt {
-                step: i + 1,
-                reason:
-                    "what is sewn on by hand is not shown, neither here nor in the later pictures"
-                        .to_owned(),
-            }
-        }));
-        Ok(doubts)
+        self.draw(design, machine, output, work.path())
     }
 
     fn draw(

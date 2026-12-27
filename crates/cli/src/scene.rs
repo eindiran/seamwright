@@ -1,13 +1,12 @@
 //! A design as Blender needs it: the pieces as rings of points, what each seam brings together, and
 //! the steps with their text and their rating.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use seamwright_kernel::{Ring, obstacles, rings, seam_letters};
 use seamwright_model::{
-    Attached, Construction, Dart, Design, Ease, EdgeName, Finish, Machine, Operation, Panel, Point,
-    Seam, Trim,
+    Construction, Dart, Design, Ease, EdgeName, Finish, Machine, Operation, Panel, Point, Seam,
+    Trim,
 };
 use serde::Serialize;
 
@@ -63,24 +62,9 @@ struct SceneStep<'a> {
     text: String,
     ease: Ease,
     reason: Option<String>,
-    operation: Cow<'a, Operation>,
+    operation: &'a Operation,
     /// For a patch: its ring where it lies on the other piece.
     lies: Option<Vec<Point>>,
-}
-
-/// True for a step that the film cannot act out: a limb that is sewn on by hand stays beside the
-/// work.
-pub(crate) fn is_not_drawn(operation: &Operation) -> bool {
-    let form = |what: &Attached| matches!(what, Attached::Form { .. });
-    matches!(operation, Operation::Attach { what, .. } if form(what))
-}
-
-fn drawn(operation: &Operation) -> Cow<'_, Operation> {
-    if is_not_drawn(operation) {
-        Cow::Owned(Operation::Manual)
-    } else {
-        Cow::Borrowed(operation)
-    }
 }
 
 /// Whether a piece disappears inside the work, such as batting or interfacing. Felt can be a patch, or
@@ -128,7 +112,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
             text,
             ease: worst.map_or(Ease::Natural, |o| o.ease),
             reason: worst.map(|o| o.reason.clone()),
-            operation: drawn(&step.operation),
+            operation: &step.operation,
             lies: lies(design, &rings, &step.operation),
         }
     });
