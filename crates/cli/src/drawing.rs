@@ -723,7 +723,7 @@ impl Sketch<'_> {
         let gap = 0.5 * self.look.style.text.title.size;
         let center = Point::new(
             self.out.width_mm + gap + card.size.x / 2.0,
-            self.out.height_mm / 2.0,
+            (self.out.height_mm / 2.0).max(card.size.y / 2.0),
         );
         self.out.width_mm += gap + card.size.x;
         self.out.height_mm = self.out.height_mm.max(center.y + card.size.y / 2.0);
@@ -883,8 +883,20 @@ pub(crate) fn fills(style: &Style, color: Paint) -> (Paint, Paint) {
 
 /// One pattern with everything that is printed on it, in one size or in several.
 pub(crate) fn pattern(nest: &Nest, look: &Look, color: Paint, design: &str) -> Drawing {
+    pattern_across(nest, look, color, design, &[])
+}
+
+/// The same for a pattern that is printed on several pages, with texts and letters clear of the
+/// borders between them.
+pub(crate) fn pattern_across(
+    nest: &Nest,
+    look: &Look,
+    color: Paint,
+    design: &str,
+    borders: &[[Point; 2]],
+) -> Drawing {
     if nest.sizes.len() > 1 {
-        return nested(nest, look, color, design);
+        return nested(nest, look, color, design, borders);
     }
     let pattern = nest.base();
     let style = &look.style;
@@ -904,6 +916,9 @@ pub(crate) fn pattern(nest: &Nest, look: &Look, color: Paint, design: &str) -> D
         },
         room: Room::new(pattern.sewing_line.clone()),
     };
+    for border in borders {
+        sketch.room.block(border);
+    }
     let (inside, allowance) = fills(style, color);
     sketch
         .out

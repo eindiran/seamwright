@@ -259,7 +259,8 @@ impl PleatLines {
 }
 
 /// The lines of every pleat of a panel, each once.
-pub(crate) fn pleats(panel: &Panel) -> Vec<PleatLines> {
+#[must_use]
+pub fn pleats(panel: &Panel) -> Vec<PleatLines> {
     /// How far the lines of a pleat go that starts at one edge only.
     const SHOWN_MM: f64 = 60.0;
     let mut out = Vec::new();

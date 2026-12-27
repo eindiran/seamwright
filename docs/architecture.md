@@ -109,9 +109,7 @@ sees it, so checks and the solver have no rules of their own for either.
   the width, the fold, and the ends. Its long edges have the finish `Inside`, which needs no work
 - A seam holds the ends of trims that it catches, each at a fraction of its length. The end gets the
   seam's allowance, and every layer gets the marks. The layers do not have to be split for it
-- A bow is three trims and a step that joins them
 - The weight of stuffing rests on a guess of the volume: 0.6 of a ball with the surface of its form
-- Bought trims, stuffing, binding, and `buy()` make up the shopping list
 
 ## Sizes
 
@@ -155,6 +153,9 @@ sees it, so checks and the solver have no rules of their own for either.
 - The scripts use Blender's API, which is under the GPL. They are separate files, and MIT is compatible
 - After each step the cloth is checked for strain, open seams, and sharp folds, and the step is named when
   the picture may be wrong
+- Blender runs as a separate headless process, and seamwright works without it
+- Ratings come from lengths on the flat pieces. Cloth that is simulated has no part in them, because the
+  lengths explain nearly all steps of known difficulty. `cloth.py` knows no contact, and would need it
 
 ## Agents
 
@@ -171,7 +172,10 @@ sees it, so checks and the solver have no rules of their own for either.
   letters it uses, so both look the same on a machine without the font
 - Paper is white: the PDF darkens colors that are too light for it, and leaves colored areas out
   unless the style asks for them. A picture for a screen has larger letters than paper
-- The title of a piece and its grain line are put where they cover nothing (`room.rs`)
+- Titles, letters, and grain lines are put where they cover nothing and cross no border between two
+  pages (`room.rs`). Patterns that fit on one page share it
+- The PDF's drawing of a step is flat, and needs no Blender. `lay.rs` puts the pieces on each other along
+  the seam, or beside each other where the seam is round or curves, and `figure.rs` draws them
 
 ## Solver
 
@@ -220,14 +224,8 @@ outer layers of a seam only catch is a form of its own (`form_of`), which is tur
 
 | Next | Work |
 | --- | --- |
-| 1 | Lines of quilting, pictures in the instructions, a printed fabric layout |
+| 1 | Lines of quilting, a printed fabric layout |
 | 2 | DXF for pattern software |
-
-### Simulation
-
-- Blender runs as a separate headless process, and seamwright works without it
-- Ratings come from lengths on the flat pieces. Cloth that is simulated has no part in them, because the
-  lengths explain nearly all steps of known difficulty. `cloth.py` knows no contact, and would need it
 
 ## Tests
 

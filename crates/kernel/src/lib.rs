@@ -27,7 +27,7 @@ pub use draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfol
 pub use grade::check_sizes;
 pub use handle::obstacles;
 pub use layout::{FabricNeed, Rows, fabric_needs, rows};
-pub use mouth::{PleatLines, Pressed, pressed};
+pub use mouth::{PleatLines, Pressed, pleats, pressed};
 pub use order::{is_folded_late, stuffed_volume_mm3, worked_on};
 pub use outline::{EdgeShape, corner_angles, signed_area};
 pub use path::{

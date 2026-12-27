@@ -536,6 +536,23 @@ impl Style {
         out
     }
 
+    /// Takes over the colors that a design gives its fabrics, as pale as a palette, where the
+    /// style does not say otherwise. On a dark page the palette stays.
+    pub fn take_fabrics<'a>(&mut self, fabrics: impl Iterator<Item = (&'a str, Rgb)>) {
+        if self.page.color.0.is_some_and(|c| lightness(c) < 0.5) || self.has_no_color() {
+            return;
+        }
+        for (name, color) in fabrics {
+            let pale = Paint(Some(lightened(mixed(color, [255; 3], 0.55))));
+            let own = Material { color: pale };
+            self.materials.entry(name.to_owned()).or_insert(own);
+        }
+    }
+
+    fn has_no_color(&self) -> bool {
+        self.pieces.palette.iter().all(|p| p.0.is_none())
+    }
+
     /// The color of each material, by the order of the materials.
     pub fn material_colors<'a>(
         &self,
@@ -558,7 +575,7 @@ pub(crate) fn is_font_file(font: &str) -> bool {
 }
 
 /// How light a color looks, from 0 for black to 1 for white.
-fn lightness([r, g, b]: Rgb) -> f64 {
+pub(crate) fn lightness([r, g, b]: Rgb) -> f64 {
     (0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b)) / 255.0
 }
 
@@ -617,6 +634,24 @@ mod tests {
         assert_eq!(style.lines.cut.color, Paint(Some([0, 0, 0])), "from mono");
         assert_eq!(style.text.title.font, ["/brand/fonts/Own.ttf"]);
         assert!(style.text.body.font.len() > 1, "a list from studio");
+    }
+
+    #[test]
+    fn a_fabric_has_the_color_of_the_style_then_of_the_design() {
+        let mut style = read("[materials.canvas]\ncolor = \"#ddeeff\"\n").unwrap();
+        let own = [("canvas", [200, 0, 0]), ("felt", [0, 90, 0])];
+        style.take_fabrics(own.into_iter());
+        let colors = style.material_colors(["canvas", "felt"].into_iter());
+        assert_eq!(colors["canvas"], Paint(Some([0xdd, 0xee, 0xff])));
+        let Paint(Some([red, green, blue])) = colors["felt"] else {
+            panic!("felt has no color");
+        };
+        assert!(green > red && green > blue, "{red} {green} {blue}");
+        assert!(lightness([red, green, blue]) > 0.6, "pale enough for text");
+
+        let mut plain = Style::load("mono").unwrap();
+        plain.take_fabrics(own.into_iter());
+        assert!(plain.materials.is_empty(), "a style without any color");
     }
 
     #[test]

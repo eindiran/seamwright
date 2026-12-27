@@ -19,6 +19,8 @@ pub struct Scene<'a> {
     /// The distance between points inside the pieces.
     step_mm: f64,
     pieces: Vec<ScenePiece<'a>>,
+    /// The fabrics whose color is given.
+    colors: BTreeMap<&'a str, [u8; 3]>,
     seams: BTreeMap<String, SceneSeam<'a>>,
     trims: &'a BTreeMap<String, Trim>,
     bows: &'a BTreeMap<String, seamwright_model::Bow>,
@@ -65,7 +67,8 @@ struct SceneStep<'a> {
     lies: Option<Vec<Point>>,
 }
 
-/// True for a step that the film cannot act out: a limb that is sewn on by hand stays beside the work.
+/// True for a step that the film cannot act out: a limb that is sewn on by hand stays beside the
+/// work.
 pub(crate) fn is_not_drawn(operation: &Operation) -> bool {
     let form = |what: &Attached| matches!(what, Attached::Form { .. });
     matches!(operation, Operation::Attach { what, .. } if form(what))
@@ -129,6 +132,8 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
             allowance_mm: ring.allowance_mm,
         }
     });
+    let colors = design.materials.iter();
+    let colors = colors.filter_map(|(name, m)| Some((name.as_str(), m.color?)));
     Scene {
         name: &design.name,
         step_mm,
@@ -137,6 +142,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
         trims: &design.trims,
         bows: &design.bows,
         steps,
+        colors: colors.collect(),
     }
 }
 
@@ -184,7 +190,7 @@ fn step(design: &Design) -> f64 {
     (area / POINTS).sqrt().clamp(4.0, 30.0)
 }
 
-fn lies(design: &Design, rings: &[Ring], operation: &Operation) -> Option<Vec<Point>> {
+pub(crate) fn lies(design: &Design, rings: &[Ring], operation: &Operation) -> Option<Vec<Point>> {
     let Operation::SewOn {
         piece, onto, at, ..
     } = operation

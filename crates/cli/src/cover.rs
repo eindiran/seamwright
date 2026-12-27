@@ -3,11 +3,13 @@
 use kurbo::{Point, Vec2};
 use seamwright_kernel::rows;
 
-use crate::describe::instructions;
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
+use crate::guide;
+use crate::ink::Sides;
 use crate::lists::{cutting_list, fabric_list, shopping_list};
 use crate::pdf::{Paper, Plan};
 use crate::range::{Nest, SizeRange};
+use crate::report::Handling;
 use crate::report::assumptions;
 use crate::sheet::{colors, legend, text_height};
 use crate::style::{Role, TitleLine};
@@ -99,7 +101,7 @@ fn first_page(
     range: &SizeRange,
     nests: &[Nest],
     look: &Look,
-    plans: &[Plan],
+    (plans, tiles): (&[Plan], usize),
     size: Vec2,
 ) -> Drawing {
     let mut page = Drawing::default();
@@ -113,7 +115,6 @@ fn first_page(
         0.0,
         &range.title(),
     );
-    let tiles: usize = plans.iter().map(Plan::pages).sum();
     let pieces = range.base().design.pieces.len();
     let summary = format!(
         "{pieces} pieces, {} patterns, {tiles} pages at true size",
@@ -251,16 +252,18 @@ fn overview(range: &SizeRange, nests: &[Nest], look: &Look, plans: &[Plan], area
     out
 }
 
-/// The pages before the patterns.
+/// The pages before the patterns. The first look is for paper, and the second one has the colors of
+/// the fabrics.
 pub(crate) fn pages(
     range: &SizeRange,
     nests: &[Nest],
-    look: &Look,
-    plans: &[Plan],
+    [look, colored]: [&Look; 2],
+    (plans, tiles): (&[Plan], usize),
     paper: Paper,
+    handling: &[Handling],
 ) -> Vec<Drawing> {
     let size = Vec2::from(paper.size_mm());
-    let first = first_page(range, nests, look, plans, size);
+    let first = first_page(range, nests, look, (plans, tiles), size);
     let text = |scale: f64| {
         let smaller = Look {
             style: look.style.scaled(scale),
@@ -273,6 +276,9 @@ pub(crate) fn pages(
             y: size.y - MARGIN_MM,
             done: Vec::new(),
         };
+        if range.sizes.len() == 1 {
+            text.section("Finished", &finished(range), false);
+        }
         let mut sizes = range.measurements();
         if range.sizes.len() > 1 {
             sizes.insert(0, slashes(range));
@@ -286,8 +292,6 @@ pub(crate) fn pages(
         text.section("Buy, besides the fabric", &buy, false);
         let assumed = range.list(|s| assumptions(&s.design));
         text.section("Assumed, and not confirmed by anyone", &assumed, false);
-        let steps = range.list(|s| instructions(&s.design));
-        text.section("Sew", &steps, true);
         text.turn_page();
         text.done
     };
@@ -299,10 +303,24 @@ pub(crate) fn pages(
     } else {
         usual
     });
+    let sides = colors(nests, &colored.style).into_iter();
+    let sides = sides.map(|(name, color)| {
+        let fabric = range.base().design.materials.get(&name);
+        let own = fabric.and_then(|m| m.color).filter(|_| color.0.is_some());
+        (name, own.map_or_else(|| Sides::new(color), Sides::of))
+    });
+    let sides = sides.collect();
+    pages.extend(guide::pages(range, look, &sides, handling, size));
     for page in &mut pages {
         (page.width_mm, page.height_mm) = paper.size_mm();
     }
     pages
+}
+
+/// What the design was asked to measure, as it came out.
+fn finished(range: &SizeRange) -> Vec<String> {
+    let all = range.base().design.requirements.iter();
+    all.map(|r| format!("{}: {}", r.name, r.actual)).collect()
 }
 
 /// What a number such as "80 / 84 / 88" means.

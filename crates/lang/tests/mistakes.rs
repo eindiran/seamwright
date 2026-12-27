@@ -679,3 +679,25 @@ fn a_zip_that_a_seam_cannot_hold() {
         Code::Evaluation,
     );
 }
+
+#[test]
+fn a_color_is_six_digits() {
+    let felt = |color: &str| {
+        let source = format!(
+            "felt = material(\"felt\", color = \"{color}\", construction = \"nonwoven\", \
+             usable_width = 90 * cm, origin = given_by(\"test\"))\n"
+        );
+        evaluate("test.star", &(START.to_owned() + &source))
+    };
+    let design = felt("#4F7f3a").expect("a color");
+    assert_eq!(design.materials["felt"].color, Some([0x4f, 0x7f, 0x3a]));
+    assert_eq!(design.materials["canvas"].color, None);
+    for wrong in ["green", "#4f7", "4f7f3a", "#+f+f+f", "#4f7f3a80"] {
+        let error = felt(wrong).expect_err(wrong);
+        assert!(
+            error.message.contains("has to be like"),
+            "{}",
+            error.message
+        );
+    }
+}

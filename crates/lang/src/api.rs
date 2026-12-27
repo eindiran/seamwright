@@ -195,6 +195,18 @@ pub(crate) fn origin(value: Value<'_>) -> anyhow::Result<Origin> {
     }
 }
 
+/// A color as on a web page, such as "#4f7f3a".
+fn rgb(text: &str) -> anyhow::Result<[u8; 3]> {
+    let digits = text
+        .strip_prefix('#')
+        .filter(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()));
+    let byte = |i: usize| u8::from_str_radix(&digits?[i..i + 2], 16).ok();
+    match [byte(0), byte(2), byte(4)] {
+        [Some(red), Some(green), Some(blue)] => Ok([red, green, blue]),
+        _ => bail!("color is \"{text}\", but has to be like \"#4f7f3a\""),
+    }
+}
+
 /// A material property: one number or a pair, with its own origin or the material's.
 fn property(
     value: Option<Value<'_>>,
@@ -596,6 +608,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] shrinkage: Option<Value<'v>>,
         #[starlark(require = named)] stretch: Option<Value<'v>>,
         #[starlark(require = named, default = false)] one_way: bool,
+        #[starlark(require = named)] color: Option<&str>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let name = &named(eval, name);
@@ -631,6 +644,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 "stretch",
             )?,
             one_way,
+            color: color.map(rgb).transpose()?,
         };
         for (what, given, most) in [
             ("stretch", &material.stretch, 3.0),

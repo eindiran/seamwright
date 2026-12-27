@@ -768,3 +768,22 @@ fn render_draws_a_png_of_the_asked_size() {
     let longer = pixels(16).max(pixels(20));
     assert!((790..=810).contains(&longer), "{longer}");
 }
+
+#[test]
+fn the_pdf_rates_the_steps_and_says_what_comes_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().to_str().unwrap();
+    let out = seamwright(&["export", "examples/pencil_case.star", "-o", to]);
+    assert!(out.status.success());
+    let file = dir.path().join("pencil-case-a4.pdf");
+    let pdf = Document::load(&file).unwrap();
+    let text = |page: u32| pdf.extract_text(&[page]).unwrap().replace('\n', " ");
+    let before = text(2);
+    assert!(before.contains("finished length: 210 mm"), "{before}");
+    let guide = text(3) + &text(4);
+    let after = |start: &str| guide.split_once(start).expect(start).1;
+    assert!(after("Sew seam C (around)").contains("Take care: 5.6 mm of fabric"));
+    let next = after("Take care: 5.6 mm").find("Sew seam D (lining)");
+    assert!(next.is_some(), "the rating stands at its step: {guide}");
+    assert!(guide.contains("leave open"), "a word in a drawing");
+}

@@ -88,7 +88,13 @@ class Stage:
         self.scene.view_settings.view_transform = "Standard"
         self._light()
         fabrics = list(dict.fromkeys(p.fabric for p in work.parts))
-        cloth = {name: _cloth(name, FABRICS[i % len(FABRICS)]) for i, name in enumerate(fabrics)}
+        own = work.scene["colors"]
+        cloth = {}
+        for i, name in enumerate(fabrics):
+            color = FABRICS[i % len(FABRICS)]
+            if name in own:
+                color = colorsys.rgb_to_hsv(*(part / 255 for part in own[name]))
+            cloth[name] = _cloth(name, color)
         self.pieces = [self._piece(part, cloth[part.fabric]) for part in work.parts]
         self.flaps = [self._flap(part, cloth[part.fabric]) for part in work.parts]
         self.thread = self._curve("thread", _flat("thread", THREAD))

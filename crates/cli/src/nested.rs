@@ -23,7 +23,13 @@ fn distance(place: Point, lines: &[&Vec<Point>]) -> f64 {
 
 /// Draws the sizes where their panels have the same origin. The words and letters are placed for
 /// the smallest one, so that they lie inside every size.
-pub(crate) fn nested(nest: &Nest, look: &Look, color: Paint, design: &str) -> Drawing {
+pub(crate) fn nested(
+    nest: &Nest,
+    look: &Look,
+    color: Paint,
+    design: &str,
+    borders: &[[Point; 2]],
+) -> Drawing {
     let pad = look.style.lines.cut.width / 2.0;
     let points = || nest.sizes.iter().flat_map(|(_, p)| &p.cut_line);
     let corner = |pick: fn(f64, f64) -> f64, start: f64| {
@@ -65,6 +71,9 @@ pub(crate) fn nested(nest: &Nest, look: &Look, color: Paint, design: &str) -> Dr
         },
         room: Room::new(smallest.sewing_line.clone()),
     };
+    for border in borders {
+        sketch.room.block(border);
+    }
     let (inside, _) = fills(&look.style, color);
     for (_, _, shape) in &shapes {
         sketch.out.area(shape.cut_line.clone(), "piece", inside);
@@ -108,8 +117,8 @@ pub(crate) fn nested(nest: &Nest, look: &Look, color: Paint, design: &str) -> Dr
     sketch.out
 }
 
-/// The names of the sizes at notches on a line that several sizes have in common. Elsewhere the line
-/// tells whose notch it is.
+/// The names of the sizes at notches on a line that several sizes have in common. Elsewhere the
+/// line tells whose notch it is.
 fn notch_names(sketch: &mut Sketch, shapes: &[(&str, usize, CutPattern)], looks: &[Look]) {
     const NEAR_MM: f64 = 1.0;
     for (i, ((name, _, shape), own)) in shapes.iter().zip(looks).enumerate() {

@@ -484,6 +484,7 @@ mod tests {
             shrinkage: None,
             stretch: None,
             one_way: false,
+            color: None,
         };
         let piece = Piece {
             panel: "square".into(),

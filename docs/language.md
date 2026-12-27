@@ -10,9 +10,9 @@ Look at `seamwright blocks` first: part of the design may be there. Then work in
 2. `seamwright check design.star`, and fix the first error. Later ones often follow from it
 3. `seamwright render design.star -o design.png`, and look at the picture
 4. Put the listed assumptions to the user
-5. `seamwright export design.star -o out` for the SVG and the PDF. Add `--paper letter` for a
-   customer in North America, and `--style own.toml` for other colors, fonts, or boxes. Start that
-   file from what `seamwright style` prints
+5. `seamwright export design.star -o out` for the SVG, and the PDF with a drawing of each step. Add
+   `--paper letter` for a customer in North America, and `--style own.toml` for other colors, fonts,
+   or boxes. Start that file from what `seamwright style` prints
 
 Errors stop an export. Warnings do not, but nearly always point at a real mistake. A passing check
 does not prove that a design can be sewn: walk through the printed instructions.
@@ -39,8 +39,8 @@ canvas = material(
     construction = "woven",             # or knit, nonwoven, leather
     origin = assumed_from("typical 10 oz canvas"),
     usable_width = sourced(145 * cm, given_by("shop listing")),
-    mass = 340 * gsm,
-    thickness = 0.6 * mm,
+    mass = 340 * gsm, thickness = 0.6 * mm,
+    color = "#2e5d8a",                  # of its right side, for drawings and the film
     shrinkage = (3 * pct, 2 * pct),     # along the grain, across it
     stretch = (0 * pct, 5 * pct),       # the same way
 )

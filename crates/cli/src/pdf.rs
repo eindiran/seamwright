@@ -13,8 +13,9 @@ use krilla::text::{Font, Tag, TextDirection};
 use kurbo::{BezPath, PathEl, Point, Rect, Shape, Vec2};
 
 use crate::cover;
-use crate::drawing::{Anchor, Drawing, Look, Mark, Stroke, pattern};
+use crate::drawing::{Anchor, Drawing, Look, Mark, Stroke, pattern_across};
 use crate::range::{Nest, SizeRange};
+use crate::report::Handling;
 use crate::room::{crosses, is_inside};
 use crate::sheet::colors;
 use crate::style::{Line, Rgb, Role};
@@ -127,6 +128,20 @@ impl Plan {
         )
     }
 
+    /// The lines between the pages, in the middle of what both of them have.
+    fn borders(&self) -> Vec<[Point; 2]> {
+        let (size, half) = (self.size(), OVERLAP_MM / 2.0);
+        let upright = (1..self.across).map(|column| {
+            let x = self.corner(column, 0).x + half;
+            [Point::new(x, 0.0), Point::new(x, size.y)]
+        });
+        let level = (1..self.up).map(|row| {
+            let y = self.corner(0, row - 1).y + half;
+            [Point::new(0.0, y), Point::new(size.x, y)]
+        });
+        upright.chain(level).collect()
+    }
+
     /// The borders of the pages, with their names, over the pattern.
     pub fn draw_grid(&self, look: &Look, out: &mut Drawing) {
         let line = Line {
@@ -134,23 +149,8 @@ impl Plan {
             ..look.style.lines.grain.clone()
         };
         let (size, half) = (self.size(), OVERLAP_MM / 2.0);
-        for column in 1..self.across {
-            let x = self.corner(column, 0).x + half;
-            out.line(
-                vec![Point::new(x, 0.0), Point::new(x, size.y)],
-                false,
-                "page",
-                &line,
-            );
-        }
-        for row in 1..self.up {
-            let y = self.corner(0, row - 1).y + half;
-            out.line(
-                vec![Point::new(0.0, y), Point::new(size.x, y)],
-                false,
-                "page",
-                &line,
-            );
+        for border in self.borders() {
+            out.line(border.to_vec(), false, "page", &line);
         }
         if self.across * self.up == 1 {
             return;
@@ -229,6 +229,50 @@ fn tiles(name: &str, drawn: &Drawing, plan: &Plan, look: &Look) -> Vec<Page> {
                 ],
             });
         }
+    }
+    out
+}
+
+/// Patterns that fit on one page, several of them together where there is room.
+fn shared(small: &[(&str, &Drawing, &Plan)], look: &Look) -> Vec<Page> {
+    /// Room for the scissors.
+    const APART_MM: f64 = 8.0;
+    let margin = Vec2::new(MARGIN_MM, MARGIN_MM);
+    let mut left: Vec<&(&str, &Drawing, &Plan)> = small.iter().collect();
+    // The highest ones first, in rows from the top of the page.
+    left.sort_by(|a, b| b.1.height_mm.total_cmp(&a.1.height_mm));
+    let mut out = Vec::new();
+    while let Some(first) = left.first() {
+        let (page, area) = (first.2.page, first.2.area());
+        let area_rect = Rect::from_origin_size(margin.to_point(), area.to_size());
+        let mut names = Vec::new();
+        let mut layers = Vec::new();
+        // The lower left corner of the next place in a row, and the top of the row below.
+        let (mut x, mut top, mut next) = (0.0, area.y, area.y);
+        left.retain(|(name, drawn, plan)| {
+            if plan.page != page {
+                return true;
+            }
+            if x > 0.0 && x + drawn.width_mm > area.x {
+                (x, top) = (0.0, next - APART_MM);
+            }
+            let low = top - drawn.height_mm;
+            let is_over = x + drawn.width_mm > area.x || low < 0.0;
+            if is_over && !names.is_empty() {
+                return true;
+            }
+            let place = margin + Vec2::new(x, low);
+            layers.push((drawn.marks.clone(), place, Some(area_rect)));
+            names.push(*name);
+            x += drawn.width_mm + APART_MM;
+            next = next.min(low);
+            false
+        });
+        let mut frame = Drawing::default();
+        let at = Point::new(MARGIN_MM, MARGIN_MM - 5.0);
+        frame.text(look, Role::Note, at, Anchor::Start, 0.0, &names.join(", "));
+        layers.push((frame.marks, Vec2::ZERO, None));
+        out.push(Page { size: page, layers });
     }
     out
 }
@@ -422,6 +466,7 @@ pub fn pdf(
     nests: &[Nest],
     look: &Look,
     paper: Paper,
+    handling: &[Handling],
 ) -> anyhow::Result<Vec<u8>> {
     let title = range.title();
     let on_paper = Look {
@@ -432,33 +477,57 @@ pub fn pdf(
     let with_color = look.style.pieces.print;
     let shown = if with_color { look } else { &on_paper };
     let colors = colors(nests, &shown.style);
-    let mut drawings: Vec<Drawing> = Vec::new();
-    for nest in nests {
-        let mut drawn = pattern(nest, shown, colors[&nest.base().material], &title);
+    let sketch = |nest: &Nest, borders: &[[Point; 2]]| {
+        let color = colors[&nest.base().material];
+        let mut drawn = pattern_across(nest, shown, color, &title, borders);
         if !with_color {
-            let is_tint = |mark: &Mark| matches!(mark, Mark::Area { class, .. } if ["piece", "allowance"].contains(class));
-            drawn.marks.retain(|mark| !is_tint(mark));
+            drawn.marks.retain(|mark| match mark {
+                Mark::Area { class, .. } => !["piece", "allowance"].contains(class),
+                _ => true,
+            });
         }
-        drawings.push(drawn);
-    }
-    let plan = |(nest, drawn): (&Nest, &Drawing)| {
-        let mut plan = Plan::new(drawn, paper);
+        drawn
+    };
+    let plan = |nest: &Nest| {
+        let first = sketch(nest, &[]);
+        let plan = Plan::new(&first, paper);
+        let borders = plan.borders();
+        // The pages decide where texts can be, and a text beside a piece can need another page.
+        let (drawn, mut plan) = if borders.is_empty() {
+            (first, plan)
+        } else {
+            let drawn = sketch(nest, &borders);
+            let plan = Plan::new(&drawn, paper);
+            (drawn, plan)
+        };
         if nest.is_unprinted() {
             plan.used.clear();
         }
-        plan
+        (drawn, plan)
     };
-    let plans: Vec<Plan> = nests.iter().zip(&drawings).map(plan).collect();
+    let (drawings, plans): (Vec<Drawing>, Vec<Plan>) = nests.iter().map(plan).unzip();
 
-    let cover = cover::pages(range, nests, &on_paper, &plans, paper).into_iter();
+    let all = || nests.iter().zip(&drawings).zip(&plans);
+    let is_small = |plan: &Plan| plan.pages() == 1 && plan.across * plan.up == 1;
+    let small = all().filter(|(_, plan)| is_small(plan));
+    let small: Vec<_> = small
+        .map(|((nest, drawn), plan)| (nest.base().title.as_str(), drawn, plan))
+        .collect();
+    let large = all().filter(|(_, plan)| !is_small(plan));
+    let mut sheets: Vec<Page> = large
+        .flat_map(|((nest, drawn), plan)| tiles(&nest.base().title, drawn, plan, &on_paper))
+        .collect();
+    sheets.extend(shared(&small, &on_paper));
+
+    let looks = [&on_paper, look];
+    let cover =
+        cover::pages(range, nests, looks, (&plans, sheets.len()), paper, handling).into_iter();
     let cover = cover.map(|page| Page {
         size: Vec2::new(page.width_mm, page.height_mm),
         layers: vec![(page.marks, Vec2::ZERO, None)],
     });
     let mut pages: Vec<Page> = cover.collect();
-    for ((nest, drawn), plan) in nests.iter().zip(&drawings).zip(&plans) {
-        pages.extend(tiles(&nest.base().title, drawn, plan, &on_paper));
-    }
+    pages.extend(sheets);
     let count = pages.len();
     for (i, page) in pages.iter_mut().enumerate() {
         let mut footer = Drawing::default();
@@ -494,4 +563,119 @@ pub fn pdf(
     document
         .finish()
         .map_err(|e| anyhow!("writing the PDF: {e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::range::Sized;
+    use crate::style::Paint;
+
+    fn nests(example: &str) -> Vec<Nest> {
+        let file = format!(
+            "{}/../../examples/{example}.star",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let source = std::fs::read_to_string(&file).unwrap();
+        let design = seamwright_lang::evaluate(&file, &source).unwrap();
+        let sizes = vec![Sized::new(design)];
+        SizeRange { sizes }.nests().unwrap()
+    }
+
+    #[test]
+    fn titles_and_letters_are_whole_on_one_page() {
+        let look = Look::load("studio").unwrap();
+        for nest in nests("tote").iter().filter(|n| !n.is_unprinted()) {
+            let color = colors(std::slice::from_ref(nest), &look.style)[&nest.base().material];
+            let first = pattern_across(nest, &look, color, "tote", &[]);
+            let borders = Plan::new(&first, Paper::A4).borders();
+            assert_ne!(borders.len(), 0);
+            let drawn = pattern_across(nest, &look, color, "tote", &borders);
+            let mut count = 0;
+            for mark in &drawn.marks {
+                let Mark::Text { at, role, text, .. } = mark else {
+                    continue;
+                };
+                if !matches!(role, Role::Title | Role::Body | Role::Letter) {
+                    continue;
+                }
+                count += 1;
+                let end = at.x + look.width(*role, text);
+                for [from, to] in &borders {
+                    let is_level = (from.y - to.y).abs() < 1e-9;
+                    let is_cut = if is_level {
+                        at.y < from.y && from.y < at.y + look.capital(*role)
+                    } else {
+                        at.x < from.x && from.x < end
+                    };
+                    assert!(!is_cut, "{text} at {at:?} lies across {from:?} to {to:?}");
+                }
+            }
+            assert!(count >= 3, "a title and some letters");
+        }
+    }
+
+    #[test]
+    fn small_patterns_share_pages_without_touching() {
+        let look = Look::load("studio").unwrap();
+        let sizes = [
+            (90.0, 120.0),
+            (60.0, 40.0),
+            (120.0, 200.0),
+            (30.0, 30.0),
+            (190.0, 270.0),
+        ];
+        let drawings = sizes.map(|(width_mm, height_mm)| {
+            let corners = [
+                (0.0, 0.0),
+                (width_mm, 0.0),
+                (width_mm, height_mm),
+                (0.0, height_mm),
+            ];
+            let mut drawn = Drawing {
+                width_mm,
+                height_mm,
+                ..Drawing::default()
+            };
+            drawn.area(
+                corners.map(Point::from).to_vec(),
+                "piece",
+                Paint(Some([9; 3])),
+            );
+            drawn
+        });
+        let plans = drawings.each_ref().map(|d| Plan::new(d, Paper::A4));
+        let small: Vec<_> = drawings
+            .iter()
+            .zip(&plans)
+            .map(|(d, p)| ("one", d, p))
+            .collect();
+        let pages = shared(&small, &look);
+        assert_eq!(pages.len(), 3);
+        let mut found = 0;
+        for page in &pages {
+            // The last layer has the names.
+            let (_, patterns) = page.layers.split_last().unwrap();
+            let places: Vec<Rect> = patterns
+                .iter()
+                .map(|(marks, by, _)| {
+                    let Mark::Area { points, .. } = &marks[0] else {
+                        panic!("a filled pattern");
+                    };
+                    Rect::from_points(points[0] + *by, points[2] + *by)
+                })
+                .collect();
+            let paper = Rect::from_origin_size(Point::ORIGIN, page.size.to_size());
+            for (i, place) in places.iter().enumerate() {
+                assert_eq!(
+                    paper.inset(-MARGIN_MM).union(*place),
+                    paper.inset(-MARGIN_MM)
+                );
+                let is_clear = |other: &Rect| place.intersect(*other).area() <= 0.0;
+                assert!(places[..i].iter().all(is_clear), "{places:?}");
+            }
+            found += places.len();
+        }
+        assert_eq!(found, sizes.len());
+    }
 }

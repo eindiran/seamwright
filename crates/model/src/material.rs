@@ -33,4 +33,6 @@ pub struct Material {
     pub stretch: Option<Sourced<WarpWeft>>,
     /// True for nap, pile, or a one-way print: pieces cannot be turned end for end.
     pub one_way: bool,
+    /// Red, green, and blue of its right side, for drawings.
+    pub color: Option<[u8; 3]>,
 }

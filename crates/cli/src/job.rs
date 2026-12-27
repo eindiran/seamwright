@@ -6,7 +6,7 @@ use anyhow::{Context, bail, ensure};
 use clap::ValueEnum;
 use rmcp::schemars::JsonSchema;
 use seamwright_lang::{evaluate_and_print, evaluate_sizes};
-use seamwright_model::Machine;
+use seamwright_model::{Design, Machine};
 use serde::Deserialize;
 
 use crate::{
@@ -136,13 +136,14 @@ impl Checked {
             return Ok(None);
         };
         let nests = range.nests()?;
-        let (look, notes) = load_look(style, &nests)?;
+        let (look, notes) = load_look(style, &nests, &range.base().design)?;
         let drawing = picture(&range.title(), &nests, &look, pixels);
         let result = png(&drawing, &look, pixels)?;
         Ok(Some(Made { result, notes }))
     }
 
-    /// Writes the patterns as SVG and PDF, and returns the files. `None` when the design has errors.
+    /// Writes the patterns as SVG and PDF, and returns the files. `None` when the design has
+    /// errors.
     pub fn export(
         &self,
         style: &str,
@@ -153,7 +154,7 @@ impl Checked {
             return Ok(None);
         };
         let nests = range.nests()?;
-        let (look, notes) = load_look(style, &nests)?;
+        let (look, notes) = load_look(style, &nests, &range.base().design)?;
         std::fs::create_dir_all(output).with_context(|| format!("making {}", output.display()))?;
         let mut stem = file_stem(&range.base().design.name);
         if self.has_some_sizes {
@@ -169,7 +170,10 @@ impl Checked {
             &drawing,
             svg(&sheet(&range.title(), &nests, &look), &look).as_bytes(),
         )?;
-        write(&print, &pdf(range, &nests, &look, paper)?)?;
+        write(
+            &print,
+            &pdf(range, &nests, &look, paper, &self.report.handling)?,
+        )?;
         let result = vec![drawing, print];
         Ok(Some(Made { result, notes }))
     }
@@ -206,13 +210,16 @@ impl Checked {
 }
 
 /// A look, and what the author should know about it.
-fn load_look(style: &str, nests: &[Nest]) -> anyhow::Result<(Look, Vec<String>)> {
-    let look = Look::load(style)?;
+fn load_look(style: &str, nests: &[Nest], design: &Design) -> anyhow::Result<(Look, Vec<String>)> {
+    let mut look = Look::load(style)?;
     let unused = look
         .unused_materials(nests)
         .into_iter()
         .map(|name| format!("the style has a color for \"{name}\", but no piece is cut from it"));
     let notes = unused.chain(look.missing_fonts()).collect();
+    let fabrics = design.materials.iter();
+    let colored = fabrics.filter_map(|(name, m)| Some((name.as_str(), m.color?)));
+    look.style.take_fabrics(colored);
     Ok((look, notes))
 }
 

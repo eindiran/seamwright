@@ -54,8 +54,8 @@ and tell the user.
 
 Write the patterns with `export_design`, and give the user:
 
-- The files, and that they print at 100 percent: the square on the first page shows whether the
-  printer kept the scale
+- The PDF, with the patterns and a drawing of each step. It prints at 100 percent: the square on
+  the first page shows whether the printer kept the scale
 - Every assumption of the report
 - The fabric and the things to buy
 - The steps that are difficult, with the reason
