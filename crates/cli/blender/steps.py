@@ -149,7 +149,9 @@ class Steps(Bodies):
             return
         body = self.body_of(int(self.work.owner[rows.points[0, 0]]))
         on_table = {part for group in groups for part in group}
-        if body and (body.here & on_table or not self._can_lie(rows, groups)):
+        # With a stuffed limb between them, flat pieces do not lie on the table.
+        stands = (body.here | self.solid) & on_table if body else set()
+        if body and (stands or not self._can_lie(rows, groups)):
             self.join(body, seam, rows, groups)
             self._stitch(seam, rows)
             return
@@ -323,7 +325,9 @@ class Steps(Bodies):
             self.glow = self.lines_of(a) + self.lines_of(b)
             self.wait(8)
             # What lies between the layers is seen best before the second one covers it.
-            is_covering = bool(caught) or (group is groups[-1] and len(rows.flips) > 2)
+            is_outside = bool(np.isin(columns[:, [0, -1]], group).any())
+            is_last = is_outside and group is groups[-1] and len(rows.flips) > 2
+            is_covering = bool(caught) or is_last
             self.go(group, goal, 26, best=(0.42 if caught else 0.2) if is_covering else None)
             if set(base) & self.tube and miss > CLOSE * work.size(base):
                 # Nothing opens out after this one, so a band is stretched to its place now.
@@ -518,14 +522,15 @@ class Steps(Bodies):
         total = sum(len(run) for run in runs)
         done: list[Line] = []
         if self.stand > 0.5:
-            # The one that is closest to the camera comes first, and is in the picture.
+            # The one that is closest to the camera comes first.
             way = np.array([math.sin(self.turn), 0.0, math.cos(self.turn)])
             runs = sorted(runs, key=lambda run: -float((self.work.at[run] @ way).mean()))
         for k, run in enumerate(runs):
             count = max(8, round(frames * len(run) / total))
             for i in range(1, count + 1):
                 self.snap([*done, Line(run, i / count, is_active=True, inset=inset)])
-                if k == 0 and i == round(0.7 * count):
+                # All of it is sewn in the picture, but for the last stitches at the needle.
+                if k == len(runs) - 1 and i == round(0.95 * count):
                     self.pictures.setdefault(self.step, len(self.frames) - 1)
             done.append(Line(run, inset=inset, is_hidden=is_hidden))
         for line in done:
