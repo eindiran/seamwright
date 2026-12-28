@@ -30,6 +30,8 @@ require("the phone fits", front.right.length, at_least = phone + 1 * cm)
 seamwright export pouch.star
 ```
 
+<img src="assets/pouch.png" alt="What to cut, the three sewing steps, and the pattern of the side with its seam lines and notches">
+
 ## Install
 
 ```bash
