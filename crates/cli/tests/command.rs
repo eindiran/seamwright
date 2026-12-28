@@ -9,6 +9,8 @@ use common::{designs, each, plain, seamwright};
 use kurbo::{Affine, Point, Rect};
 use lopdf::Document;
 use lopdf::content::{Content, Operation};
+use resvg::tiny_skia::{Color, Pixmap, PremultipliedColorU8, Transform};
+use resvg::usvg::{Options, Tree};
 use serde_json::Value;
 
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
@@ -205,6 +207,56 @@ fn everything_is_written_at_true_size() {
         number(view, " "),
         "one unit is a millimeter"
     );
+}
+
+/// A piece starts at the edge of its drawing, and a line is drawn half to the outside of it.
+#[test]
+fn a_line_at_the_edge_keeps_its_width() {
+    /// Pixels for each millimeter.
+    const FINE: f32 = 10.0;
+    let (folder, file) = written(
+        "load(\"@blocks/shapes.star\", \"rectangle\")\nf = material(\"felt\", construction = \"nonwoven\", usable_width = 1 * m)\np = piece(\"coaster\", rectangle(\"coaster\", f, 12 * cm, 14 * cm))\nfinish(edges(p), \"raw\", allowance = 0 * mm)\nsteps([manual(\"Cut it out\")])\n",
+    );
+    let out = seamwright(&["export", &file, "-o", plain(folder.path())]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let screen = folder.path().join("screen.svg");
+    let out = seamwright(&["render", &file, "-o", plain(&screen)]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    for (drawing, down) in [
+        (screen, 20.0),
+        (folder.path().join("design-print-shop.svg"), 30.0),
+    ] {
+        let svg = std::fs::read_to_string(&drawing).expect("the drawing");
+        let tree = Tree::from_str(&svg, &Options::default()).expect("an SVG");
+        // Its size is in pixels, of which an inch has 96.
+        let scale = FINE * 25.4 / 96.0;
+        let size = tree.size().to_int_size().scale_by(scale).expect("a size");
+        let mut picture = Pixmap::new(size.width(), size.height()).expect("a picture");
+        picture.fill(Color::WHITE);
+        resvg::render(
+            &tree,
+            Transform::from_scale(scale, scale),
+            &mut picture.as_mut(),
+        );
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a row of a picture"
+        )]
+        let start = (down * FINE) as usize * size.width() as usize;
+        let row = &picture.pixels()[start..start + size.width() as usize];
+        let is_ink = |p: &PremultipliedColorU8| p.red() < 100;
+        let lines = row
+            .chunk_by(|a, b| is_ink(a) == is_ink(b))
+            .filter(|run| is_ink(&run[0]));
+        let widths: Vec<usize> = lines.map(<[_]>::len).collect();
+        // The sides of the coaster, and of the square to measure.
+        assert!(
+            widths.len() >= 2 && widths.iter().all(|w| (4..=6).contains(w)),
+            "{widths:?} in {}",
+            drawing.display()
+        );
+    }
 }
 
 /// The side of an A0 sheet is 841 mm, and 821 mm of it are printed.

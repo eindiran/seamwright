@@ -100,10 +100,11 @@ impl Project {
             "the design has no pieces to draw"
         );
         let sheet = Sheet::new(design, &patterns(design), Paper::A4, Medium::Screen);
+        let picture = sheet.canvas.framed(1.0);
         if is_svg {
-            Ok(sheet.canvas.svg().into_bytes())
+            Ok(picture.svg().into_bytes())
         } else {
-            sheet.canvas.png(pixels)
+            picture.png(pixels)
         }
     }
 

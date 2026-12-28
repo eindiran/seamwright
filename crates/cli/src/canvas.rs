@@ -16,6 +16,8 @@ const LETTER: f64 = 0.602;
 const FONTS: &str =
     "JetBrains Mono, SF Mono, Menlo, DejaVu Sans Mono, Liberation Mono, Consolas, monospace";
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
+/// A line is drawn to both sides of its points. No half of a line is wider than this.
+const EDGE: Vec2 = Vec2::new(0.5, 0.5);
 
 pub const INK: &str = "#1d2a33";
 pub const GRAY: &str = "#5d6b74";
@@ -137,24 +139,33 @@ impl Canvas {
     }
 
     fn within(&self, low: Point, size: Vec2) -> impl Iterator<Item = &Element> {
-        // A line is drawn to both sides of its points.
-        let room = Vec2::new(0.5, 0.5);
-        let (low, high) = (low - room, low + size + room);
+        let (low, high) = (low - EDGE, low + size + EDGE);
         self.elements.iter().filter(move |e| {
             e.low.x < high.x && e.high.x > low.x && e.low.y < high.y && e.high.y > low.y
         })
     }
 
-    /// Draws a part of another canvas, cut off at its borders, with its corner at a place of this one.
+    /// Draws a part of another canvas, cut off behind the lines at its borders, with its corner at a place of
+    /// this one.
     pub fn place(&mut self, other: &Self, low: Point, size: Vec2, at: Point, scale: f64) {
+        let elements = other.within(low, size);
+        let (low, size, at) = (low - EDGE, size + 2.0 * EDGE, at - EDGE * scale);
         let shown = size * scale;
         let mut svg = format!(
             "<svg x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">",
             at.x, at.y, shown.x, shown.y, low.x, low.y, size.x, size.y
         );
-        other.within(low, size).for_each(|e| svg.push_str(&e.svg));
+        elements.for_each(|e| svg.push_str(&e.svg));
         svg.push_str("</svg>");
         self.add(at, at + shown, svg);
+    }
+
+    /// All of it with a border around it.
+    pub fn framed(&self, border: f64) -> Self {
+        let size = Vec2::new(self.width, self.height).ceil();
+        let mut out = Self::new(size.x + 2.0 * border, size.y + 2.0 * border);
+        out.place(self, Point::ZERO, size, Point::new(border, border), 1.0);
+        out
     }
 
     pub fn svg(&self) -> String {

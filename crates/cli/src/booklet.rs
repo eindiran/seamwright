@@ -43,10 +43,7 @@ pub fn for_shop(design: &Design, title: &str) -> anyhow::Result<Option<(usize, V
     let sheets = sheet.pages().into_iter();
     let sheets = sheets.map(|(name, corner)| tile(&sheet, &format!("sheet {name}"), corner, title));
     let sheets: Vec<Canvas> = sheets.collect();
-    let size = Vec2::new(sheet.canvas.width, sheet.canvas.height).ceil();
-    let mut whole = Canvas::new(size.x + 2.0 * MARGIN, size.y + 2.0 * MARGIN);
-    let corner = Point::new(MARGIN, MARGIN);
-    whole.place(&sheet.canvas, Point::ZERO, size, corner, 1.0);
+    let mut whole = sheet.canvas.framed(MARGIN);
     footer(&mut whole, title);
     Ok(Some((sheets.len(), pdf(&sheets)?, whole.svg())))
 }
