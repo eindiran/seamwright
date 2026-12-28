@@ -58,7 +58,10 @@ impl<'a> Figures<'a> {
                 }
                 Operation::Sew { .. } => 1.0,
                 Operation::Topstitch { .. } => 0.9,
-                Operation::Turn { .. } | Operation::Stuff { .. } | Operation::Close { .. } => 0.62,
+                Operation::Turn { .. }
+                | Operation::Stuff { .. }
+                | Operation::InsertPad { .. }
+                | Operation::Close { .. } => 0.62,
                 _ => 0.8,
             };
             self.size.y = share * high;
@@ -84,7 +87,9 @@ impl<'a> Figures<'a> {
             Operation::Finish { edges } => self.finish(edges),
             Operation::SewOn { piece, onto, .. } => self.sew_on(operation, piece, onto),
             Operation::Turn { through } => self.through(through, Some(1.0), false),
-            Operation::Stuff { through, .. } => self.through(through, Some(-1.0), true),
+            Operation::Stuff { through, .. } | Operation::InsertPad { through, .. } => {
+                self.through(through, Some(-1.0), true)
+            }
             Operation::Close { seam } => {
                 self.through(&Target::Seam { seam: seam.clone() }, None, true)
             }

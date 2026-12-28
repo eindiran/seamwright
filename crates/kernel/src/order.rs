@@ -31,9 +31,11 @@ pub fn worked_on(design: &Design, step: usize) -> Vec<&str> {
         work.apply(&done.operation);
     }
     let joined = match design.steps.get(step).map(|s| &s.operation) {
-        Some(Operation::Stuff { through, .. } | Operation::Turn { through }) => {
-            reached(design, through).map_or(Vec::new(), |piece| work.joined_to(piece))
-        }
+        Some(
+            Operation::Stuff { through, .. }
+            | Operation::InsertPad { through, .. }
+            | Operation::Turn { through },
+        ) => reached(design, through).map_or(Vec::new(), |piece| work.joined_to(piece)),
         _ => Vec::new(),
     };
     joined.into_iter().filter(|p| !design.is_strap(p)).collect()
@@ -288,13 +290,7 @@ impl<'a> Work<'a> {
                 Vec::new()
             }
             Operation::Turn { through } => self.turn(through),
-            Operation::Stack { pieces, bare_for } => {
-                let found = stack::check(self, self.design, pieces, bare_for.is_some());
-                self.layered
-                    .push(pieces.iter().map(String::as_str).collect());
-                self.tie(pieces.iter().map(String::as_str));
-                found
-            }
+            Operation::Stack { pieces, bare_for } => self.stack(pieces, bare_for.is_some()),
             Operation::SewOn {
                 piece, onto, edges, ..
             } => self.sew_on(piece, onto, edges),
@@ -365,6 +361,9 @@ impl<'a> Work<'a> {
             },
             Operation::Thread { trim, through } => self.thread(trim, through),
             Operation::Stuff { through, .. } => self.stuff(through),
+            Operation::InsertPad { through, .. } => {
+                self.fill(through, "filled").err().unwrap_or_default()
+            }
             _ => Vec::new(),
         }
     }
@@ -1323,21 +1322,35 @@ impl<'a> Work<'a> {
         found
     }
 
-    fn stuff(&mut self, through: &'a Target) -> Vec<Diagnostic> {
-        let piece = match self.way_in(through, "stuffed") {
-            Err(refused) => return vec![refused],
-            Ok(way) => way.piece,
-        };
-        let (work, seams) = self.whole_form(piece);
-        let mut found = Vec::new();
-        if !self.pockets(&work, &seams).is_empty() {
-            let message = "the work is stuffed while its right sides are inside".to_owned();
-            found.push(
-                Diagnostic::error(Code::Stuffing, message).with_help("turn() it before stuff()"),
-            );
-        }
-        self.stuffed.extend(work);
+    fn stack(&mut self, pieces: &'a [String], is_bare: bool) -> Vec<Diagnostic> {
+        let found = stack::check(self, self.design, pieces, is_bare);
+        let names = || pieces.iter().map(String::as_str);
+        self.layered.push(names().collect());
+        self.tie(names());
         found
+    }
+
+    fn stuff(&mut self, through: &'a Target) -> Vec<Diagnostic> {
+        match self.fill(through, "stuffed") {
+            Ok(work) => {
+                self.stuffed.extend(work);
+                Vec::new()
+            }
+            Err(found) => found,
+        }
+    }
+
+    /// The pieces that something is put into, or why it cannot be.
+    fn fill(&self, through: &'a Target, done: &str) -> Result<Vec<&'a str>, Vec<Diagnostic>> {
+        let piece = self.way_in(through, done).map_err(|e| vec![e])?.piece;
+        let (work, seams) = self.whole_form(piece);
+        if self.pockets(&work, &seams).is_empty() {
+            return Ok(work);
+        }
+        let message = format!("the work is {done} while its right sides are inside");
+        Err(vec![
+            Diagnostic::error(Code::Stuffing, message).with_help("turn() it first"),
+        ])
     }
 
     /// Work that ends up inside out, or that its stuffing falls out of.

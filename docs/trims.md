@@ -138,8 +138,8 @@ steps([..., turn(through = "side"), stuff(through = "side", filling = fluff), cl
 
 The weight on the shopping list comes from a rough volume, which is guessed from the area of the
 pieces around it. Give the volume when it is known, and for work with a lining, whose pieces count
-twice: `stuff(..., volume = width * height * depth)`. For a cushion pad or a piece of foam, use
-`buy()` and a `manual()` step.
+twice: `stuff(..., volume = width * height * depth)`. A step for a cushion pad or a piece of foam, which
+also goes on the shopping list: `insert_pad("cushion pad 40 x 40 cm", through = "side")`.
 
 A limb is sewn, turned, and stuffed through its open end. Then a seam of the body catches it between
 two layers, or it is sewn onto the finished body by hand:

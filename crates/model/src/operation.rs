@@ -124,6 +124,11 @@ pub enum Operation {
         /// `None` when the volume is to be estimated from the pieces.
         volume_mm3: Option<f64>,
     },
+    /// Push something bought into the work, such as a cushion pad. It stays in its form.
+    InsertPad {
+        what: String,
+        through: Target,
+    },
     /// Embroider something by hand, or with the machine, at a place on a piece's panel.
     Embroider {
         what: String,

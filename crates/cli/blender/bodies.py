@@ -86,7 +86,7 @@ class Bodies(Play):
         stuffed = [
             step["operation"]["through"]
             for step in work.scene["steps"]
-            if step["operation"]["type"] == "stuff"
+            if step["operation"]["type"] in ("stuff", "insert_pad")
         ]
         self._stuffed = {self._owner_at(target) for target in stuffed}
 

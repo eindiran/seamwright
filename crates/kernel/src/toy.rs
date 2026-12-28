@@ -284,7 +284,12 @@ fn is_padded(design: &Design) -> bool {
     if design.purchases.iter().any(|p| has_word(&p.what, &PADDING)) {
         return true;
     }
-    let is_stuffed = |s: &seamwright_model::Step| matches!(s.operation, Operation::Stuff { .. });
+    let is_stuffed = |s: &seamwright_model::Step| {
+        matches!(
+            s.operation,
+            Operation::Stuff { .. } | Operation::InsertPad { .. }
+        )
+    };
     let mut used = design.pieces.keys().filter_map(|p| design.panel_of(p));
     used.any(|panel| is_batting(&panel.material)) || design.steps.iter().any(is_stuffed)
 }

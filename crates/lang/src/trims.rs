@@ -577,6 +577,29 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         })
     }
 
+    /// Pushes something bought into the work, such as a cushion pad, and puts it on the shopping list.
+    fn insert_pad<'v>(
+        what: String,
+        #[starlark(require = named)] through: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let through = edges_or_target(through, eval)?;
+        let bought = Purchase {
+            what: what.clone(),
+            count: Some(1),
+            length_mm: None,
+        };
+        edit(eval, |design, _| {
+            design.purchases.push(bought);
+            Ok(())
+        })?;
+        Ok(ItemValue::step(
+            Operation::InsertPad { what, through },
+            note,
+        ))
+    }
+
     /// Stitches a finished piece flat onto another one, such as a patch pocket or a label.
     fn sew_on<'v>(
         piece: Value<'v>,

@@ -593,6 +593,11 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
                 target(design, letters, through)
             )
         }
+        Operation::InsertPad { what, through } => format!(
+            "Push the {what} into {} through {}",
+            work(design, i),
+            target(design, letters, through)
+        ),
         _ => return None,
     })
 }

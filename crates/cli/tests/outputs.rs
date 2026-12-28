@@ -1136,3 +1136,33 @@ fn the_pdf_rates_the_steps_and_says_what_comes_out() {
     assert!(next.is_some(), "the rating stands at its step: {guide}");
     assert!(guide.contains("leave open"), "a word in a drawing");
 }
+
+/// The pad is on the shopping list, and goes in after turning and before the opening is closed.
+#[test]
+fn a_bought_pad_is_pushed_in() {
+    let cushion = r#"
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+front, back = rectangle("front", 40 * cm, 40 * cm), rectangle("back", 40 * cm, 40 * cm)
+seam("around", around(front), [back.bottom, back.left, back.top, back.right], allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), insert_pad("cushion pad 40 x 40 cm", through = "around"), close("around")])
+"#;
+    let text = check_rectangles(cushion);
+    for part in [
+        "1 x cushion pad 40 x 40 cm",
+        "Push the cushion pad 40 x 40 cm into the work through seam A (around)",
+        ": ok",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let early = cushion.replace("turn(through = \"around\"), insert_pad", "insert_pad");
+    let early = early.replace(
+        "close(\"around\")]",
+        "turn(through = \"around\"), close(\"around\")]",
+    );
+    let text = check_rectangles(&early);
+    assert!(
+        text.contains("the work is filled while its right sides are inside"),
+        "{text}"
+    );
+}

@@ -1033,6 +1033,9 @@ class Steps(Bodies):
         self.simulate(group, 34, pressure=4.0)
         self.picture()
 
+    def _insert_pad(self, operation: dict) -> None:
+        self._stuff(operation)
+
     def _close(self, operation: dict) -> None:
         work, seam = self.work, operation["seam"]
         before = work.rows(seam)
