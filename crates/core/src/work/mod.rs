@@ -240,6 +240,10 @@ impl<'a> Work<'a> {
     /// The pieces of the band that a seam holds by both edges. None in most seams.
     pub(super) fn band_of(&self, seam: &str) -> BTreeSet<&'a str> {
         let layers = &self.design.seams[seam].layers;
+        // Both edges of the band, and the work.
+        if layers.len() < 3 {
+            return BTreeSet::new();
+        }
         let is_band = |band: &BTreeSet<&str>| {
             let is_own = |l: &Layer| l.runs.iter().all(|r| band.contains(r.piece.as_str()));
             let own: Vec<bool> = layers.iter().map(is_own).collect();

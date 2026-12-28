@@ -91,28 +91,50 @@ impl<'a> Handling<'a, '_> {
             let material = &self.design.panel_of(name)?.material;
             self.design.materials.get(material)?.thickness_mm
         };
-        let mut layers: BTreeSet<&str> = BTreeSet::from([piece]);
+        let layers = self.layered_with([piece]);
+        if layers.len() == 1 {
+            return thick(piece);
+        }
+        let volume = layers
+            .iter()
+            .map(|name| Some(self.area(name) * thick(name)?));
+        Some(volume.sum::<Option<f64>>()? / self.widest(&layers))
+    }
+
+    /// The same for the pieces of a seam, under the foot.
+    pub(super) fn pressed_thickness(&self, pieces: BTreeSet<&'a str>) -> Option<Stack> {
+        let layers = self.layered_with(pieces);
+        let volume = layers
+            .iter()
+            .map(|name| Some(self.thickness_of(name)? * self.area(name)));
+        Some(volume.sum::<Option<Stack>>()? * (1.0 / self.widest(&layers)))
+    }
+
+    /// Some pieces, with all that a stack lays on them.
+    fn layered_with<'p>(&'p self, pieces: impl IntoIterator<Item = &'p str>) -> BTreeSet<&'p str> {
+        let mut layers: BTreeSet<&str> = pieces.into_iter().collect();
         // Interfacing can lie on a piece that is in a stack.
         for _ in 0..2 {
             let whole = self.work.layered.iter();
             let on = whole.filter(|l| l.iter().any(|name| layers.contains(name)));
-            layers = layers
-                .iter()
-                .copied()
-                .chain(on.flatten().copied())
-                .collect();
+            let on: Vec<&str> = on.flatten().copied().collect();
+            layers.extend(on);
         }
-        if layers.len() == 1 {
-            return thick(piece);
-        }
-        // Pieces of a top lie side by side, on one back. So the volume is spread over the largest one.
-        let area = |name: &str| {
-            let panel = self.design.panel_of(name);
-            panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
-        };
-        let volume = layers.iter().map(|name| Some(area(name) * thick(name)?));
-        let widest = layers.iter().map(|name| area(name)).fold(1e-9, f64::max);
-        Some(volume.sum::<Option<f64>>()? / widest)
+        layers
+    }
+
+    fn area(&self, piece: &str) -> f64 {
+        let panel = self.design.panel_of(piece);
+        panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
+    }
+
+    /// The area of the largest layer. Pieces of a top lie side by side, on one back, so the volume of all
+    /// layers is spread over it.
+    fn widest(&self, layers: &BTreeSet<&str>) -> f64 {
+        layers
+            .iter()
+            .map(|name| self.area(name))
+            .fold(1e-9, f64::max)
     }
 
     /// The layers under the needle at the place of a seam where most of them meet. `None` when a

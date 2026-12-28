@@ -118,25 +118,33 @@ fn unless_natural(ease: Ease, reason: String, instead: Option<String>) -> Vec<Fo
     vec![(ease, reason, instead)]
 }
 
+/// How far a layer turns from one of its edges to the next.
+fn bend_deg(here: &Leg, there: &Leg) -> f64 {
+    // The direction of travel along the layer, from two places close to the joint.
+    const STEP: f64 = 0.02;
+    let toward = |leg: &Leg, a: f64, b: f64| {
+        let at = |share: f64| {
+            leg.shape
+                .at(leg.on_edge(leg.begin + share * (leg.end - leg.begin)))
+                .0
+        };
+        at(b) - at(a)
+    };
+    let (a, b) = (toward(here, 1.0 - STEP, 1.0), toward(there, 0.0, STEP));
+    a.cross(b).atan2(a.dot(b)).abs().to_degrees()
+}
+
 /// The piece that a part of a layer runs along, when it runs on without a corner. Edges that follow
 /// each other in different pieces have no common shape.
 fn smooth_piece<'a>(path: &Path<'a>, from: f64, to: f64) -> Option<&'a str> {
     let is_in = |leg: &&Leg| leg.begin < to - 1e-6 && leg.end > from + 1e-6;
     let legs: Vec<&Leg> = path.legs.iter().filter(is_in).collect();
-    let end = |leg: &Leg, at: f64| leg.shape.at(leg.on_edge(at));
+    let end = |leg: &Leg, at: f64| leg.shape.at(leg.on_edge(at)).0;
     let is_smooth = |pair: &[&Leg]| {
-        // The direction of travel along the layer, from two places close to the joint.
-        let step = 0.02;
-        let toward = |leg: &Leg, a: f64, b: f64| {
-            let width = leg.end - leg.begin;
-            end(leg, leg.begin + b * width).0 - end(leg, leg.begin + a * width).0
-        };
-        let (a, b) = (toward(pair[0], 1.0 - step, 1.0), toward(pair[1], 0.0, step));
-        let turn = a.cross(b).atan2(a.dot(b)).abs().to_degrees();
-        let gap = end(pair[0], pair[0].end)
-            .0
-            .distance(end(pair[1], pair[1].begin).0);
-        pair[0].run.piece == pair[1].run.piece && gap <= SAME_PLACE_MM && turn <= SMOOTH_DEG
+        let gap = end(pair[0], pair[0].end).distance(end(pair[1], pair[1].begin));
+        pair[0].run.piece == pair[1].run.piece
+            && gap <= SAME_PLACE_MM
+            && bend_deg(pair[0], pair[1]) <= SMOOTH_DEG
     };
     let piece = legs.first()?.run.piece.as_str();
     legs.windows(2).all(is_smooth).then_some(piece)
@@ -155,7 +163,16 @@ impl<'a> Handling<'a, '_> {
             Operation::Finish { edges } => self.finish(edges),
             Operation::Topstitch {
                 target: Target::Seam { seam },
-            } => self.topstitch(seam),
+            } => {
+                let mut found = self.topstitch(seam);
+                found.extend(thickness(
+                    self.pressed_thickness(self.work.pieces_of(seam)),
+                    &format!("the stitching along seam \"{seam}\""),
+                    "leave this stitching out, or put the padding in after it",
+                ));
+                found
+            }
+            Operation::Close { seam } => self.close(seam).into_iter().collect(),
             Operation::Turn { through } => self.turn(through).into_iter().collect(),
             Operation::Stuff {
                 through,
@@ -450,6 +467,37 @@ impl<'a> Handling<'a, '_> {
         let panel = self.design.panel_of(&edge.piece)?;
         let shape = EdgeShape::new(panel, panel.edges.get(&edge.edge)?)?;
         Some((edge.piece.as_str(), shape))
+    }
+
+    /// An opening that goes around a corner of the work.
+    fn close(&self, name: &str) -> Option<Found> {
+        const CORNER_DEG: f64 = 45.0;
+        /// More of an edge would leave no seam beside the opening.
+        const MOST: f64 = 0.6;
+        let seam = &self.design.seams[name];
+        let (from, to) = seam.opening?;
+        let paths = paths(self.design, seam);
+        let pairs = paths.first()?.legs.windows(2);
+        let is_corner = |pair: &&[Leg]| {
+            pair[0].run.piece == pair[1].run.piece && bend_deg(&pair[0], &pair[1]) > CORNER_DEG
+        };
+        let corners: Vec<f64> = pairs.filter(is_corner).map(|pair| pair[1].begin).collect();
+        if !corners
+            .iter()
+            .any(|at| from + 0.005 < *at && *at < to - 0.005)
+        {
+            return None;
+        }
+        let stops: Vec<f64> = [0.0].into_iter().chain(corners).chain([1.0]).collect();
+        let sides = stops.windows(2).map(|s| (s[1] - s[0], s[0]));
+        let (long, start) = sides.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let half = (to - from).min(MOST * long) / 2.0;
+        let [low, high] = [-half, half].map(|by| 100.0 * (start + long / 2.0 + by));
+        let reason = format!(
+            "the opening of seam \"{name}\" goes around a corner, which is hard to close neatly"
+        );
+        let instead = format!("between two corners: opening = ({low:.0} * pct, {high:.0} * pct)");
+        Some((Ease::Difficult, reason, Some(instead)))
     }
 
     /// Stitches along a seam that is sewn already.

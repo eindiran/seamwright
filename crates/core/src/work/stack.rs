@@ -98,6 +98,63 @@ pub(crate) fn all_one_way(design: &Design, name: &str, seam: &Seam) -> Option<Di
     ))
 }
 
+/// A fabric that ends up behind a layer of the same fabric, with another one outside, such as fleece that was
+/// meant to pad a mat.
+pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    if seam.is_edge_bound() || seam.kind.is_within_piece() || seam.zip.is_some() {
+        return None;
+    }
+    let fabrics: Vec<&Layer> = fabric_layers(design, seam)
+        .into_iter()
+        .map(|(_, l)| l)
+        .collect();
+    // From the bottom up, all right sides point to one place, where the outside is.
+    let turn = fabrics.iter().position(|l| l.face == Face::Down)?;
+    if turn == 0 || fabrics[turn..].iter().any(|l| l.face == Face::Up) {
+        return None;
+    }
+    let piece = |layer: &Layer| layer.runs[0].piece.clone();
+    let material = |layer: &Layer| design.panel_of(&layer.runs[0].piece).map(|p| &p.material);
+    let (one, other) = (fabrics[turn - 1], fabrics[turn]);
+    let behind = |seen: &Layer| {
+        let mut others = fabrics
+            .iter()
+            .filter(|l| ![one, other].iter().any(|s| std::ptr::eq(*s, **l)));
+        others.find(|l| material(l) == material(seen)).copied()
+    };
+    let (hidden, seen, odd) = match (behind(one), behind(other)) {
+        _ if material(one) == material(other) => return None,
+        (Some(hidden), None) => (hidden, one, other),
+        (None, Some(hidden)) => (hidden, other, one),
+        _ => return None,
+    };
+    let [hidden, seen, odd] = [hidden, seen, odd].map(piece);
+    // What stands out of the seam is meant to be seen, such as spikes.
+    let runs = design
+        .seams
+        .values()
+        .flat_map(|s| &s.layers)
+        .flat_map(|l| &l.runs);
+    let held: BTreeSet<&str> = runs
+        .filter(|r| r.piece == odd)
+        .map(|r| r.edge.as_str())
+        .collect();
+    if !design
+        .panel_of(&odd)?
+        .outline
+        .iter()
+        .all(|edge| held.contains(edge.as_str()))
+    {
+        return None;
+    }
+    let message = format!(
+        "once seam \"{name}\" is turned, \"{seen}\" and \"{odd}\" are outside, and \"{hidden}\", which is the same fabric as \"{seen}\", is hidden between them"
+    );
+    Some(Diagnostic::warning(Code::Stacking, message).with_help(format!(
+        "the two layers that are seen follow each other in the list, right sides together: {seen}, {hidden}, and \"{odd}\" as the last one"
+    )))
+}
+
 /// Batting that a seam holds between two right sides, which ends up outside.
 pub(crate) fn check_seam(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
     let fabrics = fabric_layers(design, seam);
@@ -368,15 +425,18 @@ fn covers(
     let bare = line(host)?.iter().map(bare).fold(0.0, f64::max);
     let what = if over > allowance(design, host) + LOOSE_MM {
         format!("reaches up to {over:.0} mm over the edge of \"{host}\"")
-    } else if bare > LOOSE_MM && !has_note {
+    } else if bare > LOOSE_MM {
         format!("leaves up to {bare:.0} mm at the edge of \"{host}\" bare")
     } else {
         return None;
     };
-    Some(
-        Diagnostic::warning(Code::Stacking, format!("\"{first}\" {what}"))
-            .with_help("cut it by the same outline. For a patch, such as interfacing under a snap, say in the note of the step where it lies"),
-    )
+    let message = format!("\"{first}\" {what}");
+    let found = if has_note && over <= allowance(design, host) + LOOSE_MM {
+        Diagnostic::note(Code::Stacking, message)
+    } else {
+        Diagnostic::warning(Code::Stacking, message)
+    };
+    Some(found.with_help("cut it by the same outline. For a patch, such as interfacing under a snap, say in the note of the step where it lies"))
 }
 
 /// The widest allowance of a piece in its seams.
