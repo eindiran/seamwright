@@ -47,6 +47,17 @@ pub struct EdgeLabel {
     pub texts: Vec<String>,
 }
 
+/// Where a seam stays open on a pattern, or the name of an edge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgePlace {
+    /// On the sewing line.
+    pub at: Point,
+    /// Unit direction into the piece.
+    pub inward: Vec2,
+    /// The pieces of an opening, or the edge.
+    pub names: Vec<String>,
+}
+
 /// One shape to print. Pieces of a panel share it when their cut lines and notches agree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CutPattern {
@@ -55,6 +66,9 @@ pub struct CutPattern {
     /// An earlier pattern with the same cut line, marks, and letters, such as the one for the
     /// fabric that this batting goes under.
     pub same_as: Option<String>,
+    /// An earlier pattern of another panel with the same cut line, and whether it is turned over. One
+    /// panel would do for both.
+    pub outline_of: Option<(String, bool)>,
     pub panel: String,
     pub material: String,
     /// The pieces of one product.
@@ -72,6 +86,10 @@ pub struct CutPattern {
     /// On the sewing line, where a seam has to start or stop.
     pub dots: Vec<Point>,
     pub labels: Vec<EdgeLabel>,
+    /// The middle of each opening that is left to turn the work, or for something else.
+    pub openings: Vec<EdgePlace>,
+    /// The names of the edges, as the instructions use them. Straps have none.
+    pub edges: Vec<EdgePlace>,
     /// Named places and lines inside the shape.
     pub marks: Vec<(String, Vec<Point>)>,
     /// The lines of each dart: its first end, its tip, and its second end. They are part of the
@@ -523,6 +541,56 @@ fn labels(
     out
 }
 
+fn openings(design: &Design, piece: &str) -> Vec<EdgePlace> {
+    let mut out = Vec::new();
+    for seam in design.seams.values() {
+        let Some((from, to)) = seam.opening else {
+            continue;
+        };
+        let middle = f64::midpoint(from, to);
+        for path in paths(design, seam) {
+            let Some(leg) = path.leg_at(middle).filter(|leg| leg.run.piece == piece) else {
+                continue;
+            };
+            let (at, direction) = leg.shape.at(leg.on_edge(middle));
+            out.push(EdgePlace {
+                at,
+                inward: -outward(direction),
+                names: vec![piece.to_owned()],
+            });
+        }
+    }
+    out
+}
+
+/// Edges that are sewn or finished. No step names the others.
+fn edge_names_on(design: &Design, piece: &str, panel: &Panel) -> Vec<EdgePlace> {
+    /// Away from the letter of the seam and from the middle, where a notch may be.
+    const SHARE: f64 = 0.75;
+    let is_worked = |name: &&String| {
+        let covers = edge_covers(design, piece, name).into_iter();
+        let mut covers = covers.map(|(_, _, cover)| cover);
+        covers.any(|c| !matches!(c, Cover::Finish(Finish::Raw { .. })))
+    };
+    // Darts and pleats have a letter, and lines that show them.
+    let is_leg = |name: &str| {
+        let mut darts = panel.darts.values();
+        darts.any(|dart| dart.legs.iter().any(|leg| leg == name))
+    };
+    let used = panel.outline.iter().filter(is_worked);
+    let used = used.filter(|name| !is_leg(name));
+    let named = used.filter_map(|name| {
+        let shape = EdgeShape::new(panel, panel.edges.get(name)?)?;
+        let (at, direction) = shape.at(SHARE);
+        Some(EdgePlace {
+            at,
+            inward: -outward(direction),
+            names: vec![name.clone()],
+        })
+    });
+    named.collect()
+}
+
 fn marks(panel: &Panel) -> Vec<(String, Vec<Point>)> {
     let to_point = |p: &seamwright_model::Point| Point::new(p.x_mm, p.y_mm);
     let named = panel.marks.iter();
@@ -593,6 +661,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         let whole = CutPattern {
             title: String::new(),
             same_as: None,
+            outline_of: None,
             panel: piece.panel.clone(),
             material: panel.material.clone(),
             pieces: vec![name.clone()],
@@ -607,6 +676,12 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
             own_notches: Vec::new(),
             dots: dots(design, name),
             labels: labels(design, &letters, name, panel),
+            openings: openings(design, name),
+            edges: if design.is_strap(name) {
+                Vec::new()
+            } else {
+                edge_names_on(design, name, panel)
+            },
             marks: marks(panel)
                 .into_iter()
                 .chain(patches(design, name))
@@ -660,6 +735,12 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
     for (pattern, title) in out.iter_mut().zip(titles) {
         pattern.title = title;
     }
+    name_twins(&mut out);
+    out
+}
+
+/// Names the earlier pattern whose pages do for a later one as well, or could.
+fn name_twins(out: &mut [CutPattern]) {
     for i in 1..out.len() {
         let is_same = |p: &&CutPattern| {
             p.fold.is_some() == out[i].fold.is_some()
@@ -672,8 +753,36 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
                 && letters_on(p) == letters_on(&out[i])
         };
         out[i].same_as = out[..i].iter().find(is_same).map(|p| p.title.clone());
+        let is_drawn =
+            |p: &&CutPattern| !p.is_strip && p.same_as.is_none() && p.panel != out[i].panel;
+        let like = |p: &CutPattern| {
+            let is_turned = outline_like(&p.cut_line, &out[i].cut_line)?;
+            Some((p.title.clone(), is_turned))
+        };
+        let is_alone = out[i].same_as.is_none() && !out[i].is_strip;
+        out[i].outline_of = is_alone
+            .then(|| out[..i].iter().filter(is_drawn).find_map(like))
+            .flatten();
     }
-    out
+}
+
+/// Whether a closed line is another one, wherever the two are drawn. `Some(true)` when it is that only
+/// once it is turned over.
+fn outline_like(line: &[Point], other: &[Point]) -> Option<bool> {
+    if line.len() != other.len() {
+        return None;
+    }
+    let from_corner = |line: &[Point], is_turned: bool| -> Vec<Point> {
+        let (low, high) = bounds(line);
+        let x = |p: &Point| if is_turned { high.x - p.x } else { p.x - low.x };
+        line.iter().map(|p| Point::new(x(p), p.y - low.y)).collect()
+    };
+    let known = from_corner(line, false);
+    [false, true].into_iter().find(|is_turned| {
+        let mine = from_corner(other, *is_turned);
+        let is_known = |p: &Point| known.iter().any(|q| p.distance(*q) < SAME_PLACE_MM);
+        mine.iter().all(is_known)
+    })
 }
 
 /// A large rectangle with nothing on it is measured on the fabric faster than its pages are taped,
@@ -761,6 +870,13 @@ fn share(
     shared.mirrored.extend(pattern.mirrored);
     for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
         all.texts.extend(mine.texts);
+    }
+    for mine in pattern.openings {
+        let mut known = shared.openings.iter_mut();
+        match known.find(|o| o.at.distance(mine.at) < SAME_PLACE_MM) {
+            Some(known) => known.names.extend(mine.names),
+            None => shared.openings.push(mine),
+        }
     }
     // The straps of two bodies are two straps in the same place.
     for mine in pattern.caught {

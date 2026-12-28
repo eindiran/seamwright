@@ -577,6 +577,29 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         })
     }
 
+    /// Pushes something bought into the work, such as a cushion pad, and puts it on the shopping list.
+    fn insert_pad<'v>(
+        what: String,
+        #[starlark(require = named)] through: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let through = edges_or_target(through, eval)?;
+        let bought = Purchase {
+            what: what.clone(),
+            count: Some(1),
+            length_mm: None,
+        };
+        edit(eval, |design, _| {
+            design.purchases.push(bought);
+            Ok(())
+        })?;
+        Ok(ItemValue::step(
+            Operation::InsertPad { what, through },
+            note,
+        ))
+    }
+
     /// Stitches a finished piece flat onto another one, such as a patch pocket or a label.
     fn sew_on<'v>(
         piece: Value<'v>,
@@ -625,8 +648,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     }
 
     /// Lays pieces on each other, the first at the bottom, and bastes or quilts them together.
+    /// `bare_for` names what batting that is smaller than the work leaves free on purpose.
     fn stack<'v>(
         pieces: UnpackListOrTuple<Value<'v>>,
+        #[starlark(require = named)] bare_for: Option<String>,
         #[starlark(require = named)] note: Option<String>,
     ) -> anyhow::Result<ItemValue> {
         let names = pieces.items.into_iter().map(piece_name);
@@ -634,7 +659,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         if pieces.len() < 2 {
             bail!("stack() needs at least two pieces");
         }
-        Ok(ItemValue::step(Operation::Stack { pieces }, note))
+        Ok(ItemValue::step(Operation::Stack { pieces, bare_for }, note))
     }
 
     /// Puts finished work into other work, by one piece of each: a lining into its shell, or a

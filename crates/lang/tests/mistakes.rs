@@ -747,14 +747,30 @@ steps([manual("Fill the toy")])
     assert!(found("in_bed = True").is_err());
 }
 
+/// Two short ties make one long loop when they are tied.
+#[test]
+fn ties_count_together() {
+    let bib = r#"
+design("bib", for_age = 1)
+front, back = piece("front", square), piece("back", square)
+a, b = [strap(n, fabric = canvas, width = 1 * cm, length = 14 * cm, ends = ("open", "square")) for n in ["a", "b"]]
+def around(p, names):
+    return [p.edge(n) for n in names]
+seam("around", around(front, ["top", "left", "bottom", "right"]), around(back, ["top", "right", "bottom", "left"]),
+     allowance = 1 * cm, opening = (55 * pct, 65 * pct), caught = [(a.start, 5 * cm), (b.start, 35 * cm)])
+steps(a.steps + b.steps + [sew("around"), turn(through = "around"), close("around")])
+"#;
+    mistake(bib, "14 * cm", "16 * cm", Code::ToySafety);
+}
+
 /// The bed of a baby has nothing soft in it.
 #[test]
 fn padding_is_not_for_the_bed_of_a_baby() {
-    let found = |age: &str| {
+    let found = |age: &str, material: &str| {
         let cover = format!(
             r#"
 design("cover", for_age = {age}, in_bed = True)
-batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+batting = material({material}, usable_width = 100 * cm, origin = given_by("test"))
 pad = piece("pad", panel("pad", fabric = batting,
     points = {{"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (0 * mm, 40 * cm)}},
     edges = {{"ab": line("a", "b"), "bc": line("b", "c"), "ca": line("c", "a")}}))
@@ -765,8 +781,21 @@ finish([pad.ab, pad.bc, pad.ca], "raw", allowance = 0 * mm)
         codes.retain(|code| *code == Code::ToySafety);
         codes
     };
-    assert_eq!(found("0.5"), [Code::ToySafety]);
-    assert_eq!(found("2"), []);
+    let batting = r#""filling", construction = "nonwoven", thickness = 3 * mm"#;
+    assert_eq!(found("0.5", batting), [Code::ToySafety]);
+    assert_eq!(found("2", batting), []);
+    for padded in [
+        r#""filling", construction = "nonwoven""#,
+        r#""quilted wadding", construction = "knit""#,
+    ] {
+        assert_eq!(found("0.5", padded), [Code::ToySafety], "{padded}");
+    }
+    for thin in [
+        r#""wool felt", construction = "nonwoven""#,
+        r#""cotton", construction = "woven""#,
+    ] {
+        assert_eq!(found("0.5", thin), [], "{thin}");
+    }
 }
 
 /// Batting of the finished size goes under the wrong side of a cover before the cover is closed.
@@ -798,6 +827,22 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
     assert_eq!(found(&larger), [Code::Stacking]);
     let tiny = mat.replace("40 * cm", "4 * cm");
     assert_eq!(found(&tiny), [Code::Stacking]);
+    // Batting is cut to the size of the work, or the step says what stays without it.
+    let short = mat.replacen("(40 * cm", "(34 * cm", 2);
+    assert_eq!(found(&short), [Code::Stacking]);
+    let on_purpose = short.replace(
+        "stack([pad, top])",
+        "stack([pad, top], bare_for = \"the flap\")",
+    );
+    assert_eq!(found(&on_purpose), []);
+    let slightly = mat.replacen("(40 * cm", "(39 * cm", 2);
+    assert_eq!(found(&slightly), []);
+    let wide = mat.replacen("(40 * cm", "(50 * cm", 2);
+    let turned = wide.replace(
+        "(40 * cm, 40 * cm), \"d\": (0 * mm, 40 * cm)",
+        "(40 * cm, 50 * cm), \"d\": (0 * mm, 50 * cm)",
+    );
+    assert_eq!(found(&turned), [Code::Stacking]);
     // The other way is to catch it in the seam, between the two halves of the pair or under them.
     let caught = mat.replace("finish(around(pad), \"raw\", allowance = 0 * mm)\n", "");
     let caught = caught.replace("stack([pad, top]), ", "");
@@ -806,4 +851,80 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
         "seam(\"around\", layer(around(pad), face = \"up\"), layer(around(top), face = \"up\")",
     );
     assert_eq!(found(&caught), []);
+}
+
+/// A mat with batting that its seam holds. `{seam}` is the seam's list of layers.
+const PADDED: &str = r#"
+batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+def mat(name, fabric):
+    return panel(name, fabric = fabric,
+        points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 15 * cm), "d": (0 * cm, 30 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "slope": line("c", "d"), "left": line("d", "a")})
+front, pad = piece("front", mat("front", canvas)), piece("pad", mat("pad", batting))
+back = piece("back", mat("back", canvas), mirrored = True)
+def edges(p):
+    return [p.bottom, p.right, p.slope, p.left]
+seam("around", {seam}, allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+
+/// Batting has no right side, so the fabrics lie right sides together wherever it is in the list.
+#[test]
+fn batting_in_a_seam_is_the_first_or_the_last_layer() {
+    let mat = |seam: &str| PADDED.replace("{seam}", seam);
+    let first = "edges(pad), edges(front), edges(back)";
+    assert_eq!(found(&mat(first)), []);
+    assert_eq!(found(&mat("edges(front), edges(back), edges(pad)")), []);
+    mistake(
+        &mat(first),
+        first,
+        "edges(front), edges(pad), edges(back)",
+        Code::Stacking,
+    );
+    let sides = r#"layer(edges(front), face = "down"), layer(edges(back), face = "up")"#;
+    mistake(
+        &mat(first),
+        "edges(front), edges(back)",
+        sides,
+        Code::NoWayToTurn,
+    );
+}
+
+/// Felt that stands out of a seam is no batting, and is seen outside.
+#[test]
+fn felt_spikes_go_between_the_right_sides() {
+    let source = r#"
+felt = material("felt", construction = "nonwoven", usable_width = 90 * cm, thickness = 1 * mm, origin = given_by("test"))
+spikes = piece("spikes", panel("spikes", fabric = felt,
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "p": (30 * cm, 5 * cm), "q": (10 * cm, 5 * cm)},
+    edges = {"base": line("a", "b"), "low": line("b", "p"), "tip": line("p", "q"), "high": line("q", "a")}))
+front, back = piece("front", square), piece("back", square)
+finish([spikes.low, spikes.tip, spikes.high], "raw", allowance = 0 * mm)
+plain([p.edge(e) for p in [front, back] for e in ["right", "bottom", "left"]])
+seam("ridge", front.top, spikes.base, back.top, allowance = 1 * cm)
+steps([sew("ridge")])
+"#;
+    assert_eq!(found(source), []);
+}
+
+/// Tape along a line keeps out of the seam, and is as long as its line.
+#[test]
+fn tape_that_does_not_fit_its_line() {
+    let cover = r#"
+shape = panel("shape", fabric = canvas,
+    points = {"a": (0 * mm, 0 * mm), "b": (20 * cm, 0 * mm), "c": (20 * cm, 40 * cm), "d": (0 * mm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    marks = {"closing": [(12 * mm, 2 * cm), (12 * mm, 38 * cm)]})
+body = piece("body", shape)
+plain([body.bottom, body.right, body.top, body.left])
+hook = strap("hook", bought = "hook tape", width = 20 * mm, length = 36 * cm)
+steps([attach(hook, to = body, at = "closing")])
+"#;
+    mistake(cover, "12 * mm", "5 * mm", Code::TrimPlace);
+    mistake(
+        cover,
+        "length = 36 * cm",
+        "length = 30 * cm",
+        Code::TrimPlace,
+    );
 }

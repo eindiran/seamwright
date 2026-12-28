@@ -5,6 +5,8 @@ It is found in one go. Distances along the cloth say roughly where every point i
 then the cloth is blown up until its triangles have their sizes.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from cloth import Cloth, merged
@@ -13,11 +15,24 @@ from work import Work
 
 # So many places say how far everything is from everything else.
 LANDMARKS = 90
-# Pieces lie flat together when their seams are apart by less than this share of their size.
-FLAT = 0.1
+# Pieces lie flat together when their seams are apart by less than this share of their size. From
+# the second one on, they are better folded along their seam.
+FLAT, CURVED = 0.1, 0.03
 # The two halves of flat work have outlines that are off by less than this, and twice so much room
-# between them.
-SAME, ROOM = 0.08, 0.008
+# between them. At their seams they keep so much of it, so that each sheet covers the one below.
+SAME, ROOM, EDGE = 0.08, 0.004, 0.12
+
+
+@dataclass
+class Flat:
+    """
+    Where the points of flat work are, and its pieces on top. Work whose halves are each joined by a
+    curve is folded along it.
+    """
+
+    at: Points
+    above: list[int]
+    is_folded: bool = False
 
 
 def surface(work: Work, part: int) -> list[int]:
@@ -46,6 +61,17 @@ def outer(work: Work, seam: str) -> Indices:
     return work.rows(seam).points[:, [0, -1]]
 
 
+def shared_rim(pairs: Indices, mine: Indices) -> Indices:
+    """
+    The points where some pieces are sewn to others, with all that the seams bring to one place.
+    """
+    points = np.unique(pairs)
+    whole = merged(len(points), np.searchsorted(points, pairs))
+    is_mine = np.isin(points, mine)
+    both = np.bincount(whole, is_mine).astype(int) % np.bincount(whole) != 0
+    return points[both[whole]]
+
+
 def is_closed(work: Work, parts: list[int]) -> bool:
     """
     Whether some pieces have no open edge left when all their seams are sewn.
@@ -56,11 +82,11 @@ def is_closed(work: Work, parts: list[int]) -> bool:
     return all(np.isin(work.parts[part].ring, sewn).all() for part in parts)
 
 
-def flat_form(work: Work, parts: list[int]) -> tuple[Points, list[int]] | None:
+def flat_form(work: Work, parts: list[int]) -> Flat | None:
     """
-    Where the points of flat work are when it is sewn, such as a place mat or a scarf: one half on
-    the other with the right sides out, and a little room between them. Also returns the pieces on
-    top. `None` for work that does not lie flat, or that is closed with a zip to hold something.
+    Flat work when it is sewn, such as a place mat or a scarf: one half on the other with the right
+    sides out, and a little room between them. `None` for work that does not lie flat, or that is
+    closed with a zip to hold something.
     """
     links = {}
     operations = [step["operation"] for step in work.scene["steps"]]
@@ -73,7 +99,7 @@ def flat_form(work: Work, parts: list[int]) -> tuple[Points, list[int]] | None:
             links[seam] = {tuple(pair) for pair in owner.tolist()}
     if len(parts) == 1:
         at = _folded(work, parts[0], list(links))
-        return None if at is None else (_with_room(work, parts, at), parts)
+        return None if at is None else Flat(_with_room(work, parts, at), parts)
     if len(parts) == 2 and all(len(set(pair)) == 2 for own in links.values() for pair in own):
         halves = [{parts[0]}, {parts[1]}]
         first = next(iter(links))
@@ -114,9 +140,7 @@ def _folded(work: Work, part: int, seams: list[str]) -> Points | None:
     return at
 
 
-def _on_each_other(
-    work: Work, parts: list[int], halves: list[set[int]]
-) -> tuple[Points, list[int]] | None:
+def _on_each_other(work: Work, parts: list[int], halves: list[set[int]]) -> Flat | None:
     """
     Two halves of one outline that each lie flat, one on the other.
     """
@@ -124,8 +148,12 @@ def _on_each_other(
     above, below = (work.points_of(sorted(half)) for half in halves)
     for half, points in zip(halves, (above, below), strict=True):
         flat, apart = _laid_out(work, sorted(half))
-        if apart > FLAT * float(np.linalg.norm(np.ptp(flat[points], axis=0))):
+        share = apart / float(np.linalg.norm(np.ptp(flat[points], axis=0)))
+        if share > FLAT:
             return None
+        folded = _folded_halves(work, parts, halves) if share > CURVED else None
+        if folded:
+            return folded
         at[points] = flat[points] * (1.0, 1.0, 0.0)
     around = _pairs(work)
     around = around[np.isin(around, above).any(axis=1) & np.isin(around, below).any(axis=1)]
@@ -136,12 +164,73 @@ def _on_each_other(
     at[below] = lay.of(at[below])
     at[below, 2] = -1.0
     at[above, 2] = 1.0
-    return _with_room(work, parts, at), sorted(halves[0])
+    return Flat(_with_room(work, parts, at), sorted(halves[0]))
 
 
-def _with_room(work: Work, parts: list[int], at: Points) -> Points:
+def _folded_halves(work: Work, parts: list[int], halves: list[set[int]]) -> Flat | None:
     """
-    Flat work with its seams on each other, and what is above and below them a little apart.
+    Two halves of two pieces each, both folded along the curve that joins the two, one in the other.
+    """
+    if [len(half) for half in halves] != [2, 2]:
+        return None
+    pairs = _pairs(work)
+    at = np.column_stack([work.rest, np.zeros(len(work.rest))])
+    first = min(halves[0])
+    lies = {first: True}
+    while len(lies) < len(parts):
+        found = None
+        for part in sorted(set(parts) - set(lies)):
+            for other, is_up in lies.items():
+                both = _between(work, pairs, part, other)
+                if len(both) > 1:
+                    lay, miss = fit(at[both[:, 0]], at[both[:, 1]], flip=is_up)
+                    if found is None or miss < found[0]:
+                        found = miss, part, lay, not is_up
+        if found is None:
+            return None
+        _, part, lay, is_up = found
+        points = work.parts[part].points
+        at[points] = lay.of(at[points])
+        lies[part] = is_up
+    size = float(np.linalg.norm(np.ptp(at[work.points_of(parts)], axis=0)))
+    if np.linalg.norm(at[pairs[:, 0], :2] - at[pairs[:, 1], :2], axis=1).max() > SAME * size:
+        return None
+    # From above: a piece, what is sewn to it all around, and the same two turned over.
+    for part in parts:
+        height = 2.0 if part in halves[0] else 1.0
+        is_above = part == first
+        if part in halves[1]:
+            is_above = len(_between(work, pairs, part, first)) > 1
+        at[work.parts[part].points, 2] = height if is_above else -height
+    out = _with_room(work, parts, at, is_layered=True)
+    whole = np.zeros_like(at)
+    whole[work.points_of(parts)] = out
+    # The fold of what is inside is a little smaller than the one around it.
+    inside = np.isin(work.owner[pairs], sorted(halves[1])).all(axis=1)
+    for part in halves[1]:
+        ring = work.parts[part].ring
+        along = whole[np.roll(ring, -1), :2] - whole[np.roll(ring, 1), :2]
+        along /= np.maximum(np.linalg.norm(along, axis=1), 1e-12)[:, None]
+        inward = np.column_stack([-along[:, 1], along[:, 0]]) * (1.0 if lies[part] else -1.0)
+        folded = np.isin(ring, pairs[inside])
+        whole[ring[folded], :2] += ROOM * size * inward[folded]
+    return Flat(whole[work.points_of(parts)], [first], is_folded=True)
+
+
+def _between(work: Work, pairs: Indices, part: int, other: int) -> Indices:
+    """
+    The pairs that join two pieces, with the points of the first one first.
+    """
+    owner = work.owner[pairs]
+    ahead = (owner == (part, other)).all(axis=1)
+    behind = (owner == (other, part)).all(axis=1)
+    return np.concatenate([pairs[ahead], pairs[behind][:, ::-1]])
+
+
+def _with_room(work: Work, parts: list[int], at: Points, *, is_layered: bool = False) -> Points:
+    """
+    Flat work with its seams on each other, and what is above and below them a little apart. With
+    layers, the heights say how many sheets lie between a point and the middle.
     """
     points = work.points_of(parts)
     index = np.full(len(work.at), -1)
@@ -152,9 +241,12 @@ def _with_room(work: Work, parts: list[int], at: Points) -> Points:
     cloth = Cloth(work.rest[points], index[work.faces_of(parts)], pairs)
     flat = at[points] * (1.0, 1.0, 0.0)
     out = cloth.run(flat, frames=12, push=0.0, bend=0.0, is_flat=True)[-1]
-    # Where the two halves meet there is no room.
-    height[np.unique(pairs[np.sign(height[pairs]).sum(axis=1) == 0])] = 0.0
-    out[:, 2] = np.sign(height) * ROOM * float(np.linalg.norm(np.ptp(out, axis=0)))
+    levels = height if is_layered else np.sign(height)
+    whole = merged(len(points), pairs)
+    count = np.bincount(whole)
+    level = (np.bincount(whole, levels) / np.maximum(count, 1))[whole]
+    level += np.where(count[whole] > 1, EDGE, 0.0) * (levels - level)
+    out[:, 2] = level * ROOM * float(np.linalg.norm(np.ptp(out[:, :2], axis=0)))
     return out
 
 

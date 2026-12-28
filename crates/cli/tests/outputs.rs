@@ -470,7 +470,7 @@ steps([attach(hook, to = back, at = "closing"), stack([pad, top]), sew("around")
 "#,
     );
     for part in [
-        "half: cut 2 from canvas, 1 with the pattern turned over (back) (320 mm",
+        "half: cut 2 from canvas, 1 of them with the pattern turned over (back) (320 mm",
         "(300 mm across the grain, 500 mm along it): pad. Measure it on the fabric. The PDF has no pages",
         "hook tape, 20 mm wide: 44 cm\n",
         "Stitch hook onto back along the mark \"closing\"",
@@ -669,9 +669,9 @@ fn cut_sizes(svg: &str) -> Vec<(f64, f64)> {
 #[test]
 fn sizes_are_nested_or_drawn_alone() {
     let (names, nested, _dir) = export_skirt(None);
-    assert_eq!(names, ["skirt-a4.pdf", "skirt.svg"]);
+    assert_eq!(names, ["skirt-a4.pdf", "skirt.json", "skirt.svg"]);
     let (names, alone, _dir) = export_skirt(Some("42"));
-    assert_eq!(names, ["skirt-42-a4.pdf", "skirt-42.svg"]);
+    assert_eq!(names, ["skirt-42-a4.pdf", "skirt-42.json", "skirt-42.svg"]);
     let nested = cut_sizes(&nested);
     let alone = cut_sizes(&alone);
     // The key to the lines has a sample for each size, which is no pattern.
@@ -1135,4 +1135,93 @@ fn the_pdf_rates_the_steps_and_says_what_comes_out() {
     let next = after("Take care: 5.6 mm").find("Sew seam D (lining)");
     assert!(next.is_some(), "the rating stands at its step: {guide}");
     assert!(guide.contains("leave open"), "a word in a drawing");
+}
+
+/// The pad is on the shopping list, and goes in after turning and before the opening is closed.
+#[test]
+fn a_bought_pad_is_pushed_in() {
+    let cushion = r#"
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+front, back = rectangle("front", 40 * cm, 40 * cm), rectangle("back", 40 * cm, 40 * cm)
+seam("around", around(front), [back.bottom, back.left, back.top, back.right], allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), insert_pad("cushion pad 40 x 40 cm", through = "around"), close("around")])
+"#;
+    let text = check_rectangles(cushion);
+    for part in [
+        "1 x cushion pad 40 x 40 cm",
+        "Push the cushion pad 40 x 40 cm into the work through seam A (around)",
+        ": ok",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let early = cushion.replace("turn(through = \"around\"), insert_pad", "insert_pad");
+    let early = early.replace(
+        "close(\"around\")]",
+        "turn(through = \"around\"), close(\"around\")]",
+    );
+    let text = check_rectangles(&early);
+    assert!(
+        text.contains("the work is filled while its right sides are inside"),
+        "{text}"
+    );
+}
+
+/// A lining that was drawn a second time prints as many pages again.
+#[test]
+fn a_second_panel_of_one_outline_is_named() {
+    let mat = r#"
+def shape(name, high = 12 * cm, marks = {}):
+    return panel(name, fabric = canvas,
+        points = {"a": (0 * cm, 0 * cm), "b": (30 * cm, 0 * cm), "c": (30 * cm, high), "d": (0 * cm, 20 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "slope": line("c", "d"), "left": line("d", "a")}, marks = marks)
+names = ["bottom", "right", "slope", "left"]
+outer, lining = piece("outer", shape("outer", marks = {"label": (5 * cm, 5 * cm)})), piece("lining", shape("lining"), mirrored = True)
+seam("around", [outer.edge(n) for n in names], [lining.edge(n) for n in names], allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+    let text = check_rectangles(mat);
+    for part in [
+        "lining: cut 1 from canvas, with the pattern turned over (",
+        "outer. Its outline is that of lining. With one panel for both, the PDF has fewer pages",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let other = mat.replace("shape(\"lining\")", "shape(\"lining\", high = 13 * cm)");
+    assert!(!check_rectangles(&other).contains("Its outline is that of"));
+}
+
+/// A script finds each pattern by its name in the SVG, and its lines in the JSON.
+#[test]
+fn an_export_can_be_read_by_a_script() {
+    let dir = export("a4");
+    let svg = std::fs::read_to_string(dir.path().join("pouch.svg")).expect("the drawing");
+    let read = std::fs::read(dir.path().join("pouch.json")).expect("the outlines");
+    let outlines: serde_json::Value = serde_json::from_slice(&read).expect("JSON");
+    assert_eq!(outlines["unit"], "mm");
+    let size = &outlines["sizes"][0];
+    let patterns = size["patterns"].as_array().expect("patterns");
+    assert_ne!(patterns.len(), 0);
+    for pattern in patterns {
+        let name = pattern["name"].as_str().expect("a name");
+        assert!(
+            svg.contains(&format!("<g id=\"{name}\" data-pieces=")),
+            "{name}"
+        );
+        let line = |points: &serde_json::Value| -> Vec<Vec<f64>> {
+            serde_json::from_value(points.clone()).expect("points")
+        };
+        // Every edge ends where another one starts, and lies on the sewing line's box.
+        let edges = pattern["edges"].as_object().expect("edges");
+        let ends: Vec<_> = edges.values().map(|e| line(e).pop().unwrap()).collect();
+        let starts = edges.values().map(|e| line(e).swap_remove(0));
+        assert!(
+            starts.into_iter().all(|start| ends.contains(&start)),
+            "{name}"
+        );
+        assert!(line(&pattern["cut_line"]).len() >= 3, "{name}");
+        let fabric = &size["materials"][pattern["material"].as_str().expect("a fabric")];
+        assert!(fabric["construction"].is_string(), "{fabric}");
+    }
+    assert_eq!(svg.matches("<g ").count(), svg.matches("</g>").count());
 }

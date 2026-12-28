@@ -58,7 +58,10 @@ impl<'a> Figures<'a> {
                 }
                 Operation::Sew { .. } => 1.0,
                 Operation::Topstitch { .. } => 0.9,
-                Operation::Turn { .. } | Operation::Stuff { .. } | Operation::Close { .. } => 0.62,
+                Operation::Turn { .. }
+                | Operation::Stuff { .. }
+                | Operation::InsertPad { .. }
+                | Operation::Close { .. } => 0.62,
                 _ => 0.8,
             };
             self.size.y = share * high;
@@ -84,7 +87,9 @@ impl<'a> Figures<'a> {
             Operation::Finish { edges } => self.finish(edges),
             Operation::SewOn { piece, onto, .. } => self.sew_on(operation, piece, onto),
             Operation::Turn { through } => self.through(through, Some(1.0), false),
-            Operation::Stuff { through, .. } => self.through(through, Some(-1.0), true),
+            Operation::Stuff { through, .. } | Operation::InsertPad { through, .. } => {
+                self.through(through, Some(-1.0), true)
+            }
             Operation::Close { seam } => {
                 self.through(&Target::Seam { seam: seam.clone() }, None, true)
             }
@@ -400,12 +405,6 @@ impl<'a> Figures<'a> {
 
     /// The line of stitches with its letter. The opening of a seam stays without any.
     fn stitch(&self, name: &str, seam: &Seam, line: &[Point], base: &Flat, out: &mut Vec<Part>) {
-        let at = &self.table.seams[name].at;
-        let is_gap = |a: f64, b: f64| {
-            let middle = f64::midpoint(a, b);
-            seam.opening
-                .is_some_and(|(from, to)| from < middle && middle < to)
-        };
         let inward = self.inward(name, base, line);
         if let Some((from, to)) = seam.opening
             && let Some((at, along)) = place_on(line, f64::midpoint(from, to))
@@ -415,18 +414,7 @@ impl<'a> Figures<'a> {
             let edge = at - into * widest.fold(0.0, f64::max);
             out.push(Part::Gap { at, edge, into });
         }
-        let mut runs: Vec<Vec<Point>> = Vec::new();
-        let mut is_open = true;
-        for (pair, points) in at.windows(2).zip(line.windows(2)) {
-            if is_gap(pair[0], pair[1]) {
-                is_open = true;
-                continue;
-            }
-            if std::mem::take(&mut is_open) {
-                runs.push(vec![points[0]]);
-            }
-            runs.last_mut().expect("a run has begun").push(points[1]);
-        }
+        let runs = sewn_runs(&self.table.seams[name].at, line, seam.opening);
         let long = |run: &Vec<Point>| run.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
         let longest = runs
             .iter()
@@ -453,8 +441,33 @@ impl<'a> Figures<'a> {
         for (flat, (_, layers)) in flats.iter().zip(each) {
             for layer in layers {
                 let line = self.table.line(name, *layer, flat);
-                out.push(Part::Edge(line.clone()));
+                let seam = &self.table.design.seams[name];
+                let at = self.table.places_along(name, *layer, flat);
+                out.extend(
+                    sewn_runs(&at, &line, seam.opening)
+                        .into_iter()
+                        .map(Part::Edge),
+                );
                 out.push(Part::Dot(line[0]));
+                let gap: Vec<Point> = at
+                    .iter()
+                    .zip(&line)
+                    .filter(|(at, _)| {
+                        seam.opening
+                            .is_some_and(|(from, to)| from - 1e-9 <= **at && **at <= to + 1e-9)
+                    })
+                    .map(|(_, point)| *point)
+                    .collect();
+                if let Some((at, along)) = place_on(&gap, 0.5) {
+                    let side = if self.is_left(flat, at, along) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let into = along.turn_90() * side;
+                    let edge = at - into * seam.layers[*layer].allowance_mm;
+                    out.push(Part::Gap { at, edge, into });
+                }
                 if let Some((at, along)) = place_on(&line, 0.5) {
                     let side = if self.is_left(flat, at, along) {
                         -1.0
@@ -930,6 +943,27 @@ pub(crate) fn bounds(points: impl IntoIterator<Item = Point>) -> Rect {
     let mut points = points.into_iter();
     let first = points.next().unwrap_or_default();
     points.fold(Rect::from_points(first, first), |area, p| area.union_pt(p))
+}
+
+/// The parts of a line outside of an opening. `at` says where its points are along the seam.
+fn sewn_runs(at: &[f64], line: &[Point], opening: Option<(f64, f64)>) -> Vec<Vec<Point>> {
+    let is_gap = |a: f64, b: f64| {
+        let middle = f64::midpoint(a, b);
+        opening.is_some_and(|(from, to)| from < middle && middle < to)
+    };
+    let mut runs: Vec<Vec<Point>> = Vec::new();
+    let mut is_open = true;
+    for (pair, points) in at.windows(2).zip(line.windows(2)) {
+        if is_gap(pair[0], pair[1]) {
+            is_open = true;
+            continue;
+        }
+        if std::mem::take(&mut is_open) {
+            runs.push(vec![points[0]]);
+        }
+        runs.last_mut().expect("a run has begun").push(points[1]);
+    }
+    runs
 }
 
 /// A place at a fraction of a line, with the direction of the line there.

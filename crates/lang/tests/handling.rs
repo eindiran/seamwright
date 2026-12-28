@@ -1061,10 +1061,11 @@ steps([sew("wrist"), sew("under"), sew("ends"), turn(through = sleeve.top)])
 /// A cover of 190 cm and a small mat, both turned through a gap that their fabric slips through.
 #[test]
 fn a_hand_has_to_reach_the_far_end_of_long_work() {
-    let turned = |long: &str, gap: &str| {
+    let of = |fabric: &str, long: &str, gap: &str| {
         let design = design(&format!(
             r#"{START}
-shape = rectangle("shape", canvas, 20 * cm, {long})
+plain = material("plain", construction = "woven", usable_width = 300 * cm, origin = given_by("test"))
+shape = rectangle("shape", {fabric}, 20 * cm, {long})
 a, b = piece("a", shape), piece("b", shape, mirrored = True)
 def around(p):
     return [p.right, p.top, p.left, p.bottom]
@@ -1075,11 +1076,27 @@ steps([sew("around"), turn(through = "around"), close("around")])
         ));
         rating(&design, 2)
     };
+    let turned = |long: &str, gap: &str| of("canvas", long, gap);
     let (ease, why) = turned("190 * cm", "60 * mm");
     assert_eq!(ease, Ease::Difficult);
     assert!(why[0].reason.contains("no hand reaches in"), "{why:?}");
     assert_eq!(turned("190 * cm", "100 * mm").0, Ease::Natural);
     assert_eq!(turned("30 * cm", "60 * mm").0, Ease::Natural);
+    // The thickness does not have to be known, and the advice is enough at once.
+    for (fabric, gap) in [
+        ("plain", "34 * mm"),
+        ("plain", "20 * mm"),
+        ("canvas", "34 * mm"),
+    ] {
+        let (ease, why) = of(fabric, "190 * cm", gap);
+        assert_eq!(ease, Ease::Difficult, "{fabric}, {gap}");
+        let instead = why[0].instead.as_ref().expect("another way");
+        assert!(
+            instead.contains("80 to 150 mm"),
+            "{fabric}, {gap}: {instead}"
+        );
+    }
+    assert_eq!(of("plain", "30 * cm", "34 * mm").0, Ease::Natural);
 }
 
 /// The author names the edge that the gap is on, where the seam is meant.

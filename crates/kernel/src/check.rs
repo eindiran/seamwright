@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
+use kurbo::{BezPath, ParamCurveNearest, Point, Shape, Vec2};
 use seamwright_model::{
     Code, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece, Relation, Requirement,
     SeamKind,
@@ -14,7 +14,7 @@ use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
 use crate::path::{LayerLength, edge_names, layer_lengths, pleats_across, run_names};
 use crate::toy::toy;
-use crate::trims;
+use crate::trims::{self, strap_on_line};
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
 pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
@@ -398,49 +398,100 @@ fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
     bodies.filter_map(narrow).collect()
 }
 
-/// Patches that hang over the edge of what they are sewn onto.
+/// How far the farthest of these points lies outside of a panel's sewing line.
+fn reach_outside(panel: &Panel, points: &[Point]) -> f64 {
+    let outline = sewing_line(panel);
+    let mut area = BezPath::new();
+    area.move_to(outline[0]);
+    outline[1..].iter().for_each(|p| area.line_to(*p));
+    area.close_path();
+    let over = |p: &Point| {
+        if area.contains(*p) {
+            return 0.0;
+        }
+        let sides = area.segments();
+        let sides = sides.map(|s| s.nearest(*p, 1e-3).distance_sq.sqrt());
+        sides.fold(f64::INFINITY, f64::min)
+    };
+    points.iter().map(over).fold(0.0, f64::max)
+}
+
+/// The two long edges of a tape whose middle lies on a line.
+fn tape_edges(line: &[Point], width_mm: f64) -> Vec<Point> {
+    let sides = line.windows(2).filter(|pair| pair[0] != pair[1]);
+    let corners = sides.flat_map(|pair| {
+        let along = (pair[1] - pair[0]).normalize();
+        let across = Vec2::new(-along.y, along.x) * width_mm / 2.0;
+        [
+            pair[0] + across,
+            pair[0] - across,
+            pair[1] + across,
+            pair[1] - across,
+        ]
+    });
+    corners.collect()
+}
+
+/// Patches and tapes that hang over the edge of what they are sewn onto, and tapes that are not as long as
+/// the line that they are sewn along.
 fn patches_outside(design: &Design) -> Vec<Diagnostic> {
     /// An edge that lies on the seam is not outside.
     const SLACK_MM: f64 = 1.0;
+    /// What the ends of a tape are cut or folded to.
+    const TAPE_MM: f64 = 5.0;
     let mut found = Vec::new();
     for (i, step) in design.steps.iter().enumerate() {
-        let Operation::SewOn { piece, onto, .. } = &step.operation else {
-            continue;
+        let at = design.source(Kind::Step, &i.to_string());
+        let hangs_over = |name: &str, onto: &str, by: f64, help: &str| {
+            let message = format!("\"{name}\" hangs over the edge of \"{onto}\" by {by:.0} mm");
+            let error = Diagnostic::error(Code::TrimPlace, message);
+            error.with_help(help).at(at.clone())
         };
-        let Some(panel) = design.panel_of(onto) else {
-            continue;
-        };
-        let outline = sewing_line(panel);
-        let mut area = BezPath::new();
-        area.move_to(outline[0]);
-        outline[1..].iter().for_each(|p| area.line_to(*p));
-        area.close_path();
-        let over = |p: &Point| {
-            let sides = area
-                .segments()
-                .map(|s| s.nearest(*p, 1e-3).distance_sq.sqrt());
-            if area.contains(*p) {
-                0.0
-            } else {
-                sides.fold(f64::INFINITY, f64::min)
-            }
-        };
-        for (_, line) in patches(design, onto)
-            .into_iter()
-            .filter(|(name, _)| name == piece)
-        {
-            let farthest = line.iter().map(over).fold(0.0, f64::max);
-            if farthest > SLACK_MM {
-                let message =
-                    format!("\"{piece}\" hangs over the edge of \"{onto}\" by {farthest:.0} mm");
-                found.push(
-                    Diagnostic::error(Code::TrimPlace, message)
-                        .with_help(
-                            "`at` is where the point (0, 0) of its panel lies on the other panel",
-                        )
-                        .at(design.source(Kind::Step, &i.to_string())),
+        match &step.operation {
+            Operation::SewOn { piece, onto, .. } => {
+                let Some(panel) = design.panel_of(onto) else {
+                    continue;
+                };
+                let lines = patches(design, onto).into_iter();
+                let over = lines.filter(|(name, _)| name == piece);
+                let over = over.map(|(_, line)| reach_outside(panel, &line));
+                let help = "`at` is where the point (0, 0) of its panel lies on the other panel";
+                found.extend(
+                    over.filter(|by| *by > SLACK_MM)
+                        .map(|by| hangs_over(piece, onto, by, help)),
                 );
             }
+            Operation::Attach { piece, mark, .. } => {
+                let trim = strap_on_line(design, &step.operation);
+                let (Some(trim), Some(panel)) = (trim, design.panel_of(piece)) else {
+                    continue;
+                };
+                let (Some(tape), Some(line)) = (design.trims.get(trim), panel.marks.get(mark))
+                else {
+                    continue;
+                };
+                let line: Vec<Point> = line.iter().map(|p| Point::new(p.x_mm, p.y_mm)).collect();
+                let by = reach_outside(panel, &tape_edges(&line, tape.width_mm));
+                if by > SLACK_MM {
+                    let help = format!(
+                        "the middle of it lies on the mark \"{mark}\": move the mark inward by that much, or take a narrower one"
+                    );
+                    found.push(hangs_over(trim, piece, by, &help));
+                }
+                let long: f64 = line.windows(2).map(|p| p[0].distance(p[1])).sum();
+                if (tape.length_mm - long).abs() > TAPE_MM {
+                    let message = format!(
+                        "\"{trim}\" is {:.0} mm long, and the mark \"{mark}\" of \"{piece}\", along which it is sewn, {long:.0} mm",
+                        tape.length_mm
+                    );
+                    found.push(
+                        Diagnostic::warning(Code::TrimPlace, message)
+                            .with_help("make both alike")
+                            .at(at.clone()),
+                    );
+                }
+            }
+            _ => {}
         }
     }
     found

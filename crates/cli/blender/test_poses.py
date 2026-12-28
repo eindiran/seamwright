@@ -15,6 +15,7 @@ from cloth import Cloth, neighbors
 from form import volume
 from play import Play
 from poses import carry, closed, fit, fit_space, fold_between, through, wrapped
+from stage import SMALLER, fitted
 from steps import Steps, along
 from work import MM, Work
 
@@ -193,10 +194,13 @@ def _ring(points: list[tuple[float, float]], name: str, fabric: str = "cotton") 
 SIDE, PARTS = 100.0, 10
 
 
-def _squares(more: list[dict], middle: list[list[list[int]]], steps: list[dict]) -> Work:
+def _squares(
+    more: list[dict], middle: list[list[list[int]]], steps: list[dict], *, is_padded: bool = False
+) -> Work:
     """
     Two squares of which one lies on the other. The upper seam also holds a third piece, by those of
-    its points that lie between each two others, and the seam around the rest has an opening.
+    its points that lie between each two others, and the seam around the rest has an opening. With
+    padding, both seams hold batting below the front.
     """
     side, n = SIDE, PARTS
     way = [side * i / n for i in range(n)]
@@ -221,6 +225,11 @@ def _squares(more: list[dict], middle: list[list[list[int]]], steps: list[dict])
     if middle:
         seams["top"]["layers"] = [faces[0], *faces]
     pieces = [_ring(square, "front"), _ring(square, "back"), *more]
+    if is_padded:
+        pieces.append(_ring(square, "pad") | {"is_filling": True, "is_batting": True})
+        for data in seams.values():
+            data["layers"] = [faces[0], *data["layers"]]
+            data["places"] = [[[len(pieces) - 1, row[0][1]], *row] for row in data["places"]]
     scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
     steps = [{"lies": None, "layers": [], **step} for step in steps]
     return Work({**scene, "steps": steps, "on_top": []})
@@ -266,7 +275,7 @@ def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
 
 def test_a_mat_lies_flat_with_its_batting_inside() -> None:
     """
-    Its front is above in the end, with the right side up, and the batting between both squares.
+    Batting that was laid on the front, and batting that the seams hold.
     """
     square = [(0.0, 0.0), (SIDE, 0.0), (SIDE, SIDE), (0.0, SIDE)]
     pad = _ring(square, "pad") | {"is_filling": True}
@@ -276,19 +285,26 @@ def test_a_mat_lies_flat_with_its_batting_inside() -> None:
         {"piece": "front", "side": "up", "on": None},
     ]
     steps = [
-        {"operation": {"type": "stack"}, "layers": layers},
         {"operation": {"type": "sew", "seam": "top"}},
         {"operation": {"type": "sew", "seam": "around"}},
         {"operation": {"type": "turn", "through": THROUGH}},
         {"operation": {"type": "close", "seam": "around"}},
     ]
-    work = _squares([pad], [], steps)
+    stack = {"operation": {"type": "stack"}, "layers": layers}
+    _look_at_mat(_squares([pad], [], [stack, *steps]), lying=[0, 4])
+    _look_at_mat(_squares([], [], steps, is_padded=True), lying=[3])
+
+
+def _look_at_mat(work: Work, lying: list[int]) -> None:
+    """
+    Its front is above in the end, with the right side up, and the batting between both squares.
+    """
     played = Steps(work)
     played.play()
     assert played.missed == []
     assert played.stand == 0.0
     # Nothing but the turning lifts it off the table.
-    for step in (-1, 0, 4):
+    for step in (-1, *lying):
         assert np.ptp(played.frames[played.pictures[step]].at[:, 2]) < 0.05 * SIDE * MM
     front, back, inner = (work.at[work.parts[i].points] for i in range(3))
     middle = [np.median(part[:, 2]) for part in (back, inner, front)]
@@ -298,6 +314,123 @@ def test_a_mat_lies_flat_with_its_batting_inside() -> None:
     assert np.allclose(np.ptp(front[:, :2], axis=0), SIDE * MM, rtol=0.02)
     # The batting is not seen any more.
     assert played.frames[-1].shown == [0, 1]
+
+
+def test_an_open_seam_and_cloth_that_goes_through_cloth_are_told() -> None:
+    """
+    Each seam counts by itself, and so do two pieces that cut each other.
+    """
+    steps = [{"operation": {"type": "sew", "seam": seam}} for seam in ("top", "around")]
+    work = _squares([], [], steps)
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    front, before = work.parts[0].points, work.at.copy()
+    top = np.unique(work.rows("top").points[:, 0])
+    work.at[top, 1] += 0.1 * SIDE * MM
+    assert played.doubt_of_seams() == 'seam "top" is open by 10 mm'
+    work.at = before
+    height = np.ptp(work.at[front, 0])
+    work.at[front, 2] += 0.4 * (work.at[front, 0] - work.at[front, 0].min() - height / 2)
+    said = played.doubt_of_seams()
+    assert said is not None and "goes through" in said
+
+
+ARCH_PLACES = 11
+
+
+def _arched(high: float) -> list[tuple[float, float]]:
+    """
+    A piece with a straight lower edge and an arched upper one.
+    """
+    way = [SIDE * i / (ARCH_PLACES - 1) for i in range(ARCH_PLACES)]
+    top = [(x, high + 0.12 * SIDE * (1 - (2 * x / SIDE - 1) ** 2)) for x in reversed(way)]
+    return [*((x, 0.0) for x in way), (SIDE, high / 2), *top, (0.0, high / 2)]
+
+
+def test_two_halves_with_an_arched_seam_are_folded_along_it() -> None:
+    """
+    They cannot lie flat when they are opened. The lining is folded inside of them.
+    """
+    last = ARCH_PLACES - 1
+    first_of_top, count = last + 2, 2 * ARCH_PLACES + 2
+    over = [last - i for i in range(ARCH_PLACES)]
+    over += [count - 1, *(first_of_top + last - i for i in range(ARCH_PLACES)), last + 1]
+    top = range(first_of_top, first_of_top + ARCH_PLACES)
+    round_it = [first_of_top + last, count - 1, *range(first_of_top + 1)]
+    names, highs = ["inside", "outside", "lining_in", "lining_out"], [60.0, 40.0, 60.0, 40.0]
+    pieces = [_ring(_arched(high), name) for name, high in zip(names, highs, strict=True)]
+
+    def seam(places: list, opening: list[float] | None = None) -> dict:
+        at = np.linspace(0, 1, len(places)).tolist()
+        layers = [{"face": "up"}, {"face": "down"}]
+        plain = {"kind": "plain", "caught": [], "zip": None, "layers": layers}
+        return {**plain, "places": places, "at": at, "opening": opening}
+
+    around = [[[piece, i], [piece + 2, over[i]]] for piece in (0, 1) for i in round_it]
+    seams = {
+        "arch": seam([[[0, i], [1, over[i]]] for i in top]),
+        "lining_arch": seam([[[2, i], [3, over[i]]] for i in top]),
+        "around": seam(around, [0.15, 0.3]),
+    }
+    operations = [
+        *({"type": "sew", "seam": name} for name in seams),
+        {"type": "turn", "through": THROUGH},
+        {"type": "close", "seam": "around"},
+    ]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    steps = [{"operation": o, "lies": None, "layers": []} for o in operations]
+    work = Work({**scene, "steps": steps, "on_top": []})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    body = played.body_of(0)
+    assert body is not None and body.is_folded
+    assert played.widest_gap([0, 1, 2, 3])[0] < 0.01 * SIDE * MM
+    assert played.most_cut([0, 1, 2, 3])[0] == 0
+    # The two outer pieces are above and below, and the lining is between them.
+    height = [float(np.median(work.at[work.parts[i].points][:, 2])) for i in range(4)]
+    assert abs(height[0]) > 1.5 * abs(height[2]) and abs(height[1]) > 1.5 * abs(height[3])
+    assert np.sign(height[0]) == np.sign(height[2]) == -np.sign(height[1]) == -np.sign(height[3])
+
+
+def test_a_loop_stands_out_of_a_bound_edge() -> None:
+    """
+    Nothing is turned after the binding, so the loop is outside from then on.
+    """
+    scene = _squares([], [], [{"operation": {"type": "sew", "seam": "top"}}]).scene
+    made = {"type": "bought", "what": "tape"}
+    scene["trims"] = {"loop": {"made": made, "length_mm": 60.0, "width_mm": 8.0}}
+    scene["seams"]["top"] |= {
+        "kind": "bound",
+        "caught": [{"trim": "loop", "end": end, "at": 0.5} for end in ("start", "end")],
+        "layers": [{"face": "up", "allowance_mm": 0.0}, {"face": "down", "allowance_mm": 0.0}],
+    }
+    work = Work(scene)
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    loop, front = (work.at[work.parts[i].points] for i in (work.ribbon["loop"], 0))
+    edge = work.at[work.rows("top").points[:, 0]].mean(axis=0)
+    out = edge - front.mean(axis=0)
+    out /= np.linalg.norm(out)
+    # Half of its length, and half of its width around the bend.
+    assert 28.0 * MM < float(((loop - edge) @ out).max()) < 35.0 * MM
+    assert float(((loop - edge) @ out).min()) > -4.0 * MM
+    assert {kind for _, _, kind in played.frames[-1].bands} == {"binding"}
+
+
+def test_a_long_text_gets_smaller_letters() -> None:
+    """
+    It is cut only where the smallest ones do not fit.
+    """
+    short, size = fitted("Sew seam A.", 3)
+    assert (short, size) == (["Sew seam A."], 1.0)
+    lines, size = fitted("word " * 80, 3)
+    assert SMALLER[-1] < size < 1.0
+    assert len(lines) * size <= 3 and " ".join(lines).count("word") == 80
+    lines, size = fitted("word " * 400, 3)
+    assert size == SMALLER[-1] and lines[-1].endswith(" ...")
 
 
 def test_embroidery_stays_on_its_piece() -> None:

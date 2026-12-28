@@ -31,8 +31,9 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
         };
         let turned = match p.mirrored.len() {
             0 => String::new(),
+            m if m == p.pieces.len() => ", with the pattern turned over".to_owned(),
             m => format!(
-                ", {} with the pattern turned over{}",
+                ", {} of them with the pattern turned over{}",
                 m * p.make,
                 turned_names(p)
             ),
@@ -46,6 +47,15 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
             &format!(". It has the same shape as {other}: use that pattern")
         } else if p.is_strip {
             ". Measure it on the fabric. The PDF has no pages for it"
+        } else if let Some((other, is_turned)) = &p.outline_of {
+            let turned = if *is_turned { " turned over" } else { "" };
+            let known = patterns.iter().find(|q| q.title == *other);
+            let advice = if known.is_some_and(|q| q.material == p.material) {
+                ". With one panel for both, the PDF has fewer pages"
+            } else {
+                ""
+            };
+            &format!(". Its outline is that of {other}{turned}{advice}")
         } else if p.is_uneven {
             ". It is printed whole, because its two sides differ in allowance, notches, or what is sewn on"
         } else {

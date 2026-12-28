@@ -109,6 +109,7 @@ pub(crate) fn nested(
     }
     sketch.labels(smallest);
     sketch.notch_owners(smallest);
+    sketch.openings(smallest);
     if look.style.show.marks && look.style.show.notes {
         sketch.mark_names(smallest);
     }
@@ -116,6 +117,7 @@ pub(crate) fn nested(
     if look.style.show.grain {
         sketch.grain();
     }
+    sketch.edges(smallest);
     sketch.out
 }
 

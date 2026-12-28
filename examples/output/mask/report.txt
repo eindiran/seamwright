@@ -10,7 +10,7 @@ Buy, besides the fabric:
 Cut:
   1. band: cut 2 from cotton (36 mm across the grain, 111 mm along it): band_left, band_right
   2. lining: cut 1 from cotton (196 mm across the grain, 187 mm along it): lining
-  3. outer: cut 1 from cotton (196 mm across the grain, 187 mm along it): outer
+  3. outer: cut 1 from cotton (196 mm across the grain, 187 mm along it): outer. Its outline is that of lining. With one panel for both, the PDF has fewer pages
 Sew:
   1. Sew seam A (top): outer.top to lining.top, right sides together, 10 mm allowance.
   2. Sew seam B (base): outer.base to lining.base, right sides together, 10 mm allowance.

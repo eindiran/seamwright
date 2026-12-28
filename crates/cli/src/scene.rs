@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seamwright_kernel::{Ring, StackLayer, obstacles, rings, seam_letters, stack_layers};
+use seamwright_kernel::{
+    Ring, StackLayer, is_batting, obstacles, rings, seam_letters, stack_layers,
+};
 use seamwright_model::{
     Construction, Dart, Design, Ease, EdgeName, Face, Finish, Machine, Operation, Panel, Point,
     Seam, Trim,
@@ -37,6 +39,8 @@ struct ScenePiece<'a> {
     fabric: &'a str,
     /// Batting and the like, which nobody sees once the work is closed.
     is_filling: bool,
+    /// Batting that seams hold. It lies on the fabric beside it, and does not make the form.
+    is_batting: bool,
     /// A strip that a strap is made from.
     is_strap: bool,
     finishes: &'a BTreeMap<String, Finish>,
@@ -87,7 +91,7 @@ fn is_filling(design: &Design, piece: &str) -> bool {
         return false;
     }
     let is_laid_in = design.steps.iter().any(|step| match &step.operation {
-        Operation::Stack { pieces } => pieces.iter().any(|p| p == piece),
+        Operation::Stack { pieces, .. } => pieces.iter().any(|p| p == piece),
         Operation::Fuse { piece: fused, .. } => fused == piece,
         _ => false,
     });
@@ -101,10 +105,31 @@ fn is_filling(design: &Design, piece: &str) -> bool {
         .map(|run| run.edge.as_str())
         .collect();
     is_laid_in
+        || is_batting(design, piece)
         || panel
             .outline
             .iter()
             .all(|edge| held.contains(edge.as_str()))
+}
+
+/// What the film says to each step. The picture shows which edges a seam joins, so a long text names
+/// only the pieces.
+fn captions(design: &Design) -> Vec<String> {
+    /// Three lines of the caption.
+    const LONG: usize = 240;
+    let mut brief = design.clone();
+    for (name, seam) in &mut brief.seams {
+        seam.title.get_or_insert_with(|| name.clone());
+    }
+    let texts = instructions(design).into_iter().zip(instructions(&brief));
+    let choose = |(full, brief): (String, String)| {
+        if full.chars().count() > LONG {
+            brief
+        } else {
+            full
+        }
+    };
+    texts.map(choose).collect()
 }
 
 /// The design must have no errors.
@@ -114,7 +139,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
     let (rings, mut points) = rings(design, step_mm);
     let found = obstacles(design, machine);
     let letters = seam_letters(design);
-    let steps = design.steps.iter().zip(instructions(design)).enumerate();
+    let steps = design.steps.iter().zip(captions(design)).enumerate();
     let steps = steps.map(|(i, (step, text))| {
         let here = found.iter().filter(|o| o.step == i);
         let worst = here.max_by_key(|o| o.ease);
@@ -153,6 +178,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
         ScenePiece {
             fabric: &panel.material,
             is_filling: is_filling(design, &ring.piece),
+            is_batting: is_batting(design, &ring.piece),
             is_strap: design.is_strap(&ring.piece),
             marks: marks.collect(),
             creases: creases(panel, seen),
@@ -261,4 +287,42 @@ fn lain(design: &Design, rings: &[Ring], piece: &str, onto: &str, at: Point) -> 
         flipped(on, below)
     };
     Some(ring.points.iter().map(place).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mat with many layers, whose seam has a long text.
+    #[test]
+    fn a_long_caption_names_pieces_and_no_edges() {
+        let source = r#"
+cloth = material("cloth", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+def mat(name):
+    return piece(name, panel(name, fabric = cloth,
+        points = {"a": (0 * cm, 0 * cm), "b": (9 * cm, 0 * cm), "c": (9 * cm, 9 * cm), "d": (0 * cm, 9 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}))
+front, middle, back = mat("front"), mat("middle"), mat("back")
+def edges(p, names):
+    return [p.edge(n) for n in names]
+seam("around", edges(back, ["bottom", "left", "top", "right"]), layer(edges(middle, ["bottom", "right", "top", "left"]), face = "up"),
+     edges(front, ["bottom", "right", "top", "left"]), kind = "bound", allowance = 0 * mm)
+steps([stack([back, middle, front]), sew("around")])
+"#;
+        let design = seamwright_lang::evaluate("test.star", source).expect("a design");
+        let full = &instructions(&design)[1];
+        assert!(
+            full.chars().count() > 240 && full.contains("front.bottom"),
+            "{full}"
+        );
+        let [short, long] = &captions(&design)[..] else {
+            panic!("two steps");
+        };
+        assert_eq!(*short, instructions(&design)[0]);
+        assert!(
+            long.contains("back (right side down), then middle (right side up)"),
+            "{long}"
+        );
+        assert!(!long.contains("front.bottom"), "{long}");
+    }
 }

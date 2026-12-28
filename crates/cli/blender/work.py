@@ -3,6 +3,7 @@ The work as one mesh: every piece with its points, and the seams that are sewn s
 """
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -51,24 +52,27 @@ class Rows:
 class Rider:
     """
     Points that lie on a mesh: the corners of the face below each one, and its place between them.
+    `whole` are all faces of the piece.
     """
 
     points: Indices
     corners: Indices
     shares: Points
     above: float
+    whole: Indices
+    # What is left of the height where the piece lies flat. A high strap hides what is behind it.
+    on_flat: float = 1.0
 
     def place(self, at: Points) -> Points:
         """
         Where the points are when the mesh is somewhere.
         """
-        a, b, c = (at[self.corners[:, i]] for i in range(3))
-        normal = np.cross(b - a, c - a)
-        normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-15)[:, None]
-        mean = normal.mean(axis=0)
+        normal, all_over = (_normals(at, faces) for faces in (self.corners, self.whole))
+        mean = all_over.mean(axis=0)
         if np.linalg.norm(mean) > FLAT:
-            # A few squeezed triangles of a flat piece can face the other way.
+            # A flat piece slopes at its edges, and a few squeezed triangles can face the other way.
             normal = mean[None] / np.linalg.norm(mean)
+            normal *= self.on_flat
         flat = sum(self.shares[:, i : i + 1] * at[self.corners[:, i]] for i in range(3))
         return flat + self.above * normal
 
@@ -124,6 +128,8 @@ class Work:
             self.owner[part.points] = i
         self.sewn: list[str] = []
         self.closed: set[str] = set()
+        # Batting that seams hold lies on the fabric beside it, and is no layer of its own.
+        self.batting = {i for i, piece in enumerate(scene["pieces"]) if piece.get("is_batting")}
         # The pieces that seams only hold between their outer layers, such as spikes.
         layers = [self.owner[self.rows(seam).points] for seam in scene["seams"]]
         inner = {int(i) for owner in layers for i in np.unique(owner[:, 1:-1])}
@@ -262,7 +268,8 @@ class Work:
             best = int(np.argmax(np.minimum(np.minimum(u, v), 1 - u - v)))
             found.append(faces[best])
             shares.append((1 - u[best] - v[best], u[best], v[best]))
-        return Rider(np.zeros(0, dtype=np.int64), np.array(found), np.array(shares), 0.0)
+        none = np.zeros(0, dtype=np.int64)
+        return Rider(none, np.array(found), np.array(shares), 0.0, faces)
 
     def follow(self) -> None:
         """
@@ -280,9 +287,9 @@ class Work:
             self.held.append((mine, int(points[int(np.argmin(away))])))
         self.hosts.setdefault(ribbon, int(self.owner[points[0]]))
 
-    def rows(self, seam: str) -> Rows:
+    def rows(self, seam: str, batting: Collection[int] = ()) -> Rows:
         """
-        The points that a seam brings together.
+        The points that a seam brings together, with those of the named batting.
         """
         data = self.scene["seams"][seam]
         points = np.array(
@@ -293,7 +300,12 @@ class Work:
         if data["opening"] and seam not in self.closed:
             low, high = data["opening"]
             gap = (at > low + 1e-6) & (at < high - 1e-6)
-        return Rows(points, gap, [layer["face"] == "down" for layer in data["layers"]])
+        flips = [layer["face"] == "down" for layer in data["layers"]]
+        left_out = sorted(self.batting - set(batting))
+        kept = np.flatnonzero(~np.isin(self.owner[points], left_out).all(axis=0))
+        if len(kept) > 1:
+            points, flips = points[:, kept], [flips[i] for i in kept]
+        return Rows(points, gap, flips)
 
     def pairs(self, seams: list[str] | None = None) -> Indices:
         """
@@ -411,6 +423,12 @@ def _oriented(pairs: Indices, owner: Indices, part: int, placed: set[int]) -> In
     first = (owner[pairs[:, 0]] == part) & np.isin(owner[pairs[:, 1]], others)
     second = (owner[pairs[:, 1]] == part) & np.isin(owner[pairs[:, 0]], others)
     return np.concatenate([pairs[first], pairs[second][:, ::-1]])
+
+
+def _normals(at: Points, faces: Indices) -> Points:
+    a, b, c = (at[faces[:, i]] for i in range(3))
+    normal = np.cross(b - a, c - a)
+    return normal / np.maximum(np.linalg.norm(normal, axis=1), 1e-15)[:, None]
 
 
 def _area(ring: Points) -> float:

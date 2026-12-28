@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kurbo::{Point, Rect, Vec2};
 use seamwright_kernel::{CutPattern, rows};
 
-use crate::drawing::{Anchor, Drawing, LINE, Look, fills, pattern};
+use crate::drawing::{Anchor, Drawing, Group, LINE, Look, fills, pattern};
 use crate::range::Nest;
 use crate::style::{Line, Paint, Role, Style};
 
@@ -190,9 +190,15 @@ pub fn sheet(design: &str, nests: &[Nest], look: &Look) -> Drawing {
         out.place(key, 1.0, Vec2::new(gap, y));
     }
     let top = out.height_mm - gap - header;
-    for (drawn, corner) in drawn.into_iter().zip(rows.corners) {
+    for ((drawn, corner), nest) in drawn.into_iter().zip(rows.corners).zip(nests) {
         let at = Vec2::new(gap + corner.x, top - corner.y - drawn.height_mm);
+        let from = out.marks.len();
         out.place(drawn, 1.0, at);
+        out.groups.push(Group {
+            name: nest.base().title.clone(),
+            pieces: nest.base().pieces.clone(),
+            marks: from..out.marks.len(),
+        });
     }
     out
 }

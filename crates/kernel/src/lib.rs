@@ -25,7 +25,7 @@ mod toy;
 mod trims;
 
 pub use check::check;
-pub use cut::{CutPattern, EdgeLabel, LabelKind, Notch, cut_patterns, seam_letters};
+pub use cut::{CutPattern, EdgeLabel, EdgePlace, LabelKind, Notch, cut_patterns, seam_letters};
 pub use draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfold};
 pub use grade::check_sizes;
 pub use handle::obstacles;
@@ -39,7 +39,7 @@ pub use path::{
 };
 pub use ring::{Ring, SeamPoints, rings};
 pub use solve::solve;
-pub use stack::{StackLayer, stack_layers};
+pub use stack::{StackLayer, bare_sides, fabric_layers, is_batting, left_bare, stack_layers};
 pub use stop::stops;
 pub use trims::{
     Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,

@@ -143,6 +143,8 @@ letters = true
 grain = true
 marks = true
 notes = true
+# The names of the edges, as the instructions use them, where there is room.
+edges = true
 # The names of nested sizes on their lines and notches.
 sizes = true
 

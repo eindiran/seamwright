@@ -11,6 +11,7 @@ use seamwright_model::{Design, Machine};
 use serde::Deserialize;
 
 use crate::film::{FINISHED, MOVIE, VIEWS};
+use crate::outlines::Outlines;
 use crate::{
     Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, load_machine, pdf, picture, png,
     sheet, svg,
@@ -244,7 +245,7 @@ impl Checked {
         Ok(Some(Made { result, notes }))
     }
 
-    /// Writes the patterns as SVG and PDF, and returns the files. `None` when the design has
+    /// Writes the patterns as SVG, PDF, and JSON, and returns the files. `None` when the design has
     /// errors.
     pub fn export(
         &self,
@@ -273,7 +274,9 @@ impl Checked {
             &print,
             &pdf(range, &nests, &look, paper, &self.report.handling)?,
         )?;
-        let result = vec![drawing, print];
+        let numbers = output.join(format!("{stem}.json"));
+        write(&numbers, &serde_json::to_vec(&Outlines::new(range))?)?;
+        let result = vec![drawing, print, numbers];
         Ok(Some(Made { result, notes }))
     }
 

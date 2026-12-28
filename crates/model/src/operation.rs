@@ -95,6 +95,9 @@ pub enum Operation {
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {
         pieces: Vec<String>,
+        /// What stays without batting, such as a flap, where the batting is smaller than the work.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bare_for: Option<String>,
     },
     /// Put finished work into other work, such as a lining into its shell.
     Insert {
@@ -120,6 +123,11 @@ pub enum Operation {
         filling: String,
         /// `None` when the volume is to be estimated from the pieces.
         volume_mm3: Option<f64>,
+    },
+    /// Push something bought into the work, such as a cushion pad. It stays in its form.
+    InsertPad {
+        what: String,
+        through: Target,
     },
     /// Embroider something by hand, or with the machine, at a place on a piece's panel.
     Embroider {

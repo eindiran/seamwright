@@ -151,13 +151,13 @@ sees it, so checks and the solver have no rules of their own for either.
 - What is stuffed or has no open edge in the end, such as a toy or a bag with a lining, is shown in its
   finished form at every step (`bodies.py`). Sewn up step by step, its errors would add up. `form.py` gives
   each point a place whose distances are as long as the ways along the cloth (multidimensional scaling), and
-  `cloth.py` blows the form up from there. Two sheets of one outline, such as a place mat, stay flat
-- Turning is a motion toward the mirror image, with the deepest part first. Patches and loose batting
-  ride on their piece
-- The scripts use Blender's API, which is under the GPL. They are separate files, and MIT is compatible
-- After each step the cloth is checked for strain, open seams, and sharp folds, and the step is named when
-  the picture may be wrong. The finished work is also checked for wrong sides that are seen. When there is
-  a doubt, `film.py` plays the steps in two other ways and keeps the best
+  `cloth.py` blows the form up. Two sheets of one outline, as in a mat, stay flat, or folded at a curve
+- Turning is a motion toward the mirror image, with the deepest part first. Patches and batting ride on
+  their piece. Batting that a seam holds is no layer of the form
+- The scripts use Blender's API (GPL). They are separate files, and MIT is compatible
+- After each step the cloth is checked for strain, sharp folds, each open seam, and pieces that go through
+  each other, and a step whose picture may be wrong is named. The finished work is also checked for wrong
+  sides. When there is a doubt, `film.py` plays the steps in two other ways and keeps the best
 - Ratings come from lengths on the flat pieces. Cloth that is simulated has no part in them, because the
   lengths explain nearly all steps of known difficulty. `cloth.py` knows no contact, and would need it
 

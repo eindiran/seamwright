@@ -10,7 +10,7 @@ Buy, besides the fabric:
 Cut:
   1. handle_back: cut 2 from canvas (120 mm across the grain, 640 mm along it): handle_back, handle_front. Measure it on the fabric. The PDF has no pages for it
   2. lining: cut 2 from cotton (380 mm across the grain, 420 mm along it): lining_back, lining_front
-  3. outer: cut 2 from canvas (380 mm across the grain, 420 mm along it): outer_back, outer_front
+  3. outer: cut 2 from canvas (380 mm across the grain, 420 mm along it): outer_back, outer_front. Its outline is that of lining
   4. tie: cut 2 from cotton (60 mm across the grain, 424 mm along it): tie, tie_back
 Sew:
   1. Make handle_front: press both long edges to the middle with wrong sides together, fold the strip in half along the middle, and stitch along both long sides. It is 30 mm wide then.

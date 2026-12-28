@@ -89,7 +89,15 @@ fn write(drawing: &Drawing, look: &Look, text_as: SvgText) -> String {
             .collect();
         pairs.join(" ")
     };
-    for mark in &drawing.marks {
+    for (i, mark) in drawing.marks.iter().enumerate() {
+        if let Some(group) = drawing.groups.iter().find(|g| g.marks.start == i) {
+            let _ = writeln!(
+                out,
+                "<g id=\"{}\" data-pieces=\"{}\">",
+                id(&group.name),
+                escape(&group.pieces.join(" "))
+            );
+        }
         // Writing to a String cannot fail.
         let _ = match mark {
             Mark::Area {
@@ -128,47 +136,70 @@ fn write(drawing: &Drawing, look: &Look, text_as: SvgText) -> String {
                 stroke.as_ref().map_or_else(String::new, stroke_attributes),
                 path_data(path, drawing.height_mm)
             ),
-            Mark::Text {
-                at,
-                angle,
-                role,
-                size_mm,
-                color,
-                text,
-            } => {
-                let font = look.fonts.of(*role);
-                let (class, color) = (role.name(), hex(*color));
-                if text_as == SvgText::Outlines {
-                    let shape = font.outline(text, *size_mm, *at, *angle);
-                    writeln!(
-                        out,
-                        "<path class=\"text {class}\" aria-label=\"{}\" fill=\"{color}\" d=\"{}\"/>",
-                        escape(text),
-                        path_data(&shape, drawing.height_mm)
-                    )
-                } else {
-                    let (x, y) = (number(at.x), down(at.y));
-                    let turn = if angle.abs() < 1e-9 {
-                        String::new()
-                    } else {
-                        format!(
-                            " transform=\"rotate({} {x} {y})\"",
-                            number(-angle.to_degrees())
-                        )
-                    };
-                    writeln!(
-                        out,
-                        "<text class=\"text {class}\" x=\"{x}\" y=\"{y}\"{turn} font-family=\"'{}', sans-serif\" font-weight=\"{}\" font-size=\"{}\" fill=\"{color}\">{}</text>",
-                        escape(&font.family),
-                        font.weight,
-                        number(*size_mm),
-                        escape(text)
-                    )
-                }
-            }
+            Mark::Text { .. } => writeln!(out, "{}", text_element(mark, drawing, look, text_as)),
         };
+        if drawing.groups.iter().any(|g| g.marks.end == i + 1) {
+            out.push_str("</g>\n");
+        }
     }
     out.push_str("</svg>\n");
+    out
+}
+
+/// A text, as an outline or as letters.
+fn text_element(mark: &Mark, drawing: &Drawing, look: &Look, text_as: SvgText) -> String {
+    let Mark::Text {
+        at,
+        angle,
+        role,
+        size_mm,
+        color,
+        text,
+    } = mark
+    else {
+        return String::new();
+    };
+    let font = look.fonts.of(*role);
+    let (class, color) = (role.name(), hex(*color));
+    if text_as == SvgText::Outlines {
+        let shape = font.outline(text, *size_mm, *at, *angle);
+        return format!(
+            "<path class=\"text {class}\" aria-label=\"{}\" fill=\"{color}\" d=\"{}\"/>",
+            escape(text),
+            path_data(&shape, drawing.height_mm)
+        );
+    }
+    let (x, y) = (number(at.x), number(drawing.height_mm - at.y));
+    let turn = if angle.abs() < 1e-9 {
+        String::new()
+    } else {
+        format!(
+            " transform=\"rotate({} {x} {y})\"",
+            number(-angle.to_degrees())
+        )
+    };
+    format!(
+        "<text class=\"text {class}\" x=\"{x}\" y=\"{y}\"{turn} font-family=\"'{}', sans-serif\" font-weight=\"{}\" font-size=\"{}\" fill=\"{color}\">{}</text>",
+        escape(&font.family),
+        font.weight,
+        number(*size_mm),
+        escape(text)
+    )
+}
+
+/// A name as an id, which has no spaces and signs.
+fn id(name: &str) -> String {
+    let part = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            c
+        } else {
+            '-'
+        }
+    };
+    let mut out: String = name.chars().map(part).collect();
+    if !out.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        out.insert(0, '_');
+    }
     out
 }
 

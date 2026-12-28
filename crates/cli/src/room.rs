@@ -75,6 +75,21 @@ impl Room {
         }
     }
 
+    /// True when a turned box is on the piece, and no line crosses its middle from end to end.
+    pub fn is_uncrossed(&self, center: Point, size: Vec2, angle: f64) -> bool {
+        let half = Vec2::from_angle(angle) * (size.x / 2.0);
+        let (from, to) = (center - half, center + half);
+        let turn = |a: Point, b: Point, p: Point| (b - a).cross(p - a);
+        let is_on = [from, center, to]
+            .iter()
+            .all(|p| is_inside(&self.outline, *p));
+        is_on
+            && !self.lines.iter().any(|(a, b)| {
+                turn(from, to, *a) * turn(from, to, *b) < 0.0
+                    && turn(*a, *b, from) * turn(*a, *b, to) < 0.0
+            })
+    }
+
     /// True when a turned box covers another one.
     pub fn hides_text(&self, center: Point, size: Vec2, angle: f64) -> bool {
         let area = around(center, size, angle);
@@ -175,5 +190,19 @@ mod tests {
             "{area:?}"
         );
         assert_eq!(room.find(Vec2::new(101.0, 5.0), wish), None);
+    }
+
+    /// A slanted text is long and thin, and the lines beside it do not matter.
+    #[test]
+    fn a_slanted_text_crosses_no_line_and_stays_on_the_piece() {
+        let mut room = square();
+        let size = Vec2::new(40.0, 4.0);
+        let slanted = std::f64::consts::FRAC_PI_4;
+        let middle = Point::new(50.0, 50.0);
+        assert!(room.is_uncrossed(middle, size, slanted));
+        room.block(&[Point::new(0.0, 6.0), Point::new(94.0, 100.0)]);
+        assert!(room.is_uncrossed(middle, size, slanted), "beside it");
+        assert!(!room.is_uncrossed(middle, size, -slanted), "across it");
+        assert!(!room.is_uncrossed(Point::new(95.0, 50.0), size, slanted));
     }
 }

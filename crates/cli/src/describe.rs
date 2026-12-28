@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use seamwright_kernel::{
-    LAP_MM, LayerLength, Pressed, bends, edge_around, edge_names, finished_length_mm,
-    is_folded_late, is_tunnel_closed, layer_lengths, pressed, run_names, seam_ends, seam_letters,
-    stack_layers, stops, strap_on_line, tunnel_length_mm, worked_on, zips_crossed,
+    LAP_MM, LayerLength, Pressed, bare_sides, bends, edge_around, edge_names, fabric_layers,
+    finished_length_mm, is_folded_late, is_tunnel_closed, layer_lengths, left_bare, pressed,
+    run_names, seam_ends, seam_letters, stack_layers, stops, strap_on_line, tunnel_length_mm,
+    worked_on, zips_crossed,
 };
 use seamwright_model::{
     Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
@@ -207,12 +208,12 @@ fn lay(design: &Design, seam: &Seam) -> String {
 }
 
 /// Which layers are seen after turning, where more than one lies on the same side.
-fn sides_after_turning(seam: &Seam) -> Option<String> {
-    let layers = &seam.layers;
+fn sides_after_turning(design: &Design, seam: &Seam) -> Option<String> {
+    let layers = fabric_layers(design, seam);
     let between = layers
         .windows(2)
-        .position(|w| [w[0].face, w[1].face] == [Face::Up, Face::Down])?;
-    let name = |i: usize| layers[i].runs[0].piece.as_str();
+        .position(|w| [w[0].1.face, w[1].1.face] == [Face::Up, Face::Down])?;
+    let name = |i: usize| layers[i].1.runs[0].piece.as_str();
     let mut parts = Vec::new();
     if between > 0 {
         parts.push(format!(
@@ -322,7 +323,7 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
             ));
         }
     }
-    sentences.extend(sides_after_turning(seam));
+    sentences.extend(sides_after_turning(design, seam));
     sentences.extend(at_dots(design, name, seam));
     let bends = bends(design, seam);
     if !is_edge_bound {
@@ -592,6 +593,11 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
                 target(design, letters, through)
             )
         }
+        Operation::InsertPad { what, through } => format!(
+            "Push the {what} into {} through {}",
+            work(design, i),
+            target(design, letters, through)
+        ),
         _ => return None,
     })
 }
@@ -602,9 +608,28 @@ fn stack(design: &Design, step: usize) -> String {
         let side = layer.side.map(|side| side_told(design, layer.piece, side));
         format!("{}{}", layer.piece, side.unwrap_or_default())
     });
+    let named = named.collect::<Vec<_>>().join(", ");
+    let Operation::Stack {
+        bare_for: Some(bare_for),
+        ..
+    } = &design.steps[step].operation
+    else {
+        return format!(
+            "Lay on each other, from the bottom: {named}. Baste or quilt them together"
+        );
+    };
+    let bare = left_bare(design, &layers).into_iter().map(|(host, gaps)| {
+        let sides = bare_sides(gaps).into_iter();
+        let sides = sides.map(|(side, mm)| format!("{} at the {side}", length(mm)));
+        (host, sides.collect::<Vec<_>>().join(", "))
+    });
+    let bare = bare.filter(|(_, sides)| !sides.is_empty());
+    let bare: Vec<String> = bare
+        .map(|(host, sides)| format!(" ({sides} of {host} as it is drawn)"))
+        .collect();
     format!(
-        "Lay on each other, from the bottom: {}. Baste or quilt them together",
-        named.collect::<Vec<_>>().join(", ")
+        "Lay on each other, from the bottom: {named}. Leave room for {bare_for}{}. Baste or quilt them together",
+        bare.join("")
     )
 }
 

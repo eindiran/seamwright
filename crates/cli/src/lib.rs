@@ -17,6 +17,7 @@ mod machine;
 mod mcp;
 mod merge;
 mod nested;
+mod outlines;
 mod pdf;
 mod range;
 mod repeat;

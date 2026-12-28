@@ -1,5 +1,7 @@
 //! Shapes and text in millimeters, which the SVG and PDF writers both draw from.
 
+use std::ops::Range;
+
 use kurbo::{
     Affine, BezPath, Circle, ParamCurve, ParamCurveNearest, Point, Rect, RoundedRect, Shape, Vec2,
 };
@@ -142,6 +144,14 @@ pub(crate) enum Mark {
     },
 }
 
+/// The marks that belong to one pattern.
+#[derive(Debug, Clone)]
+pub(crate) struct Group {
+    pub name: String,
+    pub pieces: Vec<String>,
+    pub marks: Range<usize>,
+}
+
 /// Marks on a page with its origin at the lower left and y pointing up.
 #[derive(Debug, Clone, Default)]
 pub struct Drawing {
@@ -150,6 +160,8 @@ pub struct Drawing {
     /// Behind everything, on a screen.
     pub(crate) background: Option<Rgb>,
     pub(crate) marks: Vec<Mark>,
+    /// Only on a sheet with all patterns.
+    pub(crate) groups: Vec<Group>,
 }
 
 /// Where a text starts, in relation to a point on its baseline.
@@ -400,7 +412,10 @@ impl Sketch<'_> {
             }
         }
         places.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let is_free = |(_, center): &&(f64, Point)| self.room.has_room(*center, size, angle);
+        let is_free = |(_, center): &&(f64, Point)| {
+            self.room.has_room(*center, size, angle)
+                && (!can_be_left_out || self.room.is_uncrossed(*center, size, angle))
+        };
         let hides_no_text =
             |(_, center): &&(f64, Point)| self.room.covers_no_box(*center, size, angle);
         let center = match places.iter().find(is_free) {
@@ -666,6 +681,37 @@ impl Sketch<'_> {
                 self.beside_dart(*dart, label.inward, &text)
             });
             self.beside(at, inward, role, &text);
+        }
+    }
+
+    /// Where a seam stays open, and for which of the pieces when that is not so for all.
+    pub fn openings(&mut self, pattern: &CutPattern) {
+        if !self.look.style.show.notes {
+            return;
+        }
+        for opening in &pattern.openings {
+            let of = if opening.names.len() == pattern.pieces.len() {
+                String::new()
+            } else {
+                format!(" on {}", opening.names.join(", "))
+            };
+            let (at, inward) = (opening.at, opening.inward);
+            // In a narrow tip, a shorter text says enough. The instructions name the piece.
+            let mut texts = [format!("leave open{of}"), "leave open".to_owned()].into_iter();
+            if !texts.any(|text| self.beside_if(at, inward, Role::Note, &text, true)) {
+                self.beside(at, inward, Role::Note, "open");
+            }
+        }
+    }
+
+    /// The names of the edges, where there is room for them.
+    pub fn edges(&mut self, pattern: &CutPattern) {
+        if !self.look.style.show.edges {
+            return;
+        }
+        for edge in &pattern.edges {
+            let name = &edge.names[0];
+            self.beside_if(edge.at, edge.inward, Role::Note, name, true);
         }
     }
 
@@ -1017,6 +1063,7 @@ pub(crate) fn pattern_across(
     }
     sketch.labels(&pattern);
     sketch.notch_owners(&pattern);
+    sketch.openings(&pattern);
     if style.show.marks && style.show.notes {
         sketch.mark_names(&pattern);
     }
@@ -1024,6 +1071,7 @@ pub(crate) fn pattern_across(
     if style.show.grain {
         sketch.grain();
     }
+    sketch.edges(&pattern);
     sketch.out
 }
 
@@ -1049,6 +1097,8 @@ pub(crate) fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
         .chain(out.own_notches.iter_mut().map(|(_, notch)| notch))
         .flat_map(|n| [&mut n.outer, &mut n.inner]);
     let labels = out.labels.iter_mut().map(|l| &mut l.at);
+    let places = out.openings.iter_mut().chain(&mut out.edges);
+    let labels = labels.chain(places.map(|p| &mut p.at));
     for p in lines
         .chain(marks)
         .chain(darts)

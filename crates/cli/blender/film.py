@@ -21,6 +21,7 @@ import bpy
 sys.path.insert(0, str(Path(__file__).parent))
 
 from bodies import ALL, CLOSED, STUFFED
+from play import InOnePlace
 from stage import Stage
 from steps import FRAMES_PER_S, Steps
 from work import Work
@@ -28,6 +29,10 @@ from work import Work
 WIDTH, HEIGHT = 1280, 720
 # The file beside the frames that says which of them are held, and for how long.
 HOLDS = "holds.json"
+
+
+def _much_missed(steps: Steps) -> float:
+    return sum(0.5 if isinstance(why, InOnePlace) else 1.0 for _, why in steps.missed)
 
 
 def main() -> None:
@@ -66,7 +71,7 @@ def draw(chosen: argparse.Namespace) -> None:
         played[-1].play()
         if not played[-1].missed:
             break
-    steps = min(played, key=lambda each: len(each.missed))
+    steps = min(played, key=_much_missed)
     work = steps.work
     if part == 0:
         for step, reason in steps.missed:

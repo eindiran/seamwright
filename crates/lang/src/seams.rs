@@ -2,7 +2,9 @@
 //! outline, and an author may list it from either end.
 
 use anyhow::{Context, bail};
-use seamwright_model::{Caught, Design, EdgeRun, Face, HeldZip, Layer, Seam, SeamKind};
+use seamwright_model::{
+    Caught, Construction, Design, EdgeRun, Face, HeldZip, Layer, Seam, SeamKind,
+};
 use starlark::values::Value;
 
 use crate::api::{edge_refs, place, wrong};
@@ -104,6 +106,12 @@ impl Written<'_> {
                 layer.face = if i == 0 { Face::Down } else { Face::Up };
             }
         }
+        if matches!(
+            kind,
+            SeamKind::Plain | SeamKind::French | SeamKind::FlatFelled
+        ) {
+            face_around_batting(&mut layers, design, kind);
+        }
         if self.open_for.is_some() && self.opening.is_none() {
             bail!("open_for says why an opening stays open, but the seam has no opening");
         }
@@ -155,6 +163,50 @@ impl Written<'_> {
             caught,
             zip: zip.map(|z| z.0),
         })
+    }
+}
+
+/// Batting has no right side. So the first fabric lies right side up and the next ones down, wherever
+/// batting is in the list, and batting lies as its edges are listed.
+fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamKind) {
+    let is_padding: Vec<bool> = layers.iter().map(|l| l.is_padding(design)).collect();
+    let fabrics = is_padding.iter().filter(|is| !**is).count();
+    if fabrics < 2 || fabrics == layers.len() {
+        return;
+    }
+    let mut is_first = true;
+    for (layer, _) in layers.iter_mut().zip(&is_padding).filter(|(_, is)| !**is) {
+        if !layer.is_face_given {
+            layer.face = if is_first { Face::Up } else { Face::Down };
+        }
+        is_first = false;
+    }
+    let joined = |backward| -> usize {
+        let own = layers.iter().enumerate().zip(&is_padding);
+        let own = own.filter(|(_, is)| !**is);
+        own.map(|((i, layer), _)| layer.joined(design, i, kind, backward))
+            .sum()
+    };
+    let is_backward = joined(true) > joined(false);
+    for (i, layer) in layers
+        .iter_mut()
+        .enumerate()
+        .filter(|(i, _)| is_padding[*i])
+    {
+        if layer.is_face_given {
+            continue;
+        }
+        let mut as_listed = |face| {
+            layer.face = face;
+            layer.joined(design, i, kind, is_backward)
+        };
+        let usual = if i == 0 { Face::Up } else { Face::Down };
+        let (up, down) = (as_listed(Face::Up), as_listed(Face::Down));
+        layer.face = match up.cmp(&down) {
+            std::cmp::Ordering::Greater => Face::Up,
+            std::cmp::Ordering::Less => Face::Down,
+            std::cmp::Ordering::Equal => usual,
+        };
     }
 }
 
@@ -235,6 +287,25 @@ impl WrittenLayer {
             ease,
             allowance_mm,
         })
+    }
+
+    /// Whether this is batting: a material without sides that goes all around, or that is thick.
+    fn is_padding(&self, design: &Design) -> bool {
+        /// Felt and interfacing are thinner.
+        const LOFTY_MM: f64 = 1.5;
+        let is_it = |edge: &EdgeRef| {
+            let panel = design.panels.get(&edge.panel)?;
+            let material = design.materials.get(&panel.material)?;
+            let is_thick = material
+                .thickness_mm
+                .as_ref()
+                .is_none_or(|t| t.value > LOFTY_MM);
+            let is_whole =
+                self.edges.iter().map(|e| e.parts.len()).sum::<usize>() == panel.outline.len();
+            let has_no_sides = material.construction == Construction::Nonwoven;
+            Some(has_no_sides && (is_whole || (is_thick && !panel.material.contains("felt"))))
+        };
+        self.edges.iter().all(|e| is_it(e).unwrap_or(false))
     }
 
     /// How many neighbors in the list share a corner where the seam goes from one to the next.

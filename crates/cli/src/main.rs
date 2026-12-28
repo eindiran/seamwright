@@ -115,7 +115,7 @@ enum Command {
         #[arg(long, default_value_t = 1600, value_parser = clap::value_parser!(u16).range(100..=8000))]
         pixels: u16,
     },
-    /// Write the patterns as SVG and as a PDF for a home printer
+    /// Write the patterns as SVG, as a PDF for a home printer, and as JSON with the outlines for a script
     Export {
         #[command(flatten)]
         input: Input,
