@@ -20,7 +20,8 @@ Names are shared with pieces, so a strap needs a name of its own.
 | `allowance` | Of a tube. The default is 10 mm |
 | `across` | `True` cuts the strip across the fabric. Along the grain, a long strap decides how much fabric to buy |
 
-`length` leaves out what is caught in a seam. That is added to the strip, or to the length to buy.
+`length` leaves out what is caught in a seam. That is added to the strip, or to the length to buy. What lies
+under the stitches of `attach()` is not added: make the strap longer by about its width for each such end.
 A fabric strap that is not caught needs closed ends, or a `finish()` of `belt.start` and
 `belt.end`. Put `handle.steps` where the strap is made, before it is used.
 
