@@ -51,6 +51,9 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
     out
 }
 
+/// The fingers of a hand fit through this, and it is told to leave so much for one.
+const HAND_MM: f64 = 75.0;
+const HAND: &str = "80 to 150 mm";
 /// The foot and two fingers have to fit into a ring that is sewn from its inside.
 const INSIDE_MM: f64 = 120.0;
 /// A ring as large as this lies flat around the foot.
@@ -266,10 +269,16 @@ impl<'a> Handling<'a, '_> {
             let ease = match gap {
                 g if g < SHUT_MM => Ease::Impossible,
                 g if g < NARROW_MM => Ease::Difficult,
+                _ if !is_edge => return self.reach_in(way.piece, gap, place),
                 _ => return None,
             };
             let reason = format!("the work is turned through {gap:.0} mm at {place}");
-            return Some((ease, reason, Some(tool.to_owned())));
+            let instead = if !is_edge && self.far_end(way.piece).is_some() {
+                format!("leave {HAND} open")
+            } else {
+                tool.to_owned()
+            };
+            return Some((ease, reason, Some(instead)));
         };
         let share = (wide / bundle).powi(2);
         let ease = match share {
@@ -287,6 +296,9 @@ impl<'a> Handling<'a, '_> {
                 format!("make this end {enough:.0} mm wide, or use a thinner fabric")
             }
             (true, _) => tool.to_owned(),
+            (false, _) if enough < HAND_MM && self.far_end(way.piece).is_some() => {
+                format!("leave {HAND} open, so that a hand can pull out the far end")
+            }
             (false, _) => format!("leave {enough:.0} mm open"),
         };
         Some((ease, reason, Some(instead)))
@@ -294,15 +306,23 @@ impl<'a> Handling<'a, '_> {
 
     /// Large work is turned by a hand that reaches in and pulls out its far end.
     fn reach_in(&self, piece: &'a str, gap: f64, place: &str) -> Option<Found> {
-        /// The fingers of a hand fit through this.
-        const HAND_MM: f64 = 75.0;
+        if gap >= HAND_MM {
+            return None;
+        }
+        let long = self.far_end(piece)?;
+        let reason = format!(
+            "the work is {long:.0} mm long and is turned through {gap:.0} mm at {place}, where no hand reaches in to pull out the far end"
+        );
+        let instead = format!("leave {HAND} open. Or push it out with a long blunt stick");
+        Some((Ease::Difficult, reason, Some(instead)))
+    }
+
+    /// How long the work of a piece is, when a hand has to pull its far end out.
+    fn far_end(&self, piece: &'a str) -> Option<f64> {
         /// Work that is shorter is pushed out from the other side.
         const FAR_MM: f64 = 400.0;
         /// A narrower tube is turned with a tool anyway.
         const WIDE_MM: f64 = 100.0;
-        if gap >= HAND_MM {
-            return None;
-        }
         let sizes = self.work.joined_to(piece).into_iter().filter_map(|name| {
             let line = sewing_line(self.design.panel_of(name)?);
             let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
@@ -311,14 +331,7 @@ impl<'a> Handling<'a, '_> {
             Some((width.max(height), width.min(height)))
         });
         let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
-        if long < FAR_MM || wide < WIDE_MM {
-            return None;
-        }
-        let reason = format!(
-            "the work is {long:.0} mm long and is turned through {gap:.0} mm at {place}, where no hand reaches in to pull out the far end"
-        );
-        let instead = "leave 80 to 150 mm open. Or push it out with a long blunt stick";
-        Some((Ease::Difficult, reason, Some(instead.to_owned())))
+        (long >= FAR_MM && wide >= WIDE_MM).then_some(long)
     }
 
     /// How thick the work of a piece is when it is pulled together to a bundle, as its diameter in
