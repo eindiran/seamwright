@@ -1,8 +1,8 @@
 # Lined canvas tote bag for a 36 x 25 cm laptop with an interior key pocket.
 # expect: ok
 # expect: says "12 of 12 requirements met"
-# expect: says "shell_side: cut 2 from canvas (520 mm across the grain, 390 mm along it)"
-# expect: says "Push lining_front + lining_back into shell_front + shell_back, wrong sides together"
+# expect: says "shell_side: 2 of canvas, 520 x 390 mm"
+# expect: says "Put lining_front into shell_front."
 
 load("@blocks/bag.star", "bag")
 load("@blocks/pocket.star", "patch_pocket")
@@ -10,8 +10,8 @@ load("@blocks/pocket.star", "patch_pocket")
 design("laptop tote")
 
 # User-specified laptop dimensions.
-laptop_width = given("laptop width", 36 * cm, source = "user message")
-laptop_height = given("laptop height", 25 * cm, source = "user message")
+laptop_width = 36 * cm
+laptop_height = 25 * cm
 
 # Assumed bag dimensions and clearances.
 width_ease = assumed("horizontal laptop clearance", 4 * cm, reason = "gives 2 cm per side so a 36 cm laptop slides in cleanly")
@@ -35,22 +35,18 @@ pocket_drop = assumed("key pocket drop from top edge", 5 * cm, reason = "keeps k
 canvas = material(
     "canvas",
     construction = "woven",
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
     usable_width = 145 * cm,
     color = "#3b5978",
-    shrinkage = (3 * pct, 2 * pct),
-    origin = assumed_from("typical 10 oz cotton canvas; weight, thickness, and width were not specified"),
+    assumed = "typical 10 oz cotton canvas; weight, thickness, and width were not specified",
 )
 lining_fabric = material(
     "cotton lining",
     construction = "woven",
-    mass = 135 * gsm,
     thickness = 0.25 * mm,
     usable_width = 110 * cm,
     color = "#e6dcc8",
-    shrinkage = (4 * pct, 3 * pct),
-    origin = assumed_from("typical midweight cotton lining; lining fabric was not specified"),
+    assumed = "typical midweight cotton lining; lining fabric was not specified",
 )
 
 # Outer shell and inner lining with boxed base corners.
@@ -91,7 +87,6 @@ seam(
     [shell.front.top, shell.back.top],
     [lining.front.top, lining.back.top],
     allowance = seam_allowance,
-    title = "the top rim",
     caught = [
         (handle_front.start, handle_inset),
         (handle_front.end, flat_width - handle_inset),
@@ -100,12 +95,9 @@ seam(
     ],
 )
 
-buy("all-purpose polyester thread", count = 1)
 
 steps(
-    handle_front.steps
-    + handle_back.steps
-    + key_pocket.steps
+    key_pocket.steps
     + shell.steps
     + lining.steps
     + [

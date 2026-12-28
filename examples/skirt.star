@@ -8,7 +8,6 @@ design("skirt")
 size = sizes(
     [34, 36, 38, 40, 42, 44],
     base = 38,
-    origin = given_by("user message"),
     waist = [64, 68, 72, 76, 81, 87] * cm,
     hip = [90, 94, 98, 102, 107, 112] * cm,
 )
@@ -22,8 +21,7 @@ twill = material(
     "twill",
     construction = "woven",
     usable_width = 145 * cm,
-    mass = 240 * gsm,
-    origin = assumed_from("typical cotton twill"),
+    assumed = "typical cotton twill",
 )
 
 waist_quarter = (waist + waist_ease) / 4

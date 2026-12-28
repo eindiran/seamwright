@@ -5,9 +5,9 @@
 
 design("top")
 
-chest = measured("chest", 96 * cm, source = "user message")
-bicep = measured("bicep", 30 * cm, source = "user message")
-shoulders = measured("shoulder to shoulder", 40 * cm, source = "user message")
+chest = 96 * cm
+bicep = 30 * cm
+shoulders = 40 * cm
 head = assumed("head opening", 60 * cm, reason = "most heads pass through 60 cm")
 length = assumed("length from the neck", 62 * cm, reason = "ends at the hip")
 chest_ease = assumed("ease around the chest", 14 * cm, reason = "a boxy fit in a fabric that does not stretch")
@@ -17,8 +17,7 @@ linen = material(
     "linen",
     construction = "woven",
     usable_width = 140 * cm,
-    mass = 160 * gsm,
-    origin = assumed_from("typical light linen"),
+    assumed = "typical light linen",
 )
 
 half = (chest + chest_ease) / 4      # center to side seam

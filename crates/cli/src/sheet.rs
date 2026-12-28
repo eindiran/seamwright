@@ -1,227 +1,345 @@
-//! All patterns together: a header, a key to the lines, and the pieces in rows.
+//! The patterns of a design at true size, on one sheet that is laid out over the pages of a printer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use kurbo::{Point, Rect, Vec2};
-use seamwright_kernel::{CutPattern, rows};
+use kurbo::{BezPath, ParamCurveNearest, Shape};
+use seamwright_core::{Design, Pattern, Point, Vec2, patterns};
 
-use crate::drawing::{Anchor, Drawing, Group, LINE, Look, fills, pattern};
-use crate::range::Nest;
-use crate::style::{Line, Paint, Role, Style};
+use crate::canvas::{Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, text_width};
 
-/// The color of each material that the patterns use.
-pub(crate) fn colors(nests: &[Nest], style: &Style) -> BTreeMap<String, Paint> {
-    let used: BTreeSet<&str> = nests.iter().map(|n| n.base().material.as_str()).collect();
-    let colors = style.material_colors(used.into_iter());
-    colors
-        .into_iter()
-        .map(|(name, color)| (name.to_owned(), color))
+const CUT: Line = Line {
+    color: INK,
+    width: 0.5,
+    dash: "",
+};
+const SEW: Line = Line {
+    color: RED,
+    width: 0.3,
+    dash: "3 1.6",
+};
+const MARK: Line = Line {
+    color: BLUE,
+    width: 0.3,
+    dash: "0.8 1.2",
+};
+const GRAIN: Line = Line {
+    color: GRAY,
+    width: 0.3,
+    dash: "",
+};
+const SHADES: [&str; 5] = ["#dfe8ec", "#f3e2d3", "#e2e8d5", "#ecdfe9", "#f4ebc9"];
+
+/// What a printer leaves white at each side of a page.
+pub const MARGIN: f64 = 10.0;
+/// Neighboring pages repeat a strip this wide.
+pub const OVERLAP: f64 = 10.0;
+const GAP: f64 = 8.0;
+
+/// The size of a page.
+#[derive(Clone, Copy)]
+pub struct Paper {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Paper {
+    pub const A4: Self = Self {
+        width: 210.0,
+        height: 297.0,
+    };
+    pub const LETTER: Self = Self {
+        width: 215.9,
+        height: 279.4,
+    };
+
+    /// What is printed on a page.
+    pub fn area(self) -> Vec2 {
+        Vec2::new(self.width - 2.0 * MARGIN, self.height - 2.0 * MARGIN)
+    }
+
+    /// How far one page goes on from the last one.
+    pub fn step(self) -> Vec2 {
+        self.area() - Vec2::new(OVERLAP, OVERLAP)
+    }
+}
+
+pub struct Sheet {
+    pub canvas: Canvas,
+    pub paper: Paper,
+}
+
+impl Sheet {
+    /// A sheet for a screen has the colors of the fabrics, and text that is still legible when all of it is
+    /// shown at once.
+    pub fn new(design: &Design, paper: Paper, is_for_screen: bool) -> Self {
+        /// The name of a small piece is wider than the piece.
+        const NARROWEST: f64 = 80.0;
+        let all = patterns(design);
+        let mut drawn: Vec<(&Pattern, Vec2)> = all
+            .iter()
+            .filter(|p| !p.is_strip)
+            .map(|p| (p, Vec2::from(p.size_mm())))
+            .collect();
+        drawn.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
+        let widest = drawn.iter().map(|(_, size)| size.x).fold(0.0, f64::max);
+        let sizes: Vec<Vec2> = drawn.iter().map(|(_, size)| *size).collect();
+        let fewest = (widest / paper.step().x).ceil().max(1.0);
+        let layouts = (0..8).map(|more| lay_out(&sizes, paper, fewest + f64::from(more)));
+        let layout = layouts.min_by(|a, b| a.cost(paper).total_cmp(&b.cost(paper)));
+        let layout = layout.expect("there are eight");
+        let colors = colors(design);
+        let mut canvas = Canvas::new(layout.width.max(NARROWEST), layout.height);
+        let longest = layout.width.max(layout.height);
+        let zoom = if is_for_screen {
+            (longest / 400.0).max(1.0)
+        } else {
+            1.0
+        };
+        for ((pattern, _), corner) in drawn.iter().zip(&layout.corners) {
+            let fill = is_for_screen.then(|| colors[pattern.cuts[0].material.as_str()].as_str());
+            draw(&mut canvas, pattern, *corner, fill, zoom);
+        }
+        Self { canvas, paper }
+    }
+
+    /// The corner of each page that has something on it, with its name: a letter for the column and a number
+    /// for the row.
+    pub fn pages(&self) -> Vec<(String, Point)> {
+        let (step, area) = (self.paper.step(), self.paper.area());
+        let mut out = Vec::new();
+        for (row, y) in stops(self.canvas.height, step.y).enumerate() {
+            for (column, x) in stops(self.canvas.width, step.x).enumerate() {
+                let corner = Point::new(x, y);
+                if self.canvas.has_any(corner, area) {
+                    out.push((format!("{}{}", letters(column), row + 1), corner));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A to Z for the first columns, and AA, AB and so on after them.
+fn letters(column: usize) -> String {
+    let last = char::from(b'A' + u8::try_from(column % 26).unwrap_or(0));
+    match column / 26 {
+        0 => last.to_string(),
+        before => letters(before - 1) + &last.to_string(),
+    }
+}
+
+fn stops(length: f64, step: f64) -> impl Iterator<Item = f64> {
+    std::iter::successors(Some(0.0), move |at| Some(at + step))
+        .take_while(move |at| *at == 0.0 || *at + OVERLAP < length)
+}
+
+struct Layout {
+    corners: Vec<Point>,
+    width: f64,
+    height: f64,
+}
+
+impl Layout {
+    /// How many pages it takes. Of two that take the same, the one that is closer to a square is better.
+    fn cost(&self, paper: Paper) -> f64 {
+        let step = paper.step();
+        let pages = |length: f64, step: f64| ((length - OVERLAP) / step).ceil().max(1.0);
+        let pages = pages(self.width, step.x) * pages(self.height, step.y);
+        let (long, short) = (self.width.max(self.height), self.width.min(self.height));
+        pages + (1.0 - short / long)
+    }
+}
+
+/// Puts shapes into rows. One that fits on a page is not divided over two.
+fn lay_out(sizes: &[Vec2], paper: Paper, columns: f64) -> Layout {
+    let (step, area) = (paper.step(), paper.area());
+    let on_page = |at: f64, length: f64, step: f64, area: f64| {
+        let page = (at / step).floor();
+        if length <= area && at + length > page * step + area {
+            (page + 1.0) * step
+        } else {
+            at
+        }
+    };
+    let width = columns * step.x + OVERLAP;
+    let (mut x, mut y, mut high, mut used) = (0.0, 0.0, 0.0_f64, 0.0_f64);
+    let mut corners = Vec::new();
+    for size in sizes {
+        let mut at = on_page(x, size.x, step.x, area.x);
+        if at + size.x > width && x > 0.0 {
+            (y, high, at) = (y + high + GAP, 0.0, 0.0);
+        }
+        if high == 0.0 {
+            y = on_page(y, size.y, step.y, area.y);
+        }
+        corners.push(Point::new(at, y));
+        used = used.max(at + size.x);
+        x = at + size.x + GAP;
+        high = high.max(size.y);
+    }
+    Layout {
+        corners,
+        width: used + 1.0,
+        height: y + high + 1.0,
+    }
+}
+
+/// The fabrics' own colors, light enough to write on, or one shade for each.
+pub fn colors(design: &Design) -> BTreeMap<&str, String> {
+    let shades = SHADES.iter().cycle();
+    let named = design.materials.iter().zip(shades);
+    let color = |(material, shade): (Option<[u8; 3]>, &&str)| {
+        let Some(own) = material else {
+            return (*shade).to_owned();
+        };
+        let [r, g, b] = own.map(|part| 255 - (255 - part) / 2);
+        format!("#{r:02x}{g:02x}{b:02x}")
+    };
+    named
+        .map(|((name, material), shade)| (name.as_str(), color((material.color, shade))))
         .collect()
 }
 
-/// One entry of the key: a sample, and what it is.
-struct Entry {
-    sample: Sample,
-    text: String,
-}
-
-enum Sample {
-    Line(&'static str, Line),
-    Fabric(Paint, Paint),
-}
-
-fn entries(nests: &[Nest], style: &Style) -> Vec<Entry> {
-    let patterns: Vec<&CutPattern> = nests.iter().map(Nest::base).collect();
-    let nested = nests.first().filter(|n| n.sizes.len() > 1);
-    let lines = &style.lines;
-    let line = |class, line: &Line, text: &str| Entry {
-        sample: Sample::Line(class, line.clone()),
-        text: text.to_owned(),
-    };
-    let mut out = match nested {
-        None => vec![line("cut", &lines.cut, "Cut")],
-        Some(nest) => {
-            let sizes = nest.sizes.iter().filter_map(|(size, _)| size.as_ref());
-            sizes
-                .map(|(name, i)| {
-                    line(
-                        "cut",
-                        &style.for_size(*i).lines.cut,
-                        &format!("Size {name}"),
-                    )
-                })
-                .collect()
+/// `zoom` enlarges the text.
+fn draw(canvas: &mut Canvas, pattern: &Pattern, corner: Point, fill: Option<&str>, zoom: f64) {
+    let small = 2.6 * zoom;
+    let (low, high) = corners(&pattern.cut_line);
+    let (left, top) = (low.x, high.y);
+    let place = |p: &Point| Point::new(corner.x + p.x - left, corner.y + top - p.y);
+    let placed = |line: &[Point]| line.iter().map(place).collect::<Vec<Point>>();
+    let sewing = placed(&pattern.sewing_line);
+    if let Some(fill) = fill {
+        canvas.area(&placed(&pattern.cut_line), fill);
+    }
+    canvas.line(&sewing, true, SEW);
+    for (name, mark) in &pattern.marks {
+        let line = placed(mark);
+        match line[..] {
+            [at] => canvas.dot(at, 1.0, BLUE),
+            _ => canvas.line(&line, false, MARK),
         }
-    };
-    if style.show.sewing_line && nested.is_none() {
-        out.push(line("sew", &lines.sew, "Sew"));
+        let (low, high) = corners(&line);
+        // Below a form, and beside a line or a dot.
+        let y = if line.len() > 2 {
+            high.y + small
+        } else {
+            f64::midpoint(low.y, high.y) - small
+        };
+        let beside = Point::new(low.x + 2.0, y);
+        canvas.text(name, beside, small, BLUE, Anchor::Start);
     }
-    if patterns.iter().any(|p| p.fold.is_some()) {
-        out.push(line("fold", &lines.fold, "Fold of the fabric"));
+    canvas.line(&placed(&pattern.cut_line), true, CUT);
+    for notch in &pattern.notches {
+        canvas.line(&[place(&notch.outer), place(&notch.inner)], false, CUT);
     }
-    if style.show.grain {
-        out.push(line("grain", &lines.grain, "Grain"));
-    }
-    let is_marked = |p: &&CutPattern| !p.marks.is_empty() || !p.caught.is_empty();
-    if style.show.marks && patterns.iter().any(is_marked) {
-        out.push(line("mark", &lines.mark, "Marks and places"));
-    }
-    for (name, color) in colors(nests, style) {
-        let (inside, allowance) = fills(style, color);
-        let allowance = if nested.is_some() { inside } else { allowance };
-        if color.0.is_some() {
-            out.push(Entry {
-                sample: Sample::Fabric(inside, allowance),
-                text: name,
-            });
+    for label in &pattern.labels {
+        let inward = Vec2::new(label.inward.x, -label.inward.y);
+        if label.text.len() <= 3 {
+            let at = place(&label.at) + inward * 2.0 * small;
+            canvas.dot(at, small, RED);
+            canvas.text(&label.text, at, 1.15 * small, "#ffffff", Anchor::Middle);
+        } else {
+            let anchor = match inward.x {
+                x if x > 0.4 => Anchor::Start,
+                x if x < -0.4 => Anchor::End,
+                _ => Anchor::Middle,
+            };
+            // An opening is on an edge that has a letter as well.
+            let deep = if label.text.starts_with("leave ") {
+                3.0
+            } else {
+                1.5
+            };
+            let at = place(&label.at) + inward * deep * small;
+            canvas.text(&label.text, at, small, RED, anchor);
         }
     }
-    out
+    name(canvas, pattern, &sewing, zoom);
 }
 
-/// The key to the lines and colors, in rows that are at most this wide.
-pub(crate) fn legend(nests: &[Nest], look: &Look, width: f64) -> Drawing {
-    let size = look.style.text.body.size;
-    let (sample_width, row) = (3.6 * size, 2.0 * size);
-    let entries = entries(nests, &look.style);
-    let mut places: Vec<Vec2> = Vec::new();
-    let mut at = Vec2::ZERO;
-    let mut widest = 0.0_f64;
-    for entry in &entries {
-        let needed = sample_width + 0.8 * size + look.width(Role::Body, &entry.text);
-        if at.x > 0.0 && at.x + needed > width {
-            at = Vec2::new(0.0, at.y + row);
+/// The name of a pattern, what to cut by it, and the grain, where they have the most room.
+fn name(canvas: &mut Canvas, pattern: &Pattern, sewing: &[Point], zoom: f64) {
+    let mut lines = vec![pattern.name.clone()];
+    for cut in &pattern.cuts {
+        let turned = match cut.turned.len() {
+            0 => String::new(),
+            count => format!(", {count} turned over"),
+        };
+        lines.push(format!(
+            "{} of {}{turned}",
+            cut.pieces.len() + cut.turned.len(),
+            cut.material
+        ));
+    }
+    let widest = lines.iter().map(|l| text_width(l, 1.0)).fold(0.0, f64::max);
+    let rows = f64::from(u32::try_from(lines.len()).unwrap_or(1));
+    let mut outline = BezPath::new();
+    outline.move_to(sewing[0]);
+    sewing[1..].iter().for_each(|p| outline.line_to(*p));
+    outline.close_path();
+    let edges: Vec<_> = outline.segments().collect();
+    let room = |at: Point| {
+        let distance = |s: &kurbo::PathSeg| s.nearest(at, 0.1).distance_sq;
+        let nearest = edges
+            .iter()
+            .map(distance)
+            .fold(f64::INFINITY, f64::min)
+            .sqrt();
+        if outline.contains(at) {
+            nearest
+        } else {
+            -nearest
         }
-        places.push(at);
-        widest = widest.max(at.x + needed);
-        at.x += needed + 2.4 * size;
-    }
-    let mut out = Drawing {
-        width_mm: widest,
-        height_mm: at.y + row,
-        ..Drawing::default()
     };
-    for (entry, place) in entries.into_iter().zip(places) {
-        let middle = Point::new(place.x, out.height_mm - place.y - row / 2.0);
-        match entry.sample {
-            Sample::Line(class, line) => {
-                out.line(
-                    vec![middle, middle + Vec2::new(sample_width, 0.0)],
-                    false,
-                    class,
-                    &line,
-                );
-            }
-            Sample::Fabric(inside, allowance) => {
-                let border = 0.25 * size;
-                let area = Rect::new(0.0, -0.6 * size, sample_width, 0.6 * size) + middle.to_vec2();
-                out.area(corners(area), "allowance", allowance);
-                out.area(corners(area.inset(-border)), "piece", inside);
-                let outline = Line {
-                    dash: Vec::new(),
-                    ..look.style.lines.cut.clone()
-                };
-                out.line(corners(area), true, "legend", &outline);
-            }
+    let area = outline.bounding_box();
+    // Wide texts need room to both sides more than above and below.
+    let score = |at: Point, half: f64| {
+        let ends = [at, at - Vec2::new(half, 0.0), at + Vec2::new(half, 0.0)];
+        ends.into_iter().map(room).fold(f64::INFINITY, f64::min)
+    };
+    let places = || {
+        (1..20)
+            .flat_map(|i| (1..20).map(move |j| (f64::from(i) / 20.0, f64::from(j) / 20.0)))
+            .map(|(i, j)| Point::new(area.x0 + i * area.width(), area.y0 + j * area.height()))
+    };
+    let mut size = 4.5 * zoom;
+    let (at, clear) = loop {
+        let half = widest * size / 2.0;
+        let scored = places().map(|at| (at, score(at, half)));
+        let best = scored
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("there are places");
+        if best.1 > rows * size * 0.7 || size < 2.0 {
+            break best;
         }
-        let baseline =
-            middle + Vec2::new(sample_width + 0.8 * size, -look.capital(Role::Body) / 2.0);
-        out.text(look, Role::Body, baseline, Anchor::Start, 0.0, &entry.text);
-    }
-    out
-}
-
-fn corners(area: Rect) -> Vec<Point> {
-    vec![
-        Point::new(area.x0, area.y0),
-        Point::new(area.x1, area.y0),
-        Point::new(area.x1, area.y1),
-        Point::new(area.x0, area.y1),
-    ]
-}
-
-/// All patterns at true size. `design` is what the header says.
-#[must_use]
-pub fn sheet(design: &str, nests: &[Nest], look: &Look) -> Drawing {
-    /// Wider than high, like a screen.
-    const ASPECT: f64 = 1.5;
-    let style = &look.style;
-    let gap = style.page.gap;
-    let colors = colors(nests, style);
-    let drawn: Vec<Drawing> = nests
-        .iter()
-        .map(|n| pattern(n, look, colors[&n.base().material], design))
-        .collect();
-    let sizes: Vec<Vec2> = drawn
-        .iter()
-        .map(|d| Vec2::new(d.width_mm, d.height_mm))
-        .collect();
-    let area: f64 = sizes.iter().map(|s| (s.x + gap) * (s.y + gap)).sum();
-    let widest = sizes.iter().map(|s| s.x).fold(0.0, f64::max);
-    let rows = rows(&sizes, widest.max((area * ASPECT).sqrt()), gap);
-
-    let mut out = Drawing {
-        background: style.page.color.0,
-        ..Drawing::default()
+        size *= 0.8;
     };
-    let name = style.header.show.then(|| look.capital(Role::Header));
-    let name_width = name.map_or(0.0, |_| look.width(Role::Header, design));
-    let width = rows.size.x.max(name_width);
-    let key = (style.header.show && style.header.legend).then(|| legend(nests, look, width));
-    let below = 0.6 * style.text.header.size;
-    let header = name.map_or(0.0, |h| h + gap) + key.as_ref().map_or(0.0, |k| k.height_mm + below);
-    out.width_mm = width.max(key.as_ref().map_or(0.0, |k| k.width_mm)) + 2.0 * gap;
-    out.height_mm = header + rows.size.y + 2.0 * gap;
-
-    let mut y = out.height_mm - gap;
-    if let Some(capital) = name {
-        y -= capital;
-        out.text(
-            look,
-            Role::Header,
-            Point::new(gap, y),
-            Anchor::Start,
-            0.0,
-            design,
-        );
+    let first = at.y - (rows - 1.0) * size * 0.7;
+    // Wholly on the sheet.
+    let half = widest * size / 2.0;
+    let middle = at.x.min(canvas.width - half).max(half);
+    for (i, line) in (0..).zip(&lines) {
+        let at = Point::new(middle, first + f64::from(i) * size * 1.4);
+        if i == 0 {
+            canvas.title(line, at, size, Anchor::Middle);
+        } else {
+            canvas.text(line, at, size, GRAY, Anchor::Middle);
+        }
     }
-    if let Some(key) = key {
-        y -= below + key.height_mm;
-        out.place(key, 1.0, Vec2::new(gap, y));
-    }
-    let top = out.height_mm - gap - header;
-    for ((drawn, corner), nest) in drawn.into_iter().zip(rows.corners).zip(nests) {
-        let at = Vec2::new(gap + corner.x, top - corner.y - drawn.height_mm);
-        let from = out.marks.len();
-        out.place(drawn, 1.0, at);
-        out.groups.push(Group {
-            name: nest.base().title.clone(),
-            pieces: nest.base().pieces.clone(),
-            marks: from..out.marks.len(),
-        });
-    }
-    out
-}
-
-/// All patterns as a picture whose longer side has `size_px` pixels. Texts, lines, and boxes are
-/// larger than on paper, so that they can still be read.
-#[must_use]
-pub fn picture(design: &str, nests: &[Nest], look: &Look, size_px: u16) -> Drawing {
-    /// Smaller letters are hard to read on a screen.
-    const LETTER_PX: f64 = 13.0;
-    let plain = sheet(design, nests, look);
-    let mm_per_px = plain.width_mm.max(plain.height_mm) / f64::from(size_px);
-    let smallest = look.style.text.note.size.min(look.style.text.body.size);
-    let scale = (LETTER_PX * mm_per_px / smallest).clamp(1.0, 5.0);
-    let look = Look {
-        style: look.style.scaled(scale),
-        fonts: look.fonts.clone(),
+    // The grain, below the text or above it.
+    let (long, wing) = ((2.0 * clear).clamp(6.0, 40.0), 1.2 * zoom);
+    let below = first + rows * size * 1.4 + 2.0;
+    let above = first - size - 2.0 - long;
+    let has_room = |from: &f64| {
+        room(Point::new(at.x, *from)) > wing && room(Point::new(at.x, from + long)) > wing
     };
-    sheet(design, nests, &look)
-}
-
-/// The height of some lines of text.
-pub(crate) fn text_height(look: &Look, role: Role, lines: usize) -> f64 {
-    let lines = f64::from(u32::try_from(lines).unwrap_or(u32::MAX));
-    lines * look.style.text.of(role).size * LINE
+    let Some(start) = [below, above].into_iter().find(has_room) else {
+        return;
+    };
+    let (top, end) = (Point::new(at.x, start), Point::new(at.x, start + long));
+    canvas.line(&[top, end], false, GRAIN);
+    for (tip, way) in [(top, 2.0 * wing), (end, -2.0 * wing)] {
+        let wings = [tip + Vec2::new(-wing, way), tip, tip + Vec2::new(wing, way)];
+        canvas.line(&wings, false, GRAIN);
+    }
 }

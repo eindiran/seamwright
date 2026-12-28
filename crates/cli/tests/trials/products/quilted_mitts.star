@@ -1,8 +1,8 @@
 # A pair of quilted, lined oven mitts, one for each hand, with a canvas grip patch on the palm.
 # expect: ok
 # expect: says "6 of 6 requirements met"
-# expect: says "mitt: cut 4 from canvas, 2 of them with the pattern turned over"
-# expect: says "mitt_batting: cut 8 from cotton_batting"
+# expect: says "mitt: 4 of canvas, 256 x 330 mm, left_palm and right_back with the pattern turned over"
+# expect: says "mitt_batting: 8 of cotton_batting"
 
 load("@blocks/shapes.star", "rectangle")
 
@@ -17,31 +17,26 @@ loop_length = assumed("length of the hanging loop", 10 * cm, reason = "fits over
 canvas = material(
     "canvas",
     construction = "woven",
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
     usable_width = 145 * cm,
-    shrinkage = (3 * pct, 2 * pct),
     color = "#2f5d50",
-    origin = assumed_from("typical 10 oz cotton canvas"),
+    assumed = "typical 10 oz cotton canvas",
 )
 cotton = material(
     "cotton",
     construction = "woven",
-    mass = 130 * gsm,
     thickness = 0.25 * mm,
     usable_width = 110 * cm,
-    shrinkage = (4 * pct, 3 * pct),
     color = "#e8dcc0",
-    origin = assumed_from("typical quilting cotton"),
+    assumed = "typical quilting cotton",
 )
 batting = material(
     "cotton_batting",
     construction = "nonwoven",
-    mass = 180 * gsm,
     thickness = 3 * mm,
     usable_width = 110 * cm,
     color = "#f4f1e8",
-    origin = assumed_from("typical cotton batting"),
+    assumed = "typical cotton batting",
 )
 
 def mitt(name, fabric):
@@ -98,16 +93,15 @@ def hand(side, palm_mirrored):
     seam(side + "_around",
          up(edges(pads_palm[1])), up(edges(pads_palm[0])), up(edges(palm)),
          edges(back), edges(pads_back[0]), edges(pads_back[1]),
-         allowance = 10 * mm, title = "the two quilted halves, all around from wrist to wrist")
+         allowance = 10 * mm)
     seam(side + "_lining", edges(lpalm), edges(lback), allowance = 10 * mm,
-         opening = (68 * pct, 88 * pct), title = "the two lining halves, all around from wrist to wrist")
+         opening = (68 * pct, 88 * pct))
     seam(side + "_wrist_palm",
          up(pads_palm[1].wrist), up(pads_palm[0].wrist), up(palm.wrist), lpalm.wrist,
-         allowance = 10 * mm, caught = [(loop.start, 2 * cm), (loop.end, 2 * cm)],
-         title = "the wrist on the palm side, with the loop caught")
+         allowance = 10 * mm, caught = [(loop.start, 2 * cm), (loop.end, 2 * cm)])
     seam(side + "_wrist_back",
          up(pads_back[1].wrist), up(pads_back[0].wrist), up(back.wrist), lback.wrist,
-         allowance = 10 * mm, title = "the wrist on the back side")
+         allowance = 10 * mm)
 
     require(side + " wrist opening all around", total_length([palm.wrist, back.wrist]), equals = 2 * wrist)
     require(side + " room for the thumb", palm.distance("tip", "crotch"), at_least = 5 * cm)
@@ -122,7 +116,6 @@ left = hand("left", True)
 right = hand("right", False)
 
 for m in [left, right]:
-    steps(m.loop.steps)
     steps([
         stack([m.pads_palm[1], m.pads_palm[0], m.palm], note = "quilt in diagonal lines 4 cm apart"),
         stack([m.pads_back[1], m.pads_back[0], m.back], note = "quilt in diagonal lines 4 cm apart"),

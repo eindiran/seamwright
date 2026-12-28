@@ -1,0 +1,91 @@
+//! A design as data: panels, the pieces cut from them, seams, trims, and the steps to sew them.
+//!
+//! Lengths are in millimeters, and +y of a panel runs along the lengthwise grain. Items refer to each other
+//! by name.
+
+mod material;
+mod operation;
+mod panel;
+mod requirement;
+mod seam;
+mod trim;
+
+use std::collections::BTreeMap;
+
+use crate::SourceSpan;
+
+pub use material::{Construction, Material, WarpWeft};
+pub use operation::{Attached, EdgeName, Operation, Step, Target};
+pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat};
+pub use requirement::{LimitHit, Quantity, Relation, Requirement, Solution, Unit, Unknown};
+pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
+pub use trim::{BoughtKind, Caught, HeldZip, Made, StripFold, Trim, TrimEnd, ZipSide, Zipper};
+
+/// What an item is, to find where the design file makes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Material,
+    Panel,
+    Piece,
+    Seam,
+    Trim,
+    Zipper,
+    Requirement,
+    Preference,
+    Unknown,
+    /// Named by its index in [`Design::steps`].
+    Step,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Design {
+    pub name: String,
+    /// `None` for a design in one size.
+    pub size: Option<String>,
+    /// What the author chose without being told, in words.
+    pub assumptions: Vec<String>,
+    pub materials: BTreeMap<String, Material>,
+    pub panels: BTreeMap<String, Panel>,
+    pub pieces: BTreeMap<String, Piece>,
+    pub seams: BTreeMap<String, Seam>,
+    pub trims: BTreeMap<String, Trim>,
+    pub zippers: BTreeMap<String, Zipper>,
+    pub steps: Vec<Step>,
+    pub requirements: Vec<Requirement>,
+    /// Met as closely as the requirements allow.
+    pub preferences: Vec<Requirement>,
+    pub unknowns: Vec<Unknown>,
+    /// `None` for a design without unknowns.
+    pub solution: Option<Solution>,
+    sources: BTreeMap<(Kind, String), SourceSpan>,
+}
+
+impl Design {
+    #[must_use]
+    pub fn source(&self, kind: Kind, name: &str) -> Option<SourceSpan> {
+        self.sources.get(&(kind, name.to_owned())).cloned()
+    }
+
+    pub fn set_source(&mut self, kind: Kind, name: &str, source: Option<SourceSpan>) {
+        if let Some(source) = source {
+            self.sources.insert((kind, name.to_owned()), source);
+        }
+    }
+
+    /// True for a piece that is the strip of a strap.
+    #[must_use]
+    pub fn is_strap(&self, piece: &str) -> bool {
+        let trim = self.trims.get(piece);
+        trim.is_some_and(|t| matches!(t.made, Made::Fabric { .. }))
+    }
+
+    #[must_use]
+    pub fn panel_of(&self, piece: &str) -> Option<&Panel> {
+        self.panels.get(&self.pieces.get(piece)?.panel)
+    }
+
+    #[must_use]
+    pub fn material_of(&self, piece: &str) -> Option<&Material> {
+        self.materials.get(&self.panel_of(piece)?.material)
+    }
+}

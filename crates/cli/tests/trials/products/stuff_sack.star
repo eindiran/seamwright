@@ -1,8 +1,8 @@
 # A stuff sack with a round base and a drawstring, in three sizes that nest.
 # expect: ok
-# expect: says "every requirement met in 3 of 3 sizes"
-# expect: says "nylon cord, 3 mm thick: 69 / 82 / 95 cm"
-# expect: says "body: cut 1 from ripstop nylon (460 / 585 / 711 mm across the grain, 310 / 390 / 470 mm along it)"
+# expect: says "stuff sack L: 0 errors, 0 warnings, 3 of 3 requirements met"
+# expect: says "drawstring: 690 mm of nylon cord, 3 mm wide"
+# expect: says "body: 1 of ripstop nylon, 460 x 310 mm"
 
 load("@blocks/shapes.star", "circle", "rectangle")
 
@@ -11,7 +11,6 @@ design("stuff sack")
 size = sizes(
     ["S", "M", "L"],
     base = "M",
-    origin = assumed_from("the brief gives no sizes: about 4, 9, and 17 liters, for clothes in a pack"),
     diameter = [14, 18, 22] * cm,
     height = [26, 34, 42] * cm,
 )
@@ -23,13 +22,11 @@ tunnel = assumed("tunnel depth", 20 * mm, reason = "room for a 3 mm cord and its
 ripstop = material(
     "ripstop nylon",
     construction = "woven",
-    mass = 50 * gsm,
     thickness = 0.1 * mm,
     usable_width = 147 * cm,
-    shrinkage = (0 * pct, 0 * pct),
     stretch = (0 * pct, 0 * pct),
     color = "#d9622b",
-    origin = assumed_from("typical 1.6 oz ripstop nylon, 58 inches wide"),
+    assumed = "typical 1.6 oz ripstop nylon, 58 inches wide",
 )
 
 body = piece("body", rectangle("body", ripstop, around, size.height))
@@ -39,13 +36,11 @@ base = piece("base", circle("base", ripstop, size.diameter / 2))
 top_of_gap = (size.height - 3 * mm) / size.height
 low_of_gap = (size.height - tunnel + 3 * mm) / size.height
 seam("side", body.right, body.left, allowance = sa, kind = "french",
-     opening = (low_of_gap, top_of_gap), open_for = "the cord",
-     title = "the side")
-seam("around", body.bottom, [base.se, base.sw, base.nw, base.ne], allowance = sa, title = "the round base")
+     opening = (low_of_gap, top_of_gap), open_for = "the cord")
+seam("around", body.bottom, [base.se, base.sw, base.nw, base.ne], allowance = sa)
 hem(body.top, depth = tunnel, folds = 2)
 
 string = cord("drawstring", "nylon cord", diameter = 3 * mm, length = around + 25 * cm)
-buy("cord lock for a 3 mm cord", count = 1)
 
 steps([
     sew("side"),

@@ -1,5 +1,5 @@
 # Batting that covers a small part of the mat.
-# expect: warning stacking "leaves 250 mm at the right and 170 mm at the top"
+# expect: warning stacking "leaves up to 302 mm at the edge"
 
 load("parts/cloth.star", "batting", "cotton", "cover", "loose")
 

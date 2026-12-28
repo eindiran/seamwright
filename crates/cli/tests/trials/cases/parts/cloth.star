@@ -3,19 +3,19 @@
 load("@blocks/shapes.star", "rectangle")
 
 def cotton(name = "cotton", thickness = 0.3 * mm, one_way = False):
-    return material(name, construction = "woven", mass = 150 * gsm, thickness = thickness, usable_width = 140 * cm, one_way = one_way, origin = assumed_from("typical cotton"))
+    return material(name, construction = "woven", thickness = thickness, usable_width = 140 * cm, one_way = one_way, assumed = "typical cotton")
 
 def canvas():
-    return material("canvas", construction = "woven", mass = 340 * gsm, thickness = 0.6 * mm, usable_width = 145 * cm, origin = assumed_from("typical 10 oz canvas"))
+    return material("canvas", construction = "woven", thickness = 0.6 * mm, usable_width = 145 * cm, assumed = "typical 10 oz canvas")
 
 def fleece():
-    return material("fleece", construction = "knit", mass = 220 * gsm, thickness = 1.8 * mm, usable_width = 150 * cm, stretch = (10 * pct, 25 * pct), origin = assumed_from("typical fleece"))
+    return material("fleece", construction = "knit", thickness = 1.8 * mm, usable_width = 150 * cm, stretch = (10 * pct, 25 * pct), assumed = "typical fleece")
 
 def batting():
-    return material("batting", construction = "nonwoven", mass = 160 * gsm, thickness = 3 * mm, usable_width = 110 * cm, origin = assumed_from("typical cotton batting"))
+    return material("batting", construction = "nonwoven", thickness = 3 * mm, usable_width = 110 * cm, assumed = "typical cotton batting")
 
 def felt():
-    return material("wool felt", construction = "nonwoven", mass = 400 * gsm, thickness = 2 * mm, usable_width = 90 * cm, origin = assumed_from("typical wool felt"))
+    return material("wool felt", construction = "nonwoven", thickness = 2 * mm, usable_width = 90 * cm, assumed = "typical wool felt")
 
 def onward(p):
     """The edges of a rectangle, for a layer that lies right side up."""

@@ -1,7 +1,7 @@
 # Pull-on shorts: a crotch seam that crosses the inseams, and an elastic in the waist.
 # expect: ok
-# expect: says "Put back_left + front_left into back_right + front_right, right sides together"
-# expect: says "flat elastic, 25 mm wide: 82 cm"
+# expect: says "Put back_left and back_right into each other, right sides together"
+# expect: says "waist elastic: 800 mm of elastic, 25 mm wide"
 
 load("parts/cloth.star", "cotton")
 

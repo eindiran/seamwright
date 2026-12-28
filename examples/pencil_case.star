@@ -4,8 +4,8 @@ load("@blocks/shapes.star", "rectangle")
 
 design("pencil case")
 
-length = given("finished length", 21 * cm, source = "customer message")
-height = given("finished height, lying flat", 8 * cm, source = "customer message")
+length = 21 * cm
+height = 8 * cm
 pencil = assumed("a new pencil", 19 * cm, reason = "the longest usual one")
 shorter = assumed("lining less high than the outside", 3 * mm, reason = "it lies inside, and would bunch up at the base")
 
@@ -13,19 +13,15 @@ canvas = material(
     "canvas",
     construction = "woven",
     usable_width = 145 * cm,
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
-    shrinkage = (3 * pct, 2 * pct),
-    origin = assumed_from("typical 10 oz canvas"),
+    assumed = "typical 10 oz canvas",
 )
 cotton = material(
     "cotton lining",
     construction = "woven",
     usable_width = 110 * cm,
-    mass = 120 * gsm,
     thickness = 0.25 * mm,
-    shrinkage = (4 * pct, 3 * pct),
-    origin = assumed_from("typical quilting cotton"),
+    assumed = "typical quilting cotton",
 )
 
 # Lying flat, the zip is folded over the top edge, so half of what shows of it counts in the height.
@@ -60,7 +56,7 @@ steps([
     sew("zip_back", note = "The sides have to be level with those of the front"),
     press("zip_back"),
     topstitch("zip_back", note = "Keep the front out of the way"),
-    open_zip(closure),
+    manual("Open the zip halfway"),
     sew("around"),
     sew("lining"),
     turn(through = "lining", note = "Push the corners out with a blunt stick"),

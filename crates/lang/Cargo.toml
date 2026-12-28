@@ -10,8 +10,7 @@ publish.workspace = true
 [dependencies]
 allocative.workspace = true
 anyhow.workspace = true
-seamwright-kernel.workspace = true
-seamwright-model.workspace = true
+seamwright-core.workspace = true
 starlark.workspace = true
 
 [dev-dependencies]

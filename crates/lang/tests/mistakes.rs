@@ -1,11 +1,12 @@
 //! Mistakes that people make with real products, and the right version of each next to it.
 
-use seamwright_kernel::{check, cut_patterns, fabric_layouts};
-use seamwright_lang::evaluate;
-use seamwright_model::{Code, Diagnostic};
+mod common;
+
+use common::evaluate;
+use seamwright_core::{Code, Severity, check};
 
 const START: &str = r#"
-canvas = material("canvas", construction = "woven", usable_width = 140 * cm, stretch = (0 * pct, 5 * pct), origin = given_by("test"))
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, stretch = (0 * pct, 5 * pct))
 def rectangle(name, w, h):
     return panel(name, fabric = canvas,
         points = {"a": (0 * mm, 0 * mm), "b": (w, 0 * mm), "c": (w, h), "d": (0 * mm, h)},
@@ -19,7 +20,11 @@ def plain(edges):
 fn found(source: &str) -> Vec<Code> {
     let source = START.to_owned() + source;
     let mut codes: Vec<Code> = match evaluate("test.star", &source) {
-        Ok(design) => check(&design).iter().map(|d| d.code).collect(),
+        Ok(design) => {
+            let found = check(&design).into_iter();
+            let blamed = found.filter(|d| d.severity != Severity::Note);
+            blamed.map(|d| d.code).collect()
+        }
         Err(error) => vec![error.code],
     };
     codes.dedup();
@@ -66,8 +71,8 @@ seam("low", a.bottom, b.bottom, allowance = 1 * cm, opening = (30 * pct, 70 * pc
 seam("one", a.right, b.left, allowance = 1 * cm)
 seam("two", a.top, b.top, allowance = 1 * cm)
 seam("three", a.left, b.right, allowance = 1 * cm)
-fluff = filling("fluff")
-steps([sew("low"), sew("one"), sew("two"), sew("three"), turn(through = "low"), stuff(through = "low", filling = fluff), close("low")])
+fluff = "fluff"
+steps([sew("low"), sew("one"), sew("two"), sew("three"), turn(through = "low"), stuff(through = "low", what = fluff), close("low")])
 "#;
     let swapped = cushion
         .replace("a.right, b.left", "a.right, b.top")
@@ -209,7 +214,7 @@ back = piece("back", square)
 loop = strap("loop", fabric = canvas, width = 1 * cm, length = 12 * cm)
 seam("side", front.right, back.left, allowance = 1 * cm, caught = [(loop.start, 5 * cm), (loop.end, 5 * cm)])
 plain([front.top, front.left, front.bottom, back.top, back.right, back.bottom])
-steps(loop.steps + [sew("side")])
+steps([sew("side")])
 "#;
     // Both ends in one place are a loop. With one end only, the other one frays.
     mistake(bag, ", (loop.end, 5 * cm)", ", ", Code::UnfinishedEdge);
@@ -247,10 +252,9 @@ fn sizes_and_units_that_cannot_be_meant() {
     assert!(bare.help.unwrap().contains("a unit"));
     let far = evaluate(
         "test.star",
-        &(START.to_owned()
-            + "material('m', construction = 'knit', stretch = (50, 60), origin = given_by('x'))\n"),
+        &(START.to_owned() + "material('m', construction = 'knit', stretch = (50, 60))\n"),
     );
-    assert!(far.unwrap_err().message.contains("50 * pct"));
+    assert!(far.unwrap_err().message.contains("25 * pct"));
 }
 
 /// A design can calculate with what it knows about a fabric.
@@ -408,7 +412,7 @@ def around(p):
     return [p.bottom, p.right, p.top, p.left]
 seam("edge", [backing.bottom, backing.left, backing.top, backing.right], around(middle), around(outer), kind = "bound", allowance = 0 * mm,
      caught = [(loop.start, 80 * cm), (loop.end, 80 * cm)])
-steps(loop.steps + [stack([backing, middle, outer]), sew("edge")])
+steps([stack([backing, middle, outer]), sew("edge")])
 "#;
     mistake(
         holder,
@@ -418,9 +422,8 @@ steps(loop.steps + [stack([backing, middle, outer]), sew("edge")])
     );
 }
 
-/// The strip of a piping reaches around its cord, and as far as the seam's allowance on both sides.
 #[test]
-fn a_piping_as_the_guide_says() {
+fn a_piping_as_the_reference_says() {
     let design = evaluate(
         "test.star",
         &(START.to_owned()
@@ -436,30 +439,6 @@ steps([manual("Fold the strip around the cord, and baste close to it"), sew("edg
     )
     .expect("the design runs");
     assert_eq!(check(&design), []);
-    let patterns = cut_patterns(&design);
-    let strip = patterns.iter().find(|p| p.panel == "piping");
-    let height = strip.expect("the strip has a pattern").size_mm().1;
-    // Around the cord, and two allowances.
-    let wanted = std::f64::consts::PI * 5.0 + 20.0;
-    assert!((height - wanted).abs() < 0.1, "{height}");
-}
-
-/// Strips on the bias lie beside each other, and take less than a square each.
-#[test]
-fn bias_strips_are_laid_close_together() {
-    let strips = r#"
-def bias(name):
-    return panel(name, fabric = canvas,
-        points = {"a": (0 * cm, 0 * cm), "b": (60 * cm, 60 * cm), "c": (57 * cm, 63 * cm), "d": (-3 * cm, 3 * cm)},
-        edges = {"low": line("a", "b"), "end": line("b", "c"), "high": line("c", "d"), "start": line("d", "a")})
-for i in range(4):
-    p = piece("strip" + str(i), bias("strip" + str(i)))
-    finish([p.low, p.end, p.high, p.start], "raw", allowance = 0 * mm)
-"#;
-    let design = evaluate("test.star", &(START.to_owned() + strips)).expect("the design runs");
-    let needs = fabric_layouts(&[(&design, &cut_patterns(&design))]);
-    // One row of 63 cm. Squares would take two.
-    assert!((needs[0].length_mm - 630.0).abs() < 1.0, "{needs:?}");
 }
 
 /// Two pieces that were turned have their wrong sides against each other, so that one of them lies
@@ -486,7 +465,7 @@ steps([sew("flap"), turn(through = over.bottom), sew("join")])
 
 /// A cushion with an arm in its right side. The arm is two layers, sewn around and open at its top.
 const DOLL: &str = r#"
-fluff = filling("polyester fiberfill", firmness = "medium")
+fluff = "polyester fiberfill"
 arm_shape = rectangle("arm_shape", 6 * cm, 10 * cm)
 arm_a, arm_b = [piece(n, arm_shape) for n in ["arm_a", "arm_b"]]
 front, back = [piece(n, square) for n in ["front", "back"]]
@@ -497,16 +476,16 @@ seam("shoulder", front.right.part(0.4, 0.55), layer(arm_a.top, face = "down"), l
 seam("high", front.right.part(0.55, 1), back.left.part(0, 0.45), allowance = 1 * cm)
 seam("rest", [front.top, front.left, front.bottom], [back.top, back.right, back.bottom], allowance = 1 * cm,
      opening = (40 * pct, 55 * pct))
-steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)])
+steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, what = fluff)])
 steps([sew("low"), sew("shoulder"), sew("high"), sew("rest")])
-steps([turn(through = "rest"), stuff(through = "rest", filling = fluff), close("rest")])
+steps([turn(through = "rest"), stuff(through = "rest", what = fluff), close("rest")])
 "#;
 
 /// The body is turned through its own opening, and a limb that hangs in its seam is not.
 #[test]
 fn a_limb_is_turned_before_a_seam_catches_it() {
     let turned =
-        "sew(\"arm\"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)";
+        "sew(\"arm\"), turn(through = arm_a.top), stuff(through = arm_a.top, what = fluff)";
     mistake(DOLL, turned, "sew(\"arm\")", Code::NoWayToTurn);
     mistake(DOLL, "turn(through = arm_a.top), ", "", Code::Stuffing);
     // Its right sides go back inside with a second turn, and outside with a third.
@@ -520,8 +499,8 @@ fn a_limb_is_turned_before_a_seam_catches_it() {
 /// Only what lies between two other layers is held flat while its stuffing lies beside the needle.
 #[test]
 fn a_stuffed_body_is_not_sewn_on() {
-    let close = "stuff(through = \"rest\", filling = fluff), close(\"rest\")])";
-    let early = "stuff(through = \"rest\", filling = fluff), sew(\"high\"), close(\"rest\")])";
+    let close = "stuff(through = \"rest\", what = fluff), close(\"rest\")])";
+    let early = "stuff(through = \"rest\", what = fluff), sew(\"high\"), close(\"rest\")])";
     let source = DOLL.replace("sew(\"high\"), ", "").replace(close, early);
     assert!(
         found(&source).contains(&Code::Stuffing),
@@ -533,7 +512,7 @@ fn a_stuffed_body_is_not_sewn_on() {
 #[test]
 fn a_limb_that_is_sewn_on_by_hand() {
     let doll = r#"
-fluff = filling("polyester fiberfill", firmness = "medium")
+fluff = "polyester fiberfill"
 arm_shape = rectangle("arm_shape", 6 * cm, 10 * cm)
 arm_a, arm_b = [piece(n, arm_shape) for n in ["arm_a", "arm_b"]]
 seam("arm", [arm_a.left, arm_a.bottom, arm_a.right], [arm_b.right, arm_b.bottom, arm_b.left], allowance = 7 * mm)
@@ -545,8 +524,8 @@ body = panel("body", fabric = canvas,
 front, back = [piece(n, body) for n in ["front", "back"]]
 seam("around", [front.bottom, front.right, front.top, front.left], [back.bottom, back.left, back.top, back.right],
      allowance = 1 * cm, opening = (5 * pct, 15 * pct))
-steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)])
-steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = fluff), close("around")])
+steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, what = fluff)])
+steps([sew("around"), turn(through = "around"), stuff(through = "around", what = fluff), close("around")])
 steps([attach([arm_a.top, arm_b.top], to = front, at = "shoulder")])
 "#;
     mistake(
@@ -563,7 +542,7 @@ steps([attach([arm_a.top, arm_b.top], to = front, at = "shoulder")])
     );
     let attach = "steps([attach([arm_a.top, arm_b.top], to = front, at = \"shoulder\")])";
     mistake(doll, attach, "", Code::SeparateParts);
-    let made = "turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)";
+    let made = "turn(through = arm_a.top), stuff(through = arm_a.top, what = fluff)";
     mistake(doll, made, "press(\"arm\")", Code::NoWayToTurn);
     mistake(doll, "at = \"shoulder\"", "at = \"hip\"", Code::UnknownName);
 }
@@ -608,7 +587,7 @@ steps([sew("around"), turn(through = front.top)])
     );
 }
 
-/// A lined case with a zip. The zip is opened before the seams that close the case.
+/// A lined case with a zip.
 const CASE: &str = r#"
 closure = zipper("closure")
 front, back, lining_front, lining_back = [piece(n, square) for n in ["front", "back", "lining_front", "lining_back"]]
@@ -617,27 +596,9 @@ seam("zip_back", back.top, closure.right, lining_back.top)
 seam("around", [front.left, front.bottom, front.right], [back.right, back.bottom, back.left], allowance = 1 * cm)
 seam("lining", [lining_front.left, lining_front.bottom, lining_front.right],
      [lining_back.right, lining_back.bottom, lining_back.left], allowance = 1 * cm, opening = (40 * pct, 60 * pct))
-steps([sew("zip_front"), sew("zip_back"), open_zip(closure), sew("around"), sew("lining"),
+steps([sew("zip_front"), sew("zip_back"), sew("around"), sew("lining"),
        turn(through = "lining"), close("lining")])
 "#;
-
-#[test]
-fn a_zip_is_open_when_the_work_is_turned_through_it() {
-    mistake(CASE, "open_zip(closure), ", "", Code::NoWayToTurn);
-    // Turned through its own open edge, the case does not have to pass the zip.
-    let open = CASE
-        .replace(
-            "[front.left, front.bottom, front.right], [back.right, back.bottom, back.left]",
-            "front.left, back.right",
-        )
-        .replace("open_zip(closure), ", "")
-        .replace("turn(through = \"lining\")", "turn(through = front.bottom)");
-    assert!(
-        !found(&open).contains(&Code::NoWayToTurn),
-        "{:?}",
-        found(&open)
-    );
-}
 
 #[test]
 fn a_zip_is_held_by_both_sides_the_same_way() {
@@ -668,12 +629,6 @@ fn a_zip_that_a_seam_cannot_hold() {
     }
     mistake(
         CASE,
-        "open_zip(closure)",
-        "open_zip(front)",
-        Code::Evaluation,
-    );
-    mistake(
-        CASE,
         "zipper(\"closure\")",
         "zipper(\"closure\", width = 14 * mm)",
         Code::Evaluation,
@@ -685,7 +640,7 @@ fn a_color_is_six_digits() {
     let felt = |color: &str| {
         let source = format!(
             "felt = material(\"felt\", color = \"{color}\", construction = \"nonwoven\", \
-             usable_width = 90 * cm, origin = given_by(\"test\"))\n"
+             usable_width = 90 * cm)\n"
         );
         evaluate("test.star", &(START.to_owned() + &source))
     };
@@ -702,107 +657,11 @@ fn a_color_is_six_digits() {
     }
 }
 
-/// A snap and a long cord are for older children, also when the snap sits on a tape. Thread and what is sold
-/// by its length do no harm.
-#[test]
-fn small_children_get_no_small_parts_and_long_cords() {
-    let found = |more: &str| {
-        let toy = format!(
-            r#"
-design("toy", {more})
-body = piece("body", square)
-plain([body.top, body.right, body.bottom, body.left])
-buy("snap tape", length = 1 * m)
-buy("button thread")
-buy("lace", length = 1 * m)
-tie, short = [cord(n, "cord", diameter = 3 * mm, length = l) for n, l in [("tie", 40 * cm), ("short", 10 * cm)]]
-grains = filling("plastic pellets", firmness = "soft")
-steps([manual("Fill the toy")])
-"#
-        );
-        let design = evaluate("test.star", &(START.to_owned() + &toy))?;
-        let found = check(&design).into_iter();
-        let found = found.filter(|d| d.code == Code::ToySafety);
-        Ok::<_, Diagnostic>(found.map(|d| d.message).collect::<Vec<_>>().join("\n"))
-    };
-    let told = |more: &str| found(more).expect("the design runs");
-    assert_eq!(told("for_age = 5"), "");
-    let two = told("for_age = 2");
-    assert!(
-        two.contains("\"snap tape\"") && two.contains("\"plastic pellets\""),
-        "{two}"
-    );
-    assert_eq!(two.lines().count(), 2, "{two}");
-    for (more, whose) in [
-        ("for_age = 0.5", "a child under 18 months"),
-        ("for_age = 2, in_bed = True", "a child under 3 in bed"),
-    ] {
-        let more = told(more);
-        let long = format!("\"tie\" is 400 mm long, and can go around the neck of {whose}");
-        assert!(more.contains(&long), "{more}");
-        assert_eq!(more.lines().count(), 3, "{more}");
-    }
-    let months = found("for_age = 24").expect_err("24 years").message;
-    assert!(months.contains("24 months are for_age = 2"), "{months}");
-    assert!(found("in_bed = True").is_err());
-}
-
-/// Two short ties make one long loop when they are tied.
-#[test]
-fn ties_count_together() {
-    let bib = r#"
-design("bib", for_age = 1)
-front, back = piece("front", square), piece("back", square)
-a, b = [strap(n, fabric = canvas, width = 1 * cm, length = 14 * cm, ends = ("open", "square")) for n in ["a", "b"]]
-def around(p, names):
-    return [p.edge(n) for n in names]
-seam("around", around(front, ["top", "left", "bottom", "right"]), around(back, ["top", "right", "bottom", "left"]),
-     allowance = 1 * cm, opening = (55 * pct, 65 * pct), caught = [(a.start, 5 * cm), (b.start, 35 * cm)])
-steps(a.steps + b.steps + [sew("around"), turn(through = "around"), close("around")])
-"#;
-    mistake(bib, "14 * cm", "16 * cm", Code::ToySafety);
-}
-
-/// The bed of a baby has nothing soft in it.
-#[test]
-fn padding_is_not_for_the_bed_of_a_baby() {
-    let found = |age: &str, material: &str| {
-        let cover = format!(
-            r#"
-design("cover", for_age = {age}, in_bed = True)
-batting = material({material}, usable_width = 100 * cm, origin = given_by("test"))
-pad = piece("pad", panel("pad", fabric = batting,
-    points = {{"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (0 * mm, 40 * cm)}},
-    edges = {{"ab": line("a", "b"), "bc": line("b", "c"), "ca": line("c", "a")}}))
-finish([pad.ab, pad.bc, pad.ca], "raw", allowance = 0 * mm)
-"#
-        );
-        let mut codes = found(&cover);
-        codes.retain(|code| *code == Code::ToySafety);
-        codes
-    };
-    let batting = r#""filling", construction = "nonwoven", thickness = 3 * mm"#;
-    assert_eq!(found("0.5", batting), [Code::ToySafety]);
-    assert_eq!(found("2", batting), []);
-    for padded in [
-        r#""filling", construction = "nonwoven""#,
-        r#""quilted wadding", construction = "knit""#,
-    ] {
-        assert_eq!(found("0.5", padded), [Code::ToySafety], "{padded}");
-    }
-    for thin in [
-        r#""wool felt", construction = "nonwoven""#,
-        r#""cotton", construction = "woven""#,
-    ] {
-        assert_eq!(found("0.5", thin), [], "{thin}");
-    }
-}
-
 /// Batting of the finished size goes under the wrong side of a cover before the cover is closed.
 #[test]
 fn batting_that_does_not_belong_where_it_is_laid() {
     let mat = r#"
-batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm)
 pad_shape = panel("pad", fabric = batting,
     points = {"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 40 * cm), "d": (0 * mm, 40 * cm)},
     edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
@@ -832,7 +691,7 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
     assert_eq!(found(&short), [Code::Stacking]);
     let on_purpose = short.replace(
         "stack([pad, top])",
-        "stack([pad, top], bare_for = \"the flap\")",
+        "stack([pad, top], note = \"in the middle\")",
     );
     assert_eq!(found(&on_purpose), []);
     let slightly = mat.replacen("(40 * cm", "(39 * cm", 2);
@@ -855,7 +714,7 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
 
 /// A mat with batting that its seam holds. `{seam}` is the seam's list of layers.
 const PADDED: &str = r#"
-batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm)
 def mat(name, fabric):
     return panel(name, fabric = fabric,
         points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 15 * cm), "d": (0 * cm, 30 * cm)},
@@ -894,7 +753,7 @@ fn batting_in_a_seam_is_the_first_or_the_last_layer() {
 #[test]
 fn felt_spikes_go_between_the_right_sides() {
     let source = r#"
-felt = material("felt", construction = "nonwoven", usable_width = 90 * cm, thickness = 1 * mm, origin = given_by("test"))
+felt = material("felt", construction = "nonwoven", usable_width = 90 * cm, thickness = 1 * mm)
 spikes = piece("spikes", panel("spikes", fabric = felt,
     points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "p": (30 * cm, 5 * cm), "q": (10 * cm, 5 * cm)},
     edges = {"base": line("a", "b"), "low": line("b", "p"), "tip": line("p", "q"), "high": line("q", "a")}))
@@ -936,12 +795,12 @@ fn a_pad_goes_into_a_cover_that_is_sewn_up() {
 front, back = piece("front", square), piece("back", square, mirrored = True)
 plain([front.top, back.top])
 seam("around", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm)
-steps([sew("around"), turn(through = front.top), insert_pad("pad", through = front.top)])
+steps([sew("around"), turn(through = front.top), stuff(through = front.top, what = "pad", size = (40 * cm, 40 * cm))])
 "#;
     mistake(
         cushion,
-        r#"sew("around"), turn(through = front.top), insert_pad("pad", through = front.top)"#,
-        r#"insert_pad("pad", through = front.top), sew("around"), turn(through = front.top)"#,
+        r#"sew("around"), turn(through = front.top), stuff(through = front.top, what = "pad", size = (40 * cm, 40 * cm))"#,
+        r#"stuff(through = front.top, what = "pad", size = (40 * cm, 40 * cm)), sew("around"), turn(through = front.top)"#,
         Code::Stuffing,
     );
 }
@@ -994,8 +853,8 @@ steps([sew("shell"), sew("lining"), turn(through = s[0].top), insert(s[0], into 
 #[test]
 fn batting_lies_like_the_cloth_that_it_pads() {
     let mitt = r#"
-batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
-felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 2 * mm, origin = given_by("test"))
+batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm)
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 2 * mm)
 def shape(name, fabric):
     return panel(name, fabric = fabric,
         points = {"a": (0 * cm, 0 * cm), "b": (17 * cm, 0 * cm), "c": (22 * cm, 20 * cm), "d": (3 * cm, 24 * cm)},
@@ -1048,7 +907,7 @@ fn batting_has_the_outline_of_the_work() {
     let cover = |pads: &str, stack: &str| {
         found(&format!(
             r#"
-batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
+batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm)
 def pad(name, w, h, x = 0 * cm):
     p = piece(name, panel(name, fabric = batting,
         points = {{"a": (x, 0 * cm), "b": (x + w, 0 * cm), "c": (x + w, h), "d": (x, h)}},
@@ -1086,7 +945,7 @@ steps([{stack}, sew("around"), turn(through = "around"), close("around")])
 #[test]
 fn one_way_fabric_has_one_way_up() {
     let cushion = r#"
-velvet = material("velvet", construction = "woven", usable_width = 140 * cm, one_way = True, origin = given_by("test"))
+velvet = material("velvet", construction = "woven", usable_width = 140 * cm, one_way = True)
 shape = panel("shape", fabric = velvet,
     points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
     edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
@@ -1216,35 +1075,13 @@ steps([sew("seat_l"), sew("mid"), sew("seat_r"), sew("sides"), turn(through = "s
     assert_eq!(found(ears), []);
 }
 
-/// A strap that is never made is told once, and so is one that is made too late.
-#[test]
-fn a_loop_without_its_steps_is_told_once() {
-    let loops = r#"
-front, back = piece("front", square), piece("back", square, mirrored = True)
-loop = strap("loop", fabric = canvas, width = 2 * cm, length = 10 * cm)
-seam("side", front.right, back.right, allowance = 1 * cm, caught = [(loop.start, 5 * cm), (loop.end, 5 * cm)])
-plain([front.top, front.bottom, front.left, back.top, back.bottom, back.left])
-steps(loop.steps + [sew("side")])
-"#;
-    assert_eq!(found(loops), []);
-    assert_eq!(
-        found(&loops.replace("loop.steps + ", "")),
-        [Code::StepOrder]
-    );
-    let late = loops.replace(
-        "loop.steps + [sew(\"side\")]",
-        "[sew(\"side\")] + loop.steps",
-    );
-    assert_eq!(found(&late), [Code::StepOrder]);
-}
-
 /// All that is wrong in the same way is in one message.
 #[test]
 fn a_message_names_every_piece_and_every_seam() {
     let source = r#"
 load("@blocks/shapes.star", "rectangle")
-canvas = material("canvas", construction = "woven", usable_width = 145 * cm, origin = given_by("test"))
-cotton = material("cotton", construction = "woven", usable_width = 60 * cm, origin = given_by("test"))
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm)
+cotton = material("cotton", construction = "woven", usable_width = 60 * cm)
 outer = rectangle("outer", canvas, 70 * cm, 70 * cm)
 lining = rectangle("lining", cotton, 70 * cm, 70 * cm)
 a, b, c, d = piece("a", outer), piece("b", outer), piece("c", lining), piece("d", lining)
@@ -1256,13 +1093,46 @@ steps([sew("shell"), sew("inside")])
     let messages: Vec<&str> = found.iter().map(|d| d.message.as_str()).collect();
     let is_there = |text: &str| messages.iter().any(|m| m.contains(text));
     assert!(
-        is_there(
-            "pieces \"c\" and \"d\" are 720 mm across the grain, but \"cotton\" is 600 mm wide"
-        ),
+        is_there("\"c\" and \"d\" are 720 mm across the grain, but \"cotton\" is 600 mm wide"),
         "{messages:?}"
     );
     assert!(
         is_there("no step turns it after seams \"inside\" and \"shell\""),
         "{messages:?}"
     );
+}
+
+/// A step that names what it cannot work on says so, and does not stop the program.
+#[test]
+fn steps_that_cannot_work_on_what_they_name() {
+    let sheet = |step: &str| {
+        let source = format!(
+            r#"
+shape = panel("shape", fabric = canvas, marks = {{"m": (20 * cm, 20 * cm)}},
+    points = {{"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 40 * cm), "d": (0 * mm, 40 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
+p = piece("p", shape)
+plain([p.bottom, p.right, p.top, p.left])
+web = strap("web", bought = "webbing", width = 2 * cm, length = 20 * cm)
+steps([{step}])
+"#
+        );
+        found(&source)
+    };
+    for step in [
+        "insert(p, into = p)",
+        "sew_on(p, onto = p, at = \"m\", edges = p.top)",
+        "stack([p, p])",
+        "turn(through = [])",
+        "turn(through = web.start)",
+        "work(web.start)",
+        "stuff(through = web.start, what = \"rice\")",
+        "thread(web, through = web.start)",
+        "attach([web.start, web.end], to = p, at = \"m\")",
+    ] {
+        assert_eq!(sheet(step), [Code::StepOrder], "{step}");
+    }
+    // A spot of tape has a place, and no line.
+    assert_eq!(sheet("attach(web, to = p, at = \"m\")"), []);
+    assert_eq!(sheet("topstitch(p.left.part(0, 0.25))"), [Code::Evaluation]);
 }

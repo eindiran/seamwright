@@ -1,35 +1,19 @@
 # A cushion cover without a closure: the back is two hemmed pieces that overlap.
 
+load("@blocks/shapes.star", "rectangle")
+
 design("cushion cover")
 
-side = given("cushion side", 45 * cm, source = "user message")
-overlap = given("overlap", 12 * cm, source = "user message")
+side = 45 * cm
+overlap = 12 * cm
 sa = assumed("seam allowance", 1.5 * cm, reason = "not given")
-cotton = material("cotton", construction = "woven", usable_width = 110 * cm, origin = given_by("user message"))
+cotton = material("cotton", construction = "woven", usable_width = 110 * cm)
 
 # Each back reaches from its outer seam to the fold of its hem.
 back_height = (side + overlap) / 2
 
-def rectangle(name, width, height):
-    return panel(
-        name,
-        fabric = cotton,
-        points = {
-            "bottom_l": (0 * mm, 0 * mm),
-            "bottom_r": (width, 0 * mm),
-            "top_r": (width, height),
-            "top_l": (0 * mm, height),
-        },
-        edges = {
-            "bottom": line("bottom_l", "bottom_r"),
-            "right": line("bottom_r", "top_r"),
-            "top": line("top_r", "top_l"),
-            "left": line("top_l", "bottom_l"),
-        },
-    )
-
-front = piece("front", rectangle("front", side, side))
-back = rectangle("back", side, back_height)
+front = piece("front", rectangle("front", cotton, side, side))
+back = rectangle("back", cotton, side, back_height)
 upper = piece("back_upper", back)
 lower = piece("back_lower", back)
 

@@ -10,13 +10,6 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
       - id: trailing-whitespace
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.3
-    hooks:
-      - id: ruff-check
-        types_or: [python]
-      - id: ruff-format
-        types_or: [python]
   - repo: https://github.com/adrienverge/yamllint
     rev: v1.38.0
     hooks:
@@ -47,13 +40,7 @@ repos:
         entry: make test
         language: system
         pass_filenames: false
-        files: (\.rs|\.star|\.py|Cargo\.(toml|lock))$
-      - id: ty
-        name: ty check
-        entry: make types
-        language: system
-        pass_filenames: false
-        files: \.py$
+        files: (\.rs|\.star|Cargo\.(toml|lock))$
       - id: checkmake
         name: checkmake
         entry: checkmake

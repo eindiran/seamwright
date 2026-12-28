@@ -1,6 +1,6 @@
 # A shell and a lining in one hem, which is the tunnel for the cord.
 # expect: ok
-# expect: says "Put lining_front + lining_back into shell_front + shell_back, wrong sides together"
+# expect: says "Put lining_front into shell_front"
 
 load("@blocks/shapes.star", "rectangle")
 load("parts/cloth.star", "cotton")

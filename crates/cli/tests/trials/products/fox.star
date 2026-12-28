@@ -4,34 +4,32 @@
 # expect: says "5 of 5 requirements met"
 # expect: says "is stuffed, and lies beside the needle in seam "tail_join""
 
-load("@blocks/toy.star", "gusset", "limbs")
+load("parts/toy.star", "gusset", "limbs", "rise")
 
-design("fox", for_age = 4)
+design("fox")
 
-height = given("sitting height", 20 * cm, source = "user message")
+height = 20 * cm
 sa = assumed("seam allowance", 7 * mm, reason = "narrow allowance for curved fleece toy seams")
 
 orange = material(
     "orange fleece",
     construction = "knit",
     usable_width = 150 * cm,
-    mass = 220 * gsm,
     thickness = 1.6 * mm,
     stretch = (10 * pct, 25 * pct),
     color = "#d96b27",
-    origin = assumed_from("typical medium-weight anti-pill polyester fleece"),
+    assumed = "typical medium-weight anti-pill polyester fleece",
 )
 white = material(
     "white fleece",
     construction = "knit",
     usable_width = 150 * cm,
-    mass = 220 * gsm,
     thickness = 1.6 * mm,
     stretch = (10 * pct, 25 * pct),
     color = "#f4f1ea",
-    origin = assumed_from("matching medium-weight anti-pill polyester fleece"),
+    assumed = "matching medium-weight anti-pill polyester fleece",
 )
-fluff = filling("polyester fiberfill", firmness = "medium")
+fluff = "polyester fiberfill"
 
 # Base scale: 200 units = target sitting height (16.4 cm to crown + ~3.8 cm upright ears).
 s = height / 200
@@ -190,7 +188,6 @@ def make_ear(tag):
         [outer.right, outer.left],
         [inner.left, inner.right],
         allowance = sa,
-        title = "the %s ear" % tag,
     )
     return struct(outer = outer, inner = inner, steps = [sew(sew_name), turn(through = outer.base)])
 
@@ -205,14 +202,12 @@ seam(
     layer(ear_l.outer.base, face = "up"),
     crown_back.ear_seat_l,
     allowance = sa,
-    title = "the left crown with the left ear caught inside (white side toward the forehead)",
 )
 seam(
     "crown_center",
     forehead.crown_mid,
     crown_back.crown_mid,
     allowance = sa,
-    title = "the center of the crown between the ears",
 )
 seam(
     "crown_ear_right",
@@ -221,7 +216,6 @@ seam(
     layer(ear_r.outer.base, face = "up"),
     crown_back.ear_seat_r,
     allowance = sa,
-    title = "the right crown with the right ear caught inside (white side toward the forehead)",
 )
 
 # Bushy two-tone tail: orange base joined cleanly at 90 degrees to a plump white tip.
@@ -289,18 +283,17 @@ tail_base_r = piece("tail_base_right", tail_base_shape, mirrored = True)
 tail_tip_l = piece("tail_tip_left", tail_tip_shape)
 tail_tip_r = piece("tail_tip_right", tail_tip_shape, mirrored = True)
 
-seam("tail_split_left", tail_base_l.split, tail_tip_l.split, allowance = sa, title = "the white tip onto the left tail")
-seam("tail_split_right", tail_base_r.split, tail_tip_r.split, allowance = sa, title = "the white tip onto the right tail")
+seam("tail_split_left", tail_base_l.split, tail_tip_l.split, allowance = sa)
+seam("tail_split_right", tail_base_r.split, tail_tip_r.split, allowance = sa)
 seam(
     "tail_around",
     [tail_base_l.lower, tail_tip_l.lower, tail_tip_l.upper, tail_base_l.upper],
     [tail_base_r.lower, tail_tip_r.lower, tail_tip_r.upper, tail_base_r.upper],
     allowance = sa,
-    title = "the bushy tail",
 )
 
 # Join the center back, catching the stuffed tail in the lower back seam.
-seam("back", left.back, right.back, allowance = sa, title = "the upper back")
+seam("back", left.back, right.back, allowance = sa)
 seam(
     "tail_join",
     left.tail_slot,
@@ -308,14 +301,13 @@ seam(
     layer(tail_base_r.root, face = "up"),
     right.tail_slot,
     allowance = sa,
-    title = "the lower back with the tail caught inside",
 )
 
 # Join each side to the assembled head gusset (back of head + forehead).
-seam("head_back_left", left.back_head, crown_back.side_edge_l, allowance = sa, title = "the left back of the head")
-seam("head_forehead_left", left.forehead, forehead.side_edge_l, allowance = sa, title = "the left forehead and snout")
-seam("head_back_right", right.back_head, crown_back.side_edge_r, allowance = sa, title = "the right back of the head")
-seam("head_forehead_right", right.forehead, forehead.side_edge_r, allowance = sa, title = "the right forehead and snout")
+seam("head_back_left", left.back_head, crown_back.side_edge_l, allowance = sa)
+seam("head_forehead_left", left.forehead, forehead.side_edge_l, allowance = sa)
+seam("head_back_right", right.back_head, crown_back.side_edge_r, allowance = sa)
+seam("head_forehead_right", right.forehead, forehead.side_edge_r, allowance = sa)
 
 # Join each side to the white belly/base gusset, catching the front paws along the lower chest.
 def join_belly(tag, body, strip, paw, gap = None):
@@ -329,7 +321,6 @@ def join_belly(tag, body, strip, paw, gap = None):
             seam_name,
             allowance = sa,
             opening = gap if name == "base" else None,
-            title = "the %s side along %s" % (tag, belly_titles[name]),
             *layers
         )
     return [sew(name) for name in names]
@@ -339,11 +330,11 @@ belly_seams_r = join_belly("right", right, belly.right, paws.right)
 
 steps(
     [
-        embroider("an eye in black satin stitch", on = body, at = "eye", thread = "black thread")
+        manual("Embroider an eye in black satin stitch")
         for body in [left, right]
     ]
     + [
-        embroider("half of the nose at the snout tip", on = body, at = "nose_tip", thread = "black thread")
+        manual("Embroider half of the nose at the snout tip")
         for body in [left, right]
     ]
     + ear_l.steps
@@ -362,7 +353,7 @@ steps(
         press("tail_split_right", note = "press open to reduce bulk at the tail edge"),
         sew("tail_around"),
         turn(through = tail_base_l.root),
-        stuff(through = tail_base_l.root, filling = fluff, note = "stuff the white tip firmly, leave the last 2 cm flat"),
+        stuff(through = tail_base_l.root, what = fluff, note = "stuff the white tip firmly, leave the last 2 cm flat"),
         sew("back"),
         sew("tail_join"),
         sew("head_back_left"),
@@ -374,12 +365,10 @@ steps(
     + belly_seams_r
     + [
         turn(through = "belly_base_left"),
-        stuff(through = "belly_base_left", filling = fluff, note = "snout and head firmly first, then pack the sitting base evenly"),
+        stuff(through = "belly_base_left", what = fluff, note = "snout and head firmly first, then pack the sitting base evenly"),
         close("belly_base_left"),
     ]
 )
-
-on_top(forehead.crown_mid)
 
 require("sitting height with upright ears", side.distance("base_front", "crown") + ear_h, equals = height, within = 10 * mm)
 require("flat sitting base length", left.base.length, at_least = 65 * mm)

@@ -1,22 +1,20 @@
 # A round lined basket for toys, with a patch pocket and two handles, turned through a gap in the lining.
 # expect: ok
 # expect: says "2 of 2 requirements met"
-# expect: says "Turn shell_wall + shell_base right side out and put it into lining_wall + lining_base"
+# expect: says "Put shell_wall and lining_wall into each other, right sides together"
 
 load("@blocks/shapes.star", "circle", "rectangle")
 
 design("basket")
 
-across = given("diameter", 20 * cm, source = "user message")
-height = given("height", 18 * cm, source = "user message")
+across = 20 * cm
+height = 18 * cm
 
 canvas = material(
-    "canvas", construction = "woven", usable_width = 145 * cm, mass = 340 * gsm, thickness = 0.6 * mm,
-    shrinkage = (3 * pct, 2 * pct), origin = assumed_from("typical 10 oz canvas"),
+    "canvas", construction = "woven", usable_width = 145 * cm, thickness = 0.6 * mm, assumed = "typical 10 oz canvas",
 )
 cotton = material(
-    "cotton", construction = "woven", usable_width = 110 * cm, mass = 120 * gsm, thickness = 0.25 * mm,
-    shrinkage = (4 * pct, 3 * pct), origin = assumed_from("typical quilting cotton"),
+    "cotton", construction = "woven", usable_width = 110 * cm, thickness = 0.25 * mm, assumed = "typical quilting cotton",
 )
 
 around = 3.14159265 * across
@@ -50,7 +48,6 @@ seam(
     ],
 )
 
-steps(near.steps + far.steps)
 steps([
     work(pocket.top),
     manual("Press the sides and the bottom of the pocket under by 1 cm"),

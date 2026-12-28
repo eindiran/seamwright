@@ -1,7 +1,7 @@
 # A quilted sit pad with rounded corners, bound around the edge, that rolls up and hangs from a loop.
 # expect: ok
 # expect: says "2 of 2 requirements met"
-# expect: says "Bind all layers together in one go: 1454 mm of binding"
+# expect: says "and bind the edge with 1454 mm of binding"
 
 design("sit pad")
 
@@ -12,22 +12,18 @@ round = assumed("corner radius", 5 * cm, reason = "binding goes around a curve w
 canvas = material(
     "cotton canvas",
     construction = "woven",
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
     usable_width = 145 * cm,
-    shrinkage = (3 * pct, 2 * pct),
     color = "#4f6b4a",
-    origin = assumed_from("typical 10 oz cotton canvas"),
+    assumed = "typical 10 oz cotton canvas",
 )
 batting = material(
     "cotton batting",
     construction = "nonwoven",
-    mass = 150 * gsm,
     thickness = 3 * mm,
     usable_width = 114 * cm,
-    shrinkage = (3 * pct, 3 * pct),
     color = "#f2ead8",
-    origin = assumed_from("typical cotton quilt batting"),
+    assumed = "typical cotton quilt batting",
 )
 
 def pad(name, fabric):
@@ -83,7 +79,6 @@ seam(
     allowance = 0 * mm,
     kind = "bound",
     caught = [(loop.start, half_way), (loop.end, half_way), (tie_a.start, low_middle - 15 * mm), (tie_b.start, low_middle + 15 * mm)],
-    title = "the edge",
 )
 
 steps([

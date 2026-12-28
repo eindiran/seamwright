@@ -3,29 +3,28 @@
 //! The expected ratings are for a typical home machine: a free arm that is 330 mm around, 170 mm from
 //! the needle to the pillar, and 8 mm under the lifted foot.
 
-use std::path::Path;
+mod common;
 
-use seamwright_kernel::{check, obstacles};
-use seamwright_lang::evaluate;
-use seamwright_model::{Design, Ease, Machine, Obstacle, Severity};
+use common::{evaluate, example};
+use seamwright_core::{Code, Design, Diagnostic, Severity, check};
+
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+enum Ease {
+    Natural,
+    Difficult,
+    Impossible,
+}
 
 const START: &str = r#"
 load("@blocks/shapes.star", "circle", "rectangle")
 load("@blocks/bag.star", "bag")
 load("@blocks/pocket.star", "patch_pocket")
 def cloth(name, thickness):
-    return material(name, construction = "woven", usable_width = 140 * cm, thickness = thickness, origin = given_by("test"))
+    return material(name, construction = "woven", usable_width = 140 * cm, thickness = thickness)
 canvas = cloth("canvas", 0.5 * mm)
 def raw(edges):
     finish(edges, "raw", allowance = 5 * mm)
 "#;
-
-fn example(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(name);
-    std::fs::read_to_string(path).expect("the example exists")
-}
 
 fn design(source: &str) -> Design {
     let design = evaluate("test.star", source).unwrap_or_else(|e| panic!("{e:?}"));
@@ -37,12 +36,28 @@ fn design(source: &str) -> Design {
     design
 }
 
-/// The rating of one step, which is counted from 1 as in the instructions, with its reasons.
-fn rating(design: &Design, step: usize) -> (Ease, Vec<Obstacle>) {
-    let all = obstacles(design, &Machine::default());
-    let here: Vec<Obstacle> = all.into_iter().filter(|o| o.step + 1 == step).collect();
-    let ease = here.iter().map(|o| o.ease).max().unwrap_or(Ease::Natural);
-    (ease, here)
+/// How one step is rated, which is counted from 1 as in the instructions, and why. Step 0 is the making of the
+/// straps.
+fn rating(design: &Design, step: usize) -> (Ease, Vec<Diagnostic>) {
+    let what = if step == 0 {
+        "strap ".into()
+    } else {
+        format!("step {step}")
+    };
+    let is_it = |d: &Diagnostic| {
+        let rest = d.message.strip_prefix(&what);
+        rest.is_some_and(|rest| step == 0 || !rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let found = check(design).into_iter().filter(is_it);
+    let found: Vec<Diagnostic> = found
+        .filter(|d| matches!(d.code, Code::HardToSew | Code::CannotSew))
+        .collect();
+    let ease = match found.iter().any(|d| d.code == Code::CannotSew) {
+        true => Ease::Impossible,
+        false if found.is_empty() => Ease::Natural,
+        false => Ease::Difficult,
+    };
+    (ease, found)
 }
 
 /// A tube of two rectangles, `around` wide in all and `long` high, with a hem at its upper end. The
@@ -63,7 +78,7 @@ steps([sew("one"), sew("two"), turn(through = a.top), work(rim)])
 
 /// The top with its sleeves set into closed armholes, which is step 8 and 9.
 fn closed_sleeves() -> String {
-    let source = example("top.star");
+    let source = example("top");
     let start = source.find("seam(\"side_right\"").expect("the side seams");
     let end = source[start..].find("require(").expect("what follows them") + start;
     let split = r#"
@@ -113,7 +128,7 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
     };
     let strap = |width: &str, fold: &str, thickness: &str| {
         format!(
-            "{START}\nfelt = cloth(\"felt\", {thickness})\ns = strap(\"s\", fabric = felt, width = {width}, length = 40 * cm, fold = \"{fold}\", ends = \"square\")\nsteps(s.steps)\n"
+            "{START}\nfelt = cloth(\"felt\", {thickness})\ns = strap(\"s\", fabric = felt, width = {width}, length = 40 * cm, fold = \"{fold}\", ends = \"closed\")\np = piece(\"p\", rectangle(\"p\", canvas, 10 * cm, 10 * cm))\nraw(edges(p))\nsteps([manual(\"nothing\")])\n"
         )
     };
     let cases: Vec<(&str, String, usize, Ease, &str)> = vec![
@@ -148,7 +163,7 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
         ),
         (
             "a sleeve that is sewn in flat",
-            example("top.star"),
+            example("top"),
             4,
             Natural,
             "",
@@ -180,13 +195,6 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             4,
             Impossible,
             "ring of 90 mm",
-        ),
-        (
-            "the rim of a glasses case",
-            example("glasses_case.star"),
-            4,
-            Difficult,
-            "ring of",
         ),
         (
             "a round tablecloth with a narrow hem",
@@ -543,43 +551,31 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
         ("a round patch of 8 cm", eye("4 * cm"), 1, Natural, ""),
         (
             "a zip between canvas and lining",
-            example("pencil_case.star"),
+            example("pencil_case"),
             1,
             Natural,
             "",
         ),
         (
             "opening a zip while the work lies flat",
-            example("pencil_case.star"),
+            example("pencil_case"),
             7,
             Natural,
             "",
         ),
         (
             "the side of a canvas case, over the end of its zip",
-            example("pencil_case.star"),
+            example("pencil_case"),
             8,
             Difficult,
             "the folded end of \"closure\"",
         ),
         (
             "the side of the lining, beside the zip",
-            example("pencil_case.star"),
+            example("pencil_case"),
             9,
             Natural,
             "",
-        ),
-        (
-            "opening a zip once the case is closed around it",
-            example("pencil_case.star")
-                .replace("    open_zip(closure),\n", "")
-                .replace(
-                    "    turn(through",
-                    "    open_zip(closure),\n    turn(through",
-                ),
-            9,
-            Difficult,
-            "opened from its wrong side",
         ),
         (
             "a hem over the felled seams of heavy jeans",
@@ -625,35 +621,35 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
         (
             "a strap that is folded in four",
             strap("3 * cm", "in_four", "0.5 * mm"),
-            1,
+            0,
             Natural,
             "",
         ),
         (
             "a tube of 8 mm to turn",
             strap("8 * mm", "tube", "0.3 * mm"),
-            1,
+            0,
             Difficult,
             "right side out",
         ),
         (
             "a tube of 4 mm to turn",
             strap("4 * mm", "tube", "0.3 * mm"),
-            1,
+            0,
             Impossible,
             "right side out",
         ),
         (
             "four straps along one seam",
             straps_in_a_seam("[8, 16, 24, 32]"),
-            5,
+            1,
             Natural,
             "",
         ),
         (
             "four straps in one place",
             straps_in_a_seam("[18.5, 19, 19.5, 20]"),
-            5,
+            1,
             Impossible,
             "mm of fabric",
         ),
@@ -667,7 +663,7 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
         (
             "a strap of thick felt in four",
             strap("4 * cm", "in_four", "3 * mm"),
-            1,
+            0,
             Impossible,
             "12.0 mm",
         ),
@@ -675,7 +671,7 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
     let mut wrong = Vec::new();
     for (name, source, step, expected, says) in &cases {
         let (ease, why) = rating(&design(source), *step);
-        let reasons: Vec<&str> = why.iter().map(|o| o.reason.as_str()).collect();
+        let reasons: Vec<&str> = why.iter().map(|o| o.message.as_str()).collect();
         if ease != *expected || !(says.is_empty() || reasons.iter().any(|r| r.contains(says))) {
             wrong.push(format!(
                 "{name}: {ease:?}, expected {expected:?} ({says}): {reasons:?}"
@@ -807,7 +803,7 @@ steps([sew("g1"), sew("g2"), sew("g3"), sew_on(patch, onto = f, at = (4.25 * cm,
 fn neckband(stretch: &str) -> String {
     format!(
         r#"{START}
-soft = material("soft", construction = "knit", usable_width = 140 * cm, thickness = 0.4 * mm, stretch = {stretch}, origin = given_by("test"))
+soft = material("soft", construction = "knit", usable_width = 140 * cm, thickness = 0.4 * mm, stretch = {stretch})
 half = panel("half", fabric = soft,
     points = {{"a": (-20 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 20 * cm), "tip_r": (5 * cm, 20 * cm), "low": (0 * cm, 15 * cm), "tip_l": (-5 * cm, 20 * cm), "d": (-20 * cm, 20 * cm)}},
     edges = {{"low": line("a", "b"), "right": line("b", "c"), "sr": line("c", "tip_r"), "neck_r": arc("tip_r", "low", radius = -5 * cm), "neck_l": arc("low", "tip_l", radius = -5 * cm), "sl": line("tip_l", "d"), "left": line("d", "a")}})
@@ -825,7 +821,7 @@ steps([sew("shoulder_r"), sew("shoulder_l"), sew("neck")])
 fn belt(thickness: &str) -> String {
     format!(
         r#"{START}
-hide = material("hide", construction = "leather", usable_width = 140 * cm, thickness = {thickness}, origin = given_by("test"))
+hide = material("hide", construction = "leather", usable_width = 140 * cm, thickness = {thickness})
 a, b = [piece(n, rectangle(n, hide, 100 * cm, 4 * cm)) for n in ["a", "b"]]
 seam("edge", layer(a.top, face = "down"), layer(b.top, face = "up"), allowance = 3 * mm)
 raw([a.left, a.right, a.bottom, b.left, b.right, b.bottom])
@@ -842,8 +838,8 @@ cloth_ = cloth("strong", {thickness})
 a, b = [piece(n, rectangle(n, cloth_, 38 * cm, 40 * cm, marks = {{"end": (10 * cm, 38.5 * cm)}})) for n in ["a", "b"]]
 seam("around", [a.left, a.bottom, a.right], [b.right, b.bottom, b.left], allowance = 1 * cm)
 hem([a.top, b.top], depth = 3 * cm, folds = 2)
-handle = strap("handle", fabric = cloth_, width = 3 * cm, length = 40 * cm, fold = "in_four", ends = "square")
-steps(handle.steps + [sew("around"), work([a.top, b.top]), attach(handle.start, to = a, at = "end"), attach(handle.end, to = b, at = "end"), turn(through = a.top)])
+handle = strap("handle", fabric = cloth_, width = 3 * cm, length = 40 * cm, fold = "in_four", ends = "closed")
+steps([sew("around"), work([a.top, b.top]), attach(handle.start, to = a, at = "end"), attach(handle.end, to = b, at = "end"), turn(through = a.top)])
 "#
     )
 }
@@ -854,10 +850,10 @@ fn cushion(thickness: &str, gap_mm: f64) -> String {
     format!(
         r#"{START}
 soft = cloth("soft", {thickness})
-fluff = filling("polyester fiberfill", firmness = "medium")
+fluff = "polyester fiberfill"
 front, back = [piece(n, rectangle(n, soft, 20 * cm, 20 * cm)) for n in ["front", "back"]]
 seam("around", [front.bottom, front.right, front.top, front.left], [back.bottom, back.left, back.top, back.right], allowance = 7 * mm, opening = (0.05, {end}))
-steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = fluff), close("around")])
+steps([sew("around"), turn(through = "around"), stuff(through = "around", what = fluff), close("around")])
 "#
     )
 }
@@ -867,7 +863,7 @@ fn arm_in_a_seam(width: &str, thickness: &str) -> String {
     format!(
         r#"{START}
 soft = cloth("soft", {thickness})
-fluff = filling("polyester fiberfill", firmness = "medium")
+fluff = "polyester fiberfill"
 share = {width} / (20 * cm)
 arm_a, arm_b = [piece(n, rectangle(n, soft, {width}, 10 * cm)) for n in ["arm_a", "arm_b"]]
 front, back = [piece(n, rectangle(n, soft, 20 * cm, 20 * cm)) for n in ["front", "back"]]
@@ -876,8 +872,8 @@ seam("low", front.right.part(0, 0.4), back.left.part(0.6, 1), allowance = 7 * mm
 seam("shoulder", front.right.part(0.4, 0.4 + share), layer(arm_a.top, face = "down"), layer(arm_b.top, face = "up"), back.left.part(0.6 - share, 0.6), allowance = 7 * mm)
 seam("high", front.right.part(0.4 + share, 1), back.left.part(0, 0.6 - share), allowance = 7 * mm)
 seam("rest", [front.top, front.left, front.bottom], [back.top, back.right, back.bottom], allowance = 7 * mm, opening = (0.4, 0.57))
-steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, filling = fluff)])
-steps([sew("low"), sew("shoulder"), sew("high"), sew("rest"), turn(through = "rest"), stuff(through = "rest", filling = fluff), close("rest")])
+steps([sew("arm"), turn(through = arm_a.top), stuff(through = arm_a.top, what = fluff)])
+steps([sew("low"), sew("shoulder"), sew("high"), sew("rest"), turn(through = "rest"), stuff(through = "rest", what = fluff), close("rest")])
 "#
     )
 }
@@ -913,8 +909,8 @@ steps([sew_on(eye, onto = face, at = (10 * cm, 10 * cm), edges = around)])
 fn quilt(width: &str, loft: &str) -> String {
     format!(
         r#"{START}
-cotton = material("cotton", construction = "woven", usable_width = 300 * cm, thickness = 0.25 * mm, origin = given_by("test"))
-batting = material("batting", construction = "nonwoven", usable_width = 300 * cm, thickness = {loft}, origin = given_by("test"))
+cotton = material("cotton", construction = "woven", usable_width = 300 * cm, thickness = 0.25 * mm)
+batting = material("batting", construction = "nonwoven", usable_width = 300 * cm, thickness = {loft})
 left, right = [piece(n, rectangle(n, cotton, {width} / 2, {width})) for n in ["left", "right"]]
 middle = piece("middle", rectangle("middle", batting, {width}, {width}))
 back = piece("back", rectangle("back", cotton, {width}, {width}))
@@ -929,7 +925,7 @@ steps([sew("center"), stack([back, middle, left, right]), topstitch("center")])
 fn patch_on_a_cloth(width: &str, thickness: &str) -> String {
     format!(
         r#"{START}
-soft = material("soft", construction = "woven", usable_width = 300 * cm, thickness = {thickness}, origin = given_by("test"))
+soft = material("soft", construction = "woven", usable_width = 300 * cm, thickness = {thickness})
 sheet = piece("sheet", rectangle("sheet", soft, {width}, {width}))
 patch = piece("patch", rectangle("patch", canvas, 20 * cm, 20 * cm))
 around = [patch.left, patch.bottom, patch.right, patch.top]
@@ -970,10 +966,10 @@ fn straps_in_a_seam(places: &str) -> String {
     format!(
         r#"{START}
 a, b = [piece(n, rectangle(n, canvas, 40 * cm, 20 * cm)) for n in ["a", "b"]]
-straps = [strap("s" + str(i), fabric = canvas, width = 4 * mm, length = 20 * cm, ends = ("open", "square")) for i in range(4)]
+straps = [strap("s" + str(i), fabric = canvas, width = 4 * mm, length = 20 * cm, ends = ("open", "closed")) for i in range(4)]
 seam("top", a.top, b.top, allowance = 1 * cm, caught = [(s.start, x * cm) for s, x in zip(straps, {places})])
 raw([a.bottom, a.left, a.right, b.bottom, b.left, b.right])
-steps([step for s in straps for step in s.steps] + [sew("top")])
+steps([sew("top")])
 "#
     )
 }
@@ -981,7 +977,7 @@ steps([step for s in straps for step in s.steps] + [sew("top")])
 fn quilted() -> String {
     format!(
         r#"{START}
-batting = material("batting", construction = "nonwoven", usable_width = 140 * cm, thickness = 4 * mm, origin = given_by("test"))
+batting = material("batting", construction = "nonwoven", usable_width = 140 * cm, thickness = 4 * mm)
 layers = [piece(n, rectangle(n, m, 20 * cm, 20 * cm)) for n, m in [("back", canvas), ("one", batting), ("two", batting), ("front", canvas)]]
 one, two, top = [layer(p.right, face = "up") for p in layers[1:]]
 seam("side", layers[0].left, one, two, top, allowance = 1 * cm)
@@ -1016,24 +1012,6 @@ steps(block("a", patch_pocket, fabric = canvas, onto = front, at = (12 * cm, 10 
     )
 }
 
-/// Without a free arm, a wide tube is as easy to hem, and a sleeve is not.
-#[test]
-fn a_flat_bed_differs_in_what_goes_over_the_arm() {
-    let flat_bed = Machine {
-        arm_around: 0.0,
-        ..Machine::default()
-    };
-    for (around, home, table) in [("90 * cm", 0, 0), ("36 * cm", 0, 1), ("22 * cm", 1, 1)] {
-        let design = design(&tube(around, "50 * cm", "2 * cm"));
-        assert_eq!(
-            obstacles(&design, &Machine::default()).len(),
-            home,
-            "{around}"
-        );
-        assert_eq!(obstacles(&design, &flat_bed).len(), table, "{around}");
-    }
-}
-
 /// Every tube has to be open for work to lie flat, so another way names what closed each of them.
 #[test]
 fn what_is_suggested_instead_opens_every_tube() {
@@ -1044,7 +1022,7 @@ fn what_is_suggested_instead_opens_every_tube() {
     for (source, step, seams) in cases {
         let (ease, why) = rating(&design(&source), step);
         assert_eq!(ease, Ease::Difficult);
-        let instead = why[0].instead.as_ref().expect("another way");
+        let instead = why[0].help.as_ref().expect("another way");
         assert!(seams.iter().all(|s| instead.contains(s)), "{instead}");
     }
     // A cuff that is folded double can be sewn on flat, and its ends after it.
@@ -1058,10 +1036,10 @@ raw(sleeve.top)
 steps([sew("wrist"), sew("under"), sew("ends"), turn(through = sleeve.top)])
 "#;
     let flat = design(&format!("{START}{folded}"));
-    assert_eq!(obstacles(&flat, &Machine::default()), []);
+    assert_eq!(check(&flat), []);
     // The base of a tube lies flat in no order.
     let (_, why) = rating(&design(&round_base("4.5 * cm")), 2);
-    let instead = why[0].instead.as_ref().expect("another way");
+    let instead = why[0].help.as_ref().expect("another way");
     assert!(instead.starts_with("clip the allowance"), "{instead}");
 }
 
@@ -1071,7 +1049,7 @@ fn a_hand_has_to_reach_the_far_end_of_long_work() {
     let of = |fabric: &str, long: &str, gap: &str| {
         let design = design(&format!(
             r#"{START}
-plain = material("plain", construction = "woven", usable_width = 300 * cm, origin = given_by("test"))
+plain = material("plain", construction = "woven", usable_width = 300 * cm)
 shape = rectangle("shape", {fabric}, 20 * cm, {long})
 a, b = piece("a", shape), piece("b", shape, mirrored = True)
 def around(p):
@@ -1086,7 +1064,7 @@ steps([sew("around"), turn(through = "around"), close("around")])
     let turned = |long: &str, gap: &str| of("canvas", long, gap);
     let (ease, why) = turned("190 * cm", "60 * mm");
     assert_eq!(ease, Ease::Difficult);
-    assert!(why[0].reason.contains("no hand reaches in"), "{why:?}");
+    assert!(why[0].message.contains("no hand reaches in"), "{why:?}");
     assert_eq!(turned("190 * cm", "100 * mm").0, Ease::Natural);
     assert_eq!(turned("30 * cm", "60 * mm").0, Ease::Natural);
     // The thickness does not have to be known, and the advice is enough at once.
@@ -1097,7 +1075,7 @@ steps([sew("around"), turn(through = "around"), close("around")])
     ] {
         let (ease, why) = of(fabric, "190 * cm", gap);
         assert_eq!(ease, Ease::Difficult, "{fabric}, {gap}");
-        let instead = why[0].instead.as_ref().expect("another way");
+        let instead = why[0].help.as_ref().expect("another way");
         assert!(
             instead.contains("80 to 150 mm"),
             "{fabric}, {gap}: {instead}"
@@ -1134,17 +1112,18 @@ a, b = piece("a", shape), piece("b", shape, mirrored = True)
 def around(p):
     return [p.bottom, p.right, p.top, p.left]
 seam("around", around(a), around(b), allowance = 5 * mm, opening = (2 * pct, 0.02 + {gap} / (160 * cm)))
-steps([sew("around"), turn(through = "around"), insert_pad("pad", through = "around"{size}), close("around")])
+steps([sew("around"), turn(through = "around"), stuff(through = "around"{size}, what = "pad"), close("around")])
 "#
         ));
         rating(&design, 3)
     };
-    assert_eq!(filled("26 * cm", "").0, Ease::Natural);
-    let (ease, why) = filled("14 * cm", "");
+    let whole = ", size = (40 * cm, 40 * cm)";
+    assert_eq!(filled("26 * cm", whole).0, Ease::Natural);
+    let (ease, why) = filled("14 * cm", whole);
     assert_eq!(ease, Ease::Difficult);
-    let instead = why[0].instead.as_ref().expect("another way");
+    let instead = why[0].help.as_ref().expect("another way");
     assert!(instead.contains("leave 240 mm open"), "{instead}");
-    assert_eq!(filled("8 * cm", "").0, Ease::Impossible);
+    assert_eq!(filled("8 * cm", whole).0, Ease::Impossible);
     assert_eq!(
         filled("14 * cm", ", size = (20 * cm, 30 * cm)").0,
         Ease::Natural
@@ -1162,16 +1141,16 @@ base = panel("base", fabric = canvas, marks = {{"m": (20 * cm, 20 * cm)}},
     edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
 p = piece("p", base)
 finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 5 * mm)
-tie = strap("tie", fabric = canvas, width = 2 * cm, length = 30 * cm, ends = ("{ends}", "square"))
+tie = strap("tie", fabric = canvas, width = 2 * cm, length = 30 * cm, ends = ("{ends}", "closed"))
 {finish}
-steps(tie.steps + [attach(tie.start, to = p, at = "m")])
+steps([attach(tie.start, to = p, at = "m")])
 "#
         ));
         rating(&design, design.steps.len())
     };
     let (open, shut) = (
         attached("open", "finish(tie.start, \"raw\", allowance = 0 * mm)"),
-        attached("square", ""),
+        attached("closed", ""),
     );
     assert_ne!(open.0, Ease::Impossible);
     assert!(shut.0 > open.0, "{open:?} {shut:?}");

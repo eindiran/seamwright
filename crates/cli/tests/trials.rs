@@ -14,6 +14,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use common::{designs, each, plain, seamwright};
@@ -70,11 +71,13 @@ fn compare(design: &Path) -> Vec<String> {
     };
     let printed = text(seamwright(&["check", plain(design)]).stdout);
     let field = |finding: &Value, name: &str| finding[name].as_str().unwrap_or_default().to_owned();
-    let found: Vec<[String; 3]> = report["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|f| ["severity", "code", "message"].map(|name| field(f, name)))
+    let listed = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let designs = listed(&report["designs"]);
+    let findings = designs.iter().flat_map(|d| listed(&d["findings"]));
+    // A note is no blame.
+    let found: BTreeSet<[String; 3]> = findings
+        .map(|f| ["severity", "code", "message"].map(|name| field(&f, name)))
+        .filter(|[severity, ..]| severity != "note")
         .collect();
 
     let mut wrong = Vec::new();
@@ -126,102 +129,40 @@ fn product(name: &str) -> PathBuf {
     folder.join(format!("{name}.star"))
 }
 
-fn shop(names: &[&str], more: &[&str]) -> String {
-    let files: Vec<PathBuf> = names.iter().map(|name| product(name)).collect();
-    let files = files.iter().map(|file| plain(file));
-    let arguments: Vec<&str> = ["shop"]
-        .into_iter()
-        .chain(files)
-        .chain(more.iter().copied())
-        .collect();
-    let out = seamwright(&arguments);
-    assert!(out.status.success(), "{}", text(out.stderr));
-    text(out.stdout)
-}
-
-/// Three designs share their fabrics from one file, and the arched one is made twice.
-#[test]
-fn the_covers_of_one_bed_are_bought_together() {
-    let said = shop(
-        &["guard_rail_cover", "back_rail_cover", "arched_rail_cover"],
-        &[],
-    );
-    for part in [
-        "3. 2 x arched rail cover\n",
-        // 108 cm for the guard, twice 91 cm beside the support at the back, and 95 cm for each arch.
-        "19 mm wide: 480 cm, cut into 108 cm + 91 cm + 91 cm + 95 cm + 95 cm\n",
-        "arched rail cover, padding_inside: cut 4 from cotton batting, 2 for each",
-        // The two straight covers have pieces of one name and of different sizes.
-        "guard rail cover, outer: cut 1 from quilting cotton (240 mm across the grain, 1119 mm along it)",
-        "back rail cover, outer: cut 1 from quilting cotton (245 mm across the grain, 1926 mm along it)",
-    ] {
-        assert!(said.contains(part), "{part}: {said}");
-    }
-}
-
-#[test]
-fn a_kit_keeps_its_sizes_and_shapes_apart() {
-    let said = shop(
-        &["camp_cushion", "stuff_sack", "sit_pad"],
-        &["--sizes", "S,L"],
-    );
-    for part in [
-        "2. stuff sack, size S\n  3. stuff sack, size L. Not counted: size M\n",
-        "nylon cord, 3 mm thick: 164 cm, cut into 69 cm + 95 cm\n",
-        "2 x cord lock for a 3 mm cord\n",
-        "stuff sack S, base: cut 1 from ripstop nylon (160 mm across the grain, 160 mm along it)",
-        "stuff sack L, base: cut 1 from ripstop nylon (240 mm across the grain, 240 mm along it)",
-        // The cushion and the sit pad are of the same canvas, and share its length.
-        "cotton canvas: 75 cm of fabric that is 145 cm wide",
-    ] {
-        assert!(said.contains(part), "{part}: {said}");
-    }
-}
-
-/// Sixteen pieces of one outline, in three fabrics and half of them turned over, need one printed pattern.
+/// Sixteen pieces of one outline, in three fabrics and half of them turned over, need one printed pattern. A
+/// cutting service needs a file for each fabric and each way up.
 #[test]
 fn a_pair_of_mitts_has_one_printed_outline() {
     let folder = tempfile::tempdir().expect("a directory");
     let mitts = product("quilted_mitts");
-    let to = plain(folder.path());
-    let out = seamwright(&["export", plain(&mitts), "-o", to, "--dxf", "parts"]);
+    let out = seamwright(&["export", plain(&mitts), "-o", plain(folder.path())]);
     assert!(out.status.success(), "{}", text(out.stderr));
-    let pdf = lopdf::Document::load(folder.path().join("mitts-a4.pdf")).expect("a PDF");
+    let pdf = lopdf::Document::load(folder.path().join("mitts.pdf")).expect("a PDF");
     let pages: Vec<u32> = pdf.get_pages().into_keys().collect();
     let words = pdf.extract_text(&pages).expect("the text of the pages");
-    assert!(words.contains("mitt A1: column 1"), "{words}");
-    for same in ["mitt_lining A1", "mitt_batting A1"] {
-        assert!(!words.contains(same), "{same}: {words}");
-    }
+    let words = words.replace('\n', "");
+    let names = words.matches("mitt + mitt_batting + mitt_lining").count();
+    // One on the first page, and one where it is printed.
+    assert_eq!(names, 2, "{words}");
 
-    // A cutting service needs a file for each fabric and each way up, named after what is in it.
-    let list = folder.path().join("mitts-parts/parts.csv");
-    let list = std::fs::read_to_string(list).expect("the list");
-    let row = |line: &str| -> [String; 2] {
-        let fields: Vec<&str> = line.split(',').map(|f| f.trim_matches('"')).collect();
-        [fields[0], fields[6]].map(str::to_owned)
-    };
-    let rows: Vec<[String; 2]> = list.lines().skip(1).map(row).collect();
-    let pads = "left_pad_back_1 left_pad_back_2 right_pad_palm_1 right_pad_palm_2";
-    let turned = "right_pad_back_1 right_pad_back_2 left_pad_palm_1 left_pad_palm_2";
-    for (file, pieces) in [
-        ("mitt-canvas-cut-2", "left_back right_palm"),
-        ("mitt-turned-over-canvas-cut-2", "right_back left_palm"),
-        ("grip-canvas-cut-2", "left_grip right_grip"),
-        (
-            "mitt-lining-cotton-cut-2",
-            "right_lining_back left_lining_palm",
-        ),
-        (
-            "mitt-lining-turned-over-cotton-cut-2",
-            "left_lining_back right_lining_palm",
-        ),
-        ("left-loop-right-loop-canvas-cut-2", "left_loop right_loop"),
-        ("mitt-batting-cotton-batting-cut-4", pads),
-        ("mitt-batting-turned-over-cotton-batting-cut-4", turned),
-    ] {
-        let wanted = [format!("mitts-{file}.dxf"), pieces.to_owned()];
-        assert!(rows.contains(&wanted), "{wanted:?}: {list}");
-    }
-    assert_eq!(rows.len(), 8, "{list}");
+    let files = std::fs::read_dir(folder.path().join("mitts-dxf")).expect("the parts");
+    let files: BTreeSet<String> = files
+        .map(|f| {
+            f.expect("a file")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let wanted = [
+        "grip-canvas-cut-2.dxf",
+        "left-loop-right-loop-canvas-cut-2.dxf",
+        "mitt-batting-cotton-batting-cut-4.dxf",
+        "mitt-batting-turned-over-cotton-batting-cut-4.dxf",
+        "mitt-canvas-cut-2.dxf",
+        "mitt-lining-cotton-cut-2.dxf",
+        "mitt-lining-turned-over-cotton-cut-2.dxf",
+        "mitt-turned-over-canvas-cut-2.dxf",
+    ];
+    assert_eq!(files, wanted.map(str::to_owned).into());
 }

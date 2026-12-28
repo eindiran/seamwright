@@ -1,6 +1,6 @@
 # Batting that the seam holds against the wrong side of the front.
 # expect: ok
-# expect: says "stack from the bottom pad, then front (right side up), then back (right side down)"
+# expect: says "from the bottom pad all around (right side up), front all around (right side up), back all around (right side down)"
 
 load("@blocks/shapes.star", "rectangle")
 load("parts/cloth.star", "backward", "batting", "canvas", "onward", "two_sides")

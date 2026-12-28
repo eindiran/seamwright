@@ -1,16 +1,16 @@
 # A padded cover for the long top rail at the back of the bed. It has two notches for the support behind the rail.
 # expect: ok
 # expect: says "5 of 5 requirements met"
-# expect: says "outer: cut 1 from quilting cotton (245 mm across the grain, 1926 mm along it)"
+# expect: says "lining + outer: 2 of quilting cotton, 245 x 1926 mm, lining with the pattern turned over"
 
 load("parts/rail.star", "fabrics", "padding", "straight_cover")
 
-design("back rail cover", for_age = 2, in_bed = True)
+design("back rail cover")
 
-clear = given("back top rail between the posts", 1917.7 * mm, source = "label on a drawing, 75.5 in")
-high = measured("back top rail, height", 58.4 * mm, source = "photo, good to 5 mm")
-deep = measured("back top rail, thickness", 17.8 * mm, source = "photo, 0.6 to 0.8 in")
-support = measured("support behind the rail, width", 38.1 * mm, source = "photo, good to 5 mm")
+clear = 1917.7 * mm
+high = 58.4 * mm
+deep = 17.8 * mm
+support = 38.1 * mm
 play = assumed("play between the posts", 12 * mm, reason = "6 mm at each end, to get the cover on")
 thick = padding()
 

@@ -2,17 +2,16 @@
 # closes below the rail with hook and loop on the outside of the bed. Both ends take the same cover.
 # expect: ok
 # expect: says "4 of 4 requirements met"
-# expect: says "padding_inside: cut 4 from cotton batting, 2 for each"
-# expect: says "Sew both, each like this"
+# expect: says "padding_inside: 2 of cotton batting, 966 x 203 mm"
 
 load("parts/rail.star", "corner", "fabrics", "padding")
 
-design("arched rail cover", make = 2, for_age = 2, in_bed = True)
+design("arched rail cover")
 
-clear = given("arched rail between the posts", 977.9 * mm, source = "label on a drawing, 38.5 in")
-at_posts = measured("arched rail, height at the posts", 61 * mm, source = "photo, good to 5 mm")
-in_middle = measured("arched rail, height in the middle", 107.9 * mm, source = "photo, good to 5 mm")
-deep = measured("arched rail, thickness", 15.2 * mm, source = "photo, 0.5 to 0.6 in")
+clear = 977.9 * mm
+at_posts = 61 * mm
+in_middle = 107.9 * mm
+deep = 15.2 * mm
 play = assumed("play between the posts", 12 * mm, reason = "6 mm at each end, to get the cover on")
 thick = padding()
 
@@ -69,8 +68,8 @@ pads_in = [piece("padding_inside_1", pad_in), piece("padding_inside_2", pad_in)]
 for p in pads_out + pads_in:
     finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
 
-seam("arch", inside.top, outside.top, allowance = sa, title = "the arch of the cover")
-seam("lining_arch", lining_in.top, lining_out.top, allowance = sa, title = "the arch of the lining")
+seam("arch", inside.top, outside.top, allowance = sa)
+seam("lining_arch", lining_in.top, lining_out.top, allowance = sa)
 
 # Around the open work: the flap, one end, the outside's lower edge, the other end.
 total = total_length([inside.bottom, inside.right, outside.left, outside.bottom, outside.right, inside.left])
@@ -81,7 +80,6 @@ seam(
     [lining_in.bottom, lining_in.left, lining_out.right, lining_out.bottom, lining_out.left, lining_in.right],
     allowance = sa,
     opening = (start / total, (start + 20 * cm) / total),
-    title = "all around the cover",
 )
 
 hook = strap("hook tape", bought = "hook tape, sew-on, 19 mm (3/4 in)", width = hook_wide, length = long - 20 * mm)

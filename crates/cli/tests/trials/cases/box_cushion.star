@@ -1,6 +1,6 @@
 # Two squares, a strip around them in four parts, and a zip in the back one.
 # expect: ok
-# expect: says "strip: cut 3 from canvas (440 mm across the grain, 80 mm along it)"
+# expect: says "strip: 3 of canvas, 440 x 80 mm"
 
 load("@blocks/shapes.star", "rectangle")
 load("parts/cloth.star", "canvas")
@@ -21,4 +21,4 @@ seam("corner_3", [low.right, high.right], left.left, allowance = 10 * mm)
 seam("corner_4", left.right, front.left, allowance = 10 * mm)
 seam("upper", [front.top, left.top, high.top, right.top], [top.bottom, top.left, top.top, top.right], allowance = 10 * mm)
 seam("lower", [front.bottom, right.bottom, low.bottom, left.bottom], [bottom.bottom, bottom.left, bottom.top, bottom.right], allowance = 10 * mm)
-steps([sew("zip"), insert_zip("zip")] + [sew("corner_%d" % i) for i in range(1, 5)] + [sew("upper"), sew("lower"), turn(through = "zip"), insert_pad("foam 42 x 42 x 6 cm", through = "zip")])
+steps([sew("zip"), insert_zip("zip")] + [sew("corner_%d" % i) for i in range(1, 5)] + [sew("upper"), sew("lower"), turn(through = "zip"), stuff(through = "zip", what = "foam 42 x 42 x 6 cm")])
