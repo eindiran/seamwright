@@ -38,7 +38,7 @@ use crate::seams::{self, Written};
 /// Toys are for children up to this age. A larger number is most often one of months.
 const OLDEST_CHILD_YEARS: f64 = 14.0;
 
-type Pair<'v> = (Value<'v>, Value<'v>);
+pub(crate) type Pair<'v> = (Value<'v>, Value<'v>);
 
 /// Changes the design under construction, with the position of the call being evaluated.
 pub(crate) fn edit<T>(

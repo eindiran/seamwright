@@ -1486,3 +1486,24 @@ fn the_sizes_of_a_kit_are_added_up() {
         "{unknown}"
     );
 }
+
+/// Fiber is bought by weight. What else a toy is filled with weighs something else.
+#[test]
+fn only_fiber_has_a_weight() {
+    let toy = |filling: &str| {
+        check_rectangles(&format!(
+            r#"
+a, b = rectangle("a", 20 * cm, 20 * cm), rectangle("b", 20 * cm, 20 * cm)
+seam("around", [a.bottom, a.right, a.top, a.left], [b.bottom, b.left, b.top, b.right], allowance = 5 * mm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = filling("{filling}")), close("around")])
+"#
+        ))
+    };
+    assert!(toy("wool").contains("at 25 g per liter"));
+    let rice = toy("rice");
+    assert!(
+        rice.contains("rice: about ") && rice.contains(" liters. A rough guess"),
+        "{rice}"
+    );
+    assert!(!rice.contains(" g for ") && !rice.contains(" g."), "{rice}");
+}

@@ -928,3 +928,20 @@ steps([attach(hook, to = body, at = "closing")])
         Code::TrimPlace,
     );
 }
+
+/// Nothing holds a pad in a front that has no back yet.
+#[test]
+fn a_pad_goes_into_a_cover_that_is_sewn_up() {
+    let cushion = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+plain([front.top, back.top])
+seam("around", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm)
+steps([sew("around"), turn(through = front.top), insert_pad("pad", through = front.top)])
+"#;
+    mistake(
+        cushion,
+        r#"sew("around"), turn(through = front.top), insert_pad("pad", through = front.top)"#,
+        r#"insert_pad("pad", through = front.top), sew("around"), turn(through = front.top)"#,
+        Code::Stuffing,
+    );
+}

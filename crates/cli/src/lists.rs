@@ -75,7 +75,7 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
 }
 
 /// What a step stuffs in, as a weight in grams and a volume in liters.
-pub(crate) fn stuffing(design: &Design, step: usize) -> Option<(&str, f64, f64)> {
+pub(crate) fn stuffing(design: &Design, step: usize) -> Option<(&str, Option<f64>, f64)> {
     let Operation::Stuff {
         filling,
         volume_mm3,
@@ -87,7 +87,7 @@ pub(crate) fn stuffing(design: &Design, step: usize) -> Option<(&str, f64, f64)>
     let liters = volume_mm3.or_else(|| stuffed_volume_mm3(design, step))? / 1e6;
     Some((
         filling,
-        design.fillings[filling].grams_per_liter * liters,
+        design.fillings[filling].grams_per_liter.map(|g| g * liters),
         liters,
     ))
 }

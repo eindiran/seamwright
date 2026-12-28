@@ -361,9 +361,7 @@ impl<'a> Work<'a> {
             },
             Operation::Thread { trim, through } => self.thread(trim, through),
             Operation::Stuff { through, .. } => self.stuff(through),
-            Operation::InsertPad { through, .. } => {
-                self.fill(through, "filled").err().unwrap_or_default()
-            }
+            Operation::InsertPad { through, .. } => self.insert_pad(through),
             _ => Vec::new(),
         }
     }
@@ -778,7 +776,7 @@ impl<'a> Work<'a> {
     }
 
     /// The pieces that make one form with this one, which is turned and stuffed as one.
-    fn form_of(&self, piece: &'a str) -> BTreeSet<&'a str> {
+    pub fn form_of(&self, piece: &'a str) -> BTreeSet<&'a str> {
         let seams = self
             .sewn
             .iter()
@@ -1338,6 +1336,24 @@ impl<'a> Work<'a> {
             }
             Err(found) => found,
         }
+    }
+
+    fn insert_pad(&self, through: &'a Target) -> Vec<Diagnostic> {
+        let work = match self.fill(through, "filled") {
+            Ok(work) => work,
+            Err(found) => return found,
+        };
+        if !self.closed_forms(&work).is_empty() {
+            return Vec::new();
+        }
+        let message = format!(
+            "{} is still flat, and nothing holds the pad in it",
+            work.join(" + ")
+        );
+        vec![
+            Diagnostic::error(Code::Stuffing, message)
+                .with_help("sew the cover up first, but for the way in, and turn() it"),
+        ]
     }
 
     /// The pieces that something is put into, or why it cannot be.

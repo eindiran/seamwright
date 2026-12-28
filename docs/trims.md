@@ -136,10 +136,11 @@ fluff = filling("polyester fiberfill", firmness = "medium")      # or soft, firm
 steps([..., turn(through = "side"), stuff(through = "side", filling = fluff), close("side")])
 ```
 
-The weight on the shopping list comes from a rough volume, which is guessed from the area of the
-pieces around it. Give the volume when it is known, and for work with a lining, whose pieces count
+The shopping list has a rough volume, which is guessed from the area of the pieces around it, and the
+weight of fiber, but not of anything else, such as rice. Give the volume when it is known, and for work with a lining, whose pieces count
 twice: `stuff(..., volume = width * height * depth)`. A step for a cushion pad or a piece of foam, which
-also goes on the shopping list: `insert_pad("cushion pad 40 x 40 cm", through = "side")`.
+also goes on the shopping list: `insert_pad("cushion pad 40 x 40 cm", through = "side", size = (40 * cm, 40 * cm))`.
+Without `size`, the gap is compared with the cover.
 
 A limb is sewn, turned, and stuffed through its open end. Then a seam of the body catches it between
 two layers, or it is sewn onto the finished body by hand:

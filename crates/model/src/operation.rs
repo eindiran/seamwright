@@ -128,6 +128,9 @@ pub enum Operation {
     InsertPad {
         what: String,
         through: Target,
+        /// Its width and height, when the author gave them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size_mm: Option<[f64; 2]>,
     },
     /// Embroider something by hand, or with the machine, at a place on a piece's panel.
     Embroider {

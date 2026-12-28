@@ -30,7 +30,8 @@ struct Needs {
     strips: Named<Vec<f64>>,
     zips: Named<usize>,
     /// Grams, liters, and grams for each liter.
-    fillings: BTreeMap<String, (f64, f64, f64)>,
+    /// Grams, liters, and grams in a liter. Only liters of what is no fiber.
+    fillings: BTreeMap<String, (f64, f64, Option<f64>)>,
     is_guess: bool,
     binding_mm: f64,
     threads: BTreeSet<String>,
@@ -119,7 +120,7 @@ impl Needs {
         for step in 0..design.steps.len() {
             if let Some((name, grams, liters)) = stuffing(design, step) {
                 let sum = self.fillings.entry(name.to_owned()).or_default();
-                sum.0 += times * grams;
+                sum.0 += times * grams.unwrap_or_default();
                 sum.1 += times * liters;
                 sum.2 = design.fillings[name].grams_per_liter;
             }
@@ -165,11 +166,16 @@ impl Needs {
             } else {
                 ""
             };
-            out.push(format!(
-                "{name}: about {} g for {} liters, at {density:.0} g per liter{guess}",
-                about(grams),
-                about(liters),
-            ));
+            let liters = about(liters);
+            out.push(match density {
+                Some(density) => format!(
+                    "{name}: about {} g for {liters} liters, at {density:.0} g per liter{guess}",
+                    about(grams)
+                ),
+                None => format!(
+                    "{name}: about {liters} liters{guess}. Its weight depends on what it is"
+                ),
+            });
         }
         if self.binding_mm > 0.0 {
             out.push(format!(

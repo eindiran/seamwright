@@ -1114,3 +1114,32 @@ steps([sew("around"), turn(through = a.right), close("around")])
     let help = found[0].help.as_deref().unwrap_or_default();
     assert!(help.contains("through = \"around\""), "{found:?}");
 }
+
+/// A pad of 40 cm in a cover that is as large. A gap of a third of it is a squeeze, and a hand's width is not
+/// enough.
+#[test]
+fn a_pad_needs_a_way_in() {
+    let filled = |gap: &str, size: &str| {
+        let design = design(&format!(
+            r#"{START}
+shape = rectangle("shape", canvas, 40 * cm, 40 * cm)
+a, b = piece("a", shape), piece("b", shape, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(a), around(b), allowance = 5 * mm, opening = (2 * pct, 0.02 + {gap} / (160 * cm)))
+steps([sew("around"), turn(through = "around"), insert_pad("pad", through = "around"{size}), close("around")])
+"#
+        ));
+        rating(&design, 3)
+    };
+    assert_eq!(filled("26 * cm", "").0, Ease::Natural);
+    let (ease, why) = filled("14 * cm", "");
+    assert_eq!(ease, Ease::Difficult);
+    let instead = why[0].instead.as_ref().expect("another way");
+    assert!(instead.contains("leave 240 mm open"), "{instead}");
+    assert_eq!(filled("8 * cm", "").0, Ease::Impossible);
+    assert_eq!(
+        filled("14 * cm", ", size = (20 * cm, 30 * cm)").0,
+        Ease::Natural
+    );
+}

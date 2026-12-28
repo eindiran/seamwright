@@ -51,6 +51,15 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
     out
 }
 
+/// The longer and the shorter side of the box around a piece, without its allowance.
+fn extent(design: &Design, piece: &str) -> Option<(f64, f64)> {
+    let line = sewing_line(design.panel_of(piece)?);
+    let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
+    let bounds = bounds.reduce(|a, b| a.union(b))?;
+    let (width, height) = (bounds.width(), bounds.height());
+    Some((width.max(height), width.min(height)))
+}
+
 /// The fingers of a hand fit through this, and it is told to leave so much for one.
 const HAND_MM: f64 = 75.0;
 const HAND: &str = "80 to 150 mm";
@@ -209,6 +218,9 @@ impl<'a> Handling<'a, '_> {
             } => self.topstitch(seam),
             Operation::Turn { through } => self.turn(through).into_iter().collect(),
             Operation::Stuff { through, .. } => self.stuff(through).into_iter().collect(),
+            Operation::InsertPad {
+                through, size_mm, ..
+            } => self.pad(through, *size_mm).into_iter().collect(),
             Operation::SewOn {
                 piece,
                 onto,
@@ -323,13 +335,8 @@ impl<'a> Handling<'a, '_> {
         const FAR_MM: f64 = 400.0;
         /// A narrower tube is turned with a tool anyway.
         const WIDE_MM: f64 = 100.0;
-        let sizes = self.work.joined_to(piece).into_iter().filter_map(|name| {
-            let line = sewing_line(self.design.panel_of(name)?);
-            let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
-            let bounds = bounds.reduce(|a, b| a.union(b))?;
-            let (width, height) = (bounds.width(), bounds.height());
-            Some((width.max(height), width.min(height)))
-        });
+        let joined = self.work.joined_to(piece).into_iter();
+        let sizes = joined.filter_map(|name| extent(self.design, name));
         let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
         (long >= FAR_MM && wide >= WIDE_MM).then_some(long)
     }
@@ -364,6 +371,37 @@ impl<'a> Handling<'a, '_> {
             most = most.max(across((fabric + filled, long)));
         }
         Some((4.0 * most / PI).sqrt())
+    }
+
+    /// A pad is folded in half and pushed in. Without its size, it is as large as its cover.
+    fn pad(&self, through: &'a Target, size: Option<[f64; 2]>) -> Option<Found> {
+        /// Shares of the shorter side of the pad. A foam pad gives way less than a soft one.
+        const EASY: f64 = 0.6;
+        const LEAST: f64 = 0.25;
+        let (way, _) = self.work.way(through)?;
+        let short = if let Some([a, b]) = size {
+            a.min(b)
+        } else {
+            let form = self.work.form_of(way.piece).into_iter();
+            let sides = form.filter_map(|p| extent(self.design, p));
+            sides.map(|(a, b)| a.min(b)).fold(0.0, f64::max)
+        };
+        let gap = way.gap_mm;
+        let ease = match gap / short.max(1.0) {
+            share if share < LEAST => Ease::Impossible,
+            share if share < EASY => Ease::Difficult,
+            _ => return None,
+        };
+        let known = if size.is_some() { "" } else { " about" };
+        let reason = format!(
+            "a pad{known} {short:.0} mm wide goes through {gap:.0} mm at {}",
+            way.place
+        );
+        let instead = format!(
+            "leave {:.0} mm open, or close the cover with a zip or an overlap",
+            (EASY * short / 10.0).ceil() * 10.0
+        );
+        Some((ease, reason, Some(instead)))
     }
 
     fn stuff(&self, through: &'a Target) -> Option<Found> {

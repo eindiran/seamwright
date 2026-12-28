@@ -122,7 +122,8 @@ fn has_small_parts(what: &str, is_length: bool) -> bool {
 }
 
 /// Whether stuffing is of small pieces. "sand-colored fiberfill" is not.
-fn is_grainy(what: &str) -> bool {
+#[must_use]
+pub fn is_grainy(what: &str) -> bool {
     let words = words(what);
     let grains = words.iter().enumerate().any(|(i, word)| {
         let is_color = words

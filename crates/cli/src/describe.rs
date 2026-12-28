@@ -584,8 +584,12 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
             format!("{cut}Pull {trim} through the hem of {name}{gathers}")
         }
         Operation::Stuff { through, .. } => {
-            let how_much = stuffing(design, i).map_or(String::new(), |(name, grams, _)| {
-                format!(" with {name}, about {} g", about(grams))
+            let how_much = stuffing(design, i).map_or(String::new(), |(name, grams, liters)| {
+                let much = grams.map_or_else(
+                    || format!("{} liters", about(liters)),
+                    |grams| format!("{} g", about(grams)),
+                );
+                format!(" with {name}, about {much}")
             });
             format!(
                 "Stuff {} through {}{how_much}",
@@ -593,7 +597,7 @@ fn trim_step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> O
                 target(design, letters, through)
             )
         }
-        Operation::InsertPad { what, through } => format!(
+        Operation::InsertPad { what, through, .. } => format!(
             "Push the {what} into {} through {}",
             work(design, i),
             target(design, letters, through)
