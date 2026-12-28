@@ -1,0 +1,2 @@
+# Git for Windows would change the line endings, which the tests compare.
+* text=auto eol=lf
