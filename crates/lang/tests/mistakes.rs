@@ -877,3 +877,25 @@ steps([sew("ridge")])
 "#;
     assert_eq!(found(source), []);
 }
+
+/// Tape along a line keeps out of the seam, and is as long as its line.
+#[test]
+fn tape_that_does_not_fit_its_line() {
+    let cover = r#"
+shape = panel("shape", fabric = canvas,
+    points = {"a": (0 * mm, 0 * mm), "b": (20 * cm, 0 * mm), "c": (20 * cm, 40 * cm), "d": (0 * mm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    marks = {"closing": [(12 * mm, 2 * cm), (12 * mm, 38 * cm)]})
+body = piece("body", shape)
+plain([body.bottom, body.right, body.top, body.left])
+hook = strap("hook", bought = "hook tape", width = 20 * mm, length = 36 * cm)
+steps([attach(hook, to = body, at = "closing")])
+"#;
+    mistake(cover, "12 * mm", "5 * mm", Code::TrimPlace);
+    mistake(
+        cover,
+        "length = 36 * cm",
+        "length = 30 * cm",
+        Code::TrimPlace,
+    );
+}

@@ -165,8 +165,7 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
   `allowance = 0 * mm`. The backing comes first and lies right side down, so its edges run the other
   way: `[back.bottom, back.left, back.top, back.right]` on `[front.bottom, front.right, ...]`
 - `title = "the back, from the tail to the neck"` is what a person calls the seam. The instructions say
-  it instead of the names of the edges
-- Notches are added by themselves, also at the ends of an opening
+  it instead of the names of the edges. Notches are added by themselves
 
 Every edge of every piece needs a seam or a finish:
 

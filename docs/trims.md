@@ -36,7 +36,7 @@ seam("top", front.top, lining.top, allowance = 10 * mm,
 # Stitched onto a mark of a panel
 attach(webbing.start, to = front, at = "strap")
 
-# All of it along a mark that is a line, such as hook and loop tape
+# All of it along a mark that is a line, such as hook and loop tape. The middle of it lies on the line
 hook = strap("hook", bought = "hook tape", width = 20 * mm, length = 84 * cm)
 attach(hook, to = flap_lining, at = "closing")
 
