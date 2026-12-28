@@ -1237,3 +1237,32 @@ steps(loop.steps + [sew("side")])
     );
     assert_eq!(found(&late), [Code::StepOrder]);
 }
+
+/// All that is wrong in the same way is in one message.
+#[test]
+fn a_message_names_every_piece_and_every_seam() {
+    let source = r#"
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm, origin = given_by("test"))
+cotton = material("cotton", construction = "woven", usable_width = 60 * cm, origin = given_by("test"))
+outer = rectangle("outer", canvas, 70 * cm, 70 * cm)
+lining = rectangle("lining", cotton, 70 * cm, 70 * cm)
+a, b, c, d = piece("a", outer), piece("b", outer), piece("c", lining), piece("d", lining)
+for name, x, y in [("shell", a, b), ("inside", c, d)]:
+    seam(name, edges(x), edges(y, backward = True), allowance = 1 * cm, opening = (0.05, 0.1), open_for = "a test")
+steps([sew("shell"), sew("inside")])
+"#;
+    let found = check(&evaluate("test.star", source).expect("the design runs"));
+    let messages: Vec<&str> = found.iter().map(|d| d.message.as_str()).collect();
+    let is_there = |text: &str| messages.iter().any(|m| m.contains(text));
+    assert!(
+        is_there(
+            "pieces \"c\" and \"d\" are 720 mm across the grain, but \"cotton\" is 600 mm wide"
+        ),
+        "{messages:?}"
+    );
+    assert!(
+        is_there("no step turns it after seams \"inside\" and \"shell\""),
+        "{messages:?}"
+    );
+}

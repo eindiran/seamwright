@@ -635,8 +635,15 @@ fn fabric_width(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
             let needed = pattern.fabric_width_mm();
             if needed > width.value {
                 let piece = &pattern.pieces[0];
+                let (many, verb) = match pattern.pieces.len() {
+                    1 => ("piece", "is"),
+                    _ => ("pieces", "are"),
+                };
+                let quoted: Vec<String> =
+                    pattern.pieces.iter().map(|p| format!("\"{p}\"")).collect();
                 let message = format!(
-                    "piece \"{piece}\" is {needed:.0} mm across the grain, but \"{name}\" is {:.0} mm wide",
+                    "{many} {} {verb} {needed:.0} mm across the grain, but \"{name}\" is {:.0} mm wide",
+                    quoted.join(" and "),
                     width.value
                 );
                 found.push(

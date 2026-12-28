@@ -1503,8 +1503,9 @@ impl<'a> Work<'a> {
         if let Some(first) = pockets.first() {
             let names: Vec<String> = pockets.iter().map(|s| format!("\"{s}\"")).collect();
             let message = format!(
-                "the work is still inside out at the end: no step turns it after seam {}",
-                names.join(", ")
+                "the work is still inside out at the end: no step turns it after seam{} {}",
+                if names.len() > 1 { "s" } else { "" },
+                names.join(" and ")
             );
             let help = if pockets.iter().all(|s| self.turned_back.contains(s)) {
                 TURNED_BACK
