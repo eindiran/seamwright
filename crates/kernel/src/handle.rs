@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use kurbo::{Point, Rect, Vec2};
 use seamwright_model::{
     Attached, Construction, Design, Ease, EdgeName, Face, Finish, Layer, Machine, Made, Obstacle,
-    Operation, Seam, SeamKind, StripFold, Target,
+    Operation, Seam, SeamKind, StripFold, Target, TrimEnd,
 };
 
 use crate::check::open_length;
@@ -282,7 +282,7 @@ impl<'a> Handling<'a, '_> {
                 g if g < SHUT_MM => Ease::Impossible,
                 g if g < NARROW_MM => Ease::Difficult,
                 _ if !is_edge => return self.reach_in(way.piece, gap, place),
-                _ => return None,
+                _ => return self.pull_through(way.piece),
             };
             let reason = format!("the work is turned through {gap:.0} mm at {place}");
             let instead = if !is_edge && self.far_end(way.piece).is_some() {
@@ -297,11 +297,11 @@ impl<'a> Handling<'a, '_> {
             s if s < LEAST => Ease::Impossible,
             s if s < EASY => Ease::Difficult,
             _ if !is_edge => return self.reach_in(way.piece, gap, place),
-            _ => return None,
+            _ => return self.pull_through(way.piece),
         };
         let enough = (PI / 2.0 * bundle * EASY.sqrt() / 5.0).ceil() * 5.0;
         let reason = format!(
-            "the work is turned through {gap:.0} mm at {place}, which open to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
+            "the work is turned through {gap:.0} mm at {place}, which opens to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
         );
         let instead = match (is_edge, ease) {
             (true, Ease::Impossible) => {
@@ -321,12 +321,30 @@ impl<'a> Handling<'a, '_> {
         if gap >= HAND_MM {
             return None;
         }
-        let long = self.far_end(piece)?;
+        let Some(long) = self.far_end(piece) else {
+            return self.pull_through(piece);
+        };
         let reason = format!(
             "the work is {long:.0} mm long and is turned through {gap:.0} mm at {place}, where no hand reaches in to pull out the far end"
         );
         let instead = format!("leave {HAND} open. Or push it out with a long blunt stick");
         Some((Ease::Difficult, reason, Some(instead)))
+    }
+
+    /// A long tube that is too narrow for a hand is pulled through itself.
+    fn pull_through(&self, piece: &'a str) -> Option<Found> {
+        const NARROW_MM: f64 = 60.0;
+        const TIMES: f64 = 10.0;
+        let joined = self.work.joined_to(piece).into_iter();
+        let sizes = joined.filter_map(|name| extent(self.design, name));
+        let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        (wide < NARROW_MM && long > TIMES * wide).then(|| {
+            let reason = format!(
+                "a tube {wide:.0} mm wide and {long:.0} mm long is turned right side out, and no hand reaches in"
+            );
+            let instead = "pull it through with a loop turner, or with a cord that is caught in its closed end. As a strap(), fold = \"in_four\" is not turned";
+            (Ease::Difficult, reason, Some(instead.to_owned()))
+        })
     }
 
     /// How long the work of a piece is, when a hand has to pull its far end out.
@@ -421,7 +439,7 @@ impl<'a> Handling<'a, '_> {
             _ => return None,
         };
         let liters = volume.filter(|v| *v > 1e5);
-        let liters = liters.map_or(String::new(), |v| format!(", about {:.1} liters", v / 1e6));
+        let liters = liters.map_or(String::new(), |v| format!(", about {:.1} liters,", v / 1e6));
         let reason = format!(
             "the stuffing{liters} goes through {gap:.0} mm at {}",
             way.place
@@ -869,7 +887,7 @@ impl<'a> Handling<'a, '_> {
         /// A roll that is held by hand is not wound tightly.
         const LOOSE: f64 = 1.5;
         /// A roll of this share of the opening is steered without a thought.
-        const SMALL: f64 = 1.0 / 3.0;
+        const SMALL: f64 = 0.5;
         /// One that is a little larger is squeezed through.
         const SQUEEZED: f64 = 1.2;
         let (reach, height) = (self.machine.reach, self.machine.height);
@@ -1011,6 +1029,18 @@ impl<'a> Handling<'a, '_> {
             Made::Bought { .. } => return Some(Stack::default()),
         };
         Some(self.thickness_of(name)? * layers)
+    }
+
+    /// The end of a strap, which is folded in before the strap is folded when it is sewn shut.
+    fn end_thickness(&self, name: &str, end: Option<TrimEnd>) -> Option<Stack> {
+        let is_shut = end.is_some_and(|end| self.is_shut(name, end));
+        let times = if is_shut { 2.0 } else { 1.0 };
+        Some(self.strap_thickness(name)? * times)
+    }
+
+    fn is_shut(&self, name: &str, end: TrimEnd) -> bool {
+        let made = &self.design.trims[name].made;
+        matches!(made, Made::Fabric { closed, .. } if closed[end as usize])
     }
 
     /// `thinner` is what helps when it does not fit under the foot.
@@ -1389,7 +1419,12 @@ impl<'a> Handling<'a, '_> {
         }
         let named = format!("\"{name}\"");
         let mut found = self.onto_tube(&named, piece, &places);
-        let strap = matches!(what, Attached::Trim { .. }).then(|| self.strap_thickness(name));
+        let is_shut =
+            matches!(what, Attached::Trim { end: Some(end), .. } if self.is_shut(name, *end));
+        let strap = match what {
+            Attached::Trim { end, .. } => Some(self.end_thickness(name, *end)),
+            _ => None,
+        };
         let below = places.iter().filter_map(|p| self.thickness_at(piece, *p));
         let below = below.reduce(Stack::max);
         let stack = strap
@@ -1397,7 +1432,11 @@ impl<'a> Handling<'a, '_> {
             .zip(below)
             .map(|(strap, below)| strap + below);
         let what = format!("the end of {named}");
-        let thinner = "use a thinner fabric for the strap, or sew it on beside the hem";
+        let thinner = if is_shut {
+            "leave this end \"open\", zigzag over its raw edge, and stitch it down flat, or use a thinner fabric for the strap"
+        } else {
+            "use a thinner fabric for the strap, or sew it on beside the hem"
+        };
         found.extend(self.thickness(stack, &what, thinner));
         found
     }

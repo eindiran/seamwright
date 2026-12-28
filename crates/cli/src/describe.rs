@@ -318,8 +318,14 @@ fn sew(design: &Design, name: &str, letter: &str, seam: &Seam) -> String {
             )
         });
         if let Some(why) = &seam.open_for {
+            let before = match seam.kind {
+                SeamKind::French | SeamKind::FlatFelled => {
+                    "clip into the allowance at both ends of the gap, "
+                }
+                _ => "",
+            };
             sentences.push(format!(
-                "It stays open for {why}: press the allowance back there, and stitch around the gap"
+                "It stays open for {why}: {before}press the allowance back there, and stitch around the gap"
             ));
         }
     }

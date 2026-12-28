@@ -1040,3 +1040,117 @@ steps([sew("around"), turn(through = "around"), close("around")])
         Code::Stacking,
     );
 }
+
+/// A cover with batting that no seam holds. `{pads}` are panels with edges in `line()` or `arc()`, and
+/// `{stack}` is the first step.
+#[test]
+fn batting_has_the_outline_of_the_work() {
+    let cover = |pads: &str, stack: &str| {
+        found(&format!(
+            r#"
+batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
+def pad(name, w, h, x = 0 * cm):
+    p = piece(name, panel(name, fabric = batting,
+        points = {{"a": (x, 0 * cm), "b": (x + w, 0 * cm), "c": (x + w, h), "d": (x, h)}},
+        edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}}))
+    finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
+    return p
+def round(name, r):
+    p = piece(name, panel(name, fabric = batting,
+        points = {{"e": (r, 0 * cm), "n": (0 * cm, r), "w": (-r, 0 * cm), "s": (0 * cm, -r)}},
+        edges = {{"ne": arc("e", "n", radius = r), "nw": arc("n", "w", radius = r), "sw": arc("w", "s", radius = r), "se": arc("s", "e", radius = r)}}))
+    finish([p.ne, p.nw, p.sw, p.se], "raw", allowance = 0 * mm)
+    return p
+front, back = piece("front", square), piece("back", square, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(front), around(back), allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+{pads}
+steps([{stack}, sew("around"), turn(through = "around"), close("around")])
+"#
+        ))
+    };
+    assert_eq!(
+        cover("p = pad(\"p\", 40 * cm, 40 * cm)", "stack([p, front])"),
+        []
+    );
+    let round = cover("p = round(\"p\", 20 * cm)", "stack([p, front])");
+    assert_eq!(round, [Code::Stacking]);
+    let halves = "p, q = pad(\"p\", 20 * cm, 40 * cm), pad(\"q\", 20 * cm, 40 * cm)";
+    assert_eq!(cover(halves, "stack([p, q, front])"), [], "side by side");
+    let half = cover(halves, "stack([p, front])");
+    assert!(half.contains(&Code::Stacking), "{half:?}");
+}
+
+/// Velvet has its pile going down. A back that is sewn in upside down shades otherwise than the front.
+#[test]
+fn one_way_fabric_has_one_way_up() {
+    let cushion = r#"
+velvet = material("velvet", construction = "woven", usable_width = 140 * cm, one_way = True, origin = given_by("test"))
+shape = panel("shape", fabric = velvet,
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+front, back = piece("front", shape), piece("back", shape)
+def seams(top, left, bottom, right):
+    seam("top", front.top, top, allowance = 1 * cm)
+    seam("right", front.right, right, allowance = 1 * cm)
+    seam("bottom", front.bottom, bottom, allowance = 1 * cm, opening = (20 * pct, 80 * pct))
+    seam("left", front.left, left, allowance = 1 * cm)
+seams(back.top, back.right, back.bottom, back.left)
+steps([sew("top"), sew("right"), sew("left"), sew("bottom"), turn(through = "bottom"), close("bottom")])
+"#;
+    let right = "seams(back.top, back.right, back.bottom, back.left)";
+    let wrong = "seams(back.bottom, back.left, back.top, back.right)";
+    mistake(cushion, right, wrong, Code::CornersApart);
+    let plain = cushion.replace("one_way = True", "one_way = False");
+    assert_eq!(found(&plain.replace(right, wrong)), []);
+}
+
+/// What passed without a word: seams without room for their stitches, a cord with nothing left to tie, and
+/// a strap end at the very edge.
+#[test]
+fn too_little_to_hold_or_to_tie() {
+    let sheet = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+seam("side", front.right, back.right, allowance = 12 * mm, kind = "french")
+plain([front.top, front.bottom, front.left, back.top, back.bottom, back.left])
+steps([sew("side")])
+"#;
+    mistake(
+        sheet,
+        "allowance = 12 * mm",
+        "allowance = 6 * mm",
+        Code::NoAllowance,
+    );
+    let plain = sheet.replace(", kind = \"french\"", "");
+    mistake(
+        &plain,
+        "allowance = 12 * mm",
+        "allowance = 3 * mm",
+        Code::NoAllowance,
+    );
+    let bag = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+seam("bag", [front.left, front.bottom, front.right.part(0, 0.9)], [back.left, back.bottom, back.right.part(0, 0.9)], allowance = 1 * cm)
+finish([front.right, back.right], "serged", allowance = 1 * cm)
+hem([front.top, back.top], depth = 2 * cm, folds = 1)
+string = cord("string", bought = "cotton cord", diameter = 4 * mm, length = 1 * m)
+steps([sew("bag"), work([front.right, back.right]), work([front.top, back.top]), turn(through = front.top), thread(string, through = [front.top, back.top], note = "through the gap at the side")])
+"#;
+    mistake(bag, "length = 1 * m", "length = 82 * cm", Code::TrimPlace);
+    let tab = r#"
+base = panel("base", fabric = canvas, marks = {"m": (20 * cm, 35 * cm)},
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+p = piece("p", base)
+plain([p.bottom, p.right, p.top, p.left])
+tape = strap("tape", bought = "webbing", width = 3 * cm, length = 20 * cm)
+steps([attach(tape.start, to = p, at = "m")])
+"#;
+    mistake(
+        tab,
+        "(20 * cm, 35 * cm)",
+        "(20 * cm, 39.8 * cm)",
+        Code::TrimPlace,
+    );
+}

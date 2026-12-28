@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape, Vec2};
 use seamwright_model::{
-    Code, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece, Relation, Requirement,
-    SeamKind,
+    Attached, Code, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece, Relation,
+    Requirement, SeamKind,
 };
 
 use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, patches, used_materials};
 use crate::meet;
+use crate::nap::upside_down;
 use crate::order;
 use crate::outline::{EdgeShape, self_crossing, sewing_line, signed_area};
 use crate::path::{LayerLength, edge_names, layer_lengths, pleats_across, run_names};
@@ -20,7 +21,9 @@ use crate::trims::{self, strap_on_line};
 pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
 
 /// A seam with less allowance than this does not hold.
-const NARROW_MM: f64 = 3.0;
+const NARROW_MM: f64 = 4.0;
+/// With less than this, the two rows of a French or a flat-felled seam do not both fit.
+const NARROW_DOUBLE_MM: f64 = 9.0;
 
 /// Runs every check. A design with structure errors gets only those, because the other checks
 /// need names that resolve and outlines that close.
@@ -45,6 +48,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(narrow_pieces(design));
     found.extend(marks_outside(design, &patterns));
     found.extend(allowances(design, &patterns));
+    found.extend(upside_down(design));
     found.extend(fabric_width(design, &patterns));
     if design.pieces.is_empty() {
         let message = "the design has no pieces, so there is nothing to sew".to_owned();
@@ -249,14 +253,29 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
             );
         } else if let Some(narrow) = seam.layers.iter().map(|l| l.allowance_mm).reduce(f64::min)
             && has_none
-            && narrow < NARROW_MM
+            && let is_double = matches!(seam.kind, SeamKind::French | SeamKind::FlatFelled)
+            && narrow
+                < if is_double {
+                    NARROW_DOUBLE_MM
+                } else {
+                    NARROW_MM
+                }
         {
-            let message = format!(
-                "seam \"{name}\" has an allowance of only {narrow:.1} mm, which slips out of the stitches"
-            );
+            let (why, help) = if is_double {
+                (
+                    "too little for the two rows of stitches, one of which encloses the other",
+                    "10 to 15 mm in all is usual",
+                )
+            } else {
+                (
+                    "which slips out of the stitches",
+                    "5 mm is narrow, and 10 mm is usual. After sewing it can be trimmed",
+                )
+            };
+            let message = format!("seam \"{name}\" has an allowance of only {narrow:.1} mm, {why}");
             found.push(
                 Diagnostic::warning(Code::NoAllowance, message)
-                    .with_help("5 mm is narrow, and 10 mm is usual. After sewing it can be trimmed")
+                    .with_help(help)
                     .at(at),
             );
         }
@@ -373,6 +392,8 @@ fn allowances(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {
 
 /// Pieces that are narrower than their own seam allowance, as with millimeters for centimeters.
 fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
+    const WIDE_MM: f64 = 25.0;
+    const MUCH: f64 = 1.5;
     let bodies = design
         .pieces
         .iter()
@@ -386,12 +407,20 @@ fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
             .iter()
             .flat_map(|e| edge_covers(design, name, e));
         let allowance = covers.map(|c| c.2.width_mm()).fold(0.0, f64::max);
-        (width < allowance && width < 10.0).then(|| {
+        let is_tiny = width < allowance && width < 10.0;
+        // A narrow band is often mostly allowance, but not one of several centimeters.
+        let is_wide = allowance > WIDE_MM && allowance > MUCH * width;
+        (is_tiny || is_wide).then(|| {
             let message = format!(
                 "piece \"{name}\" is only {width:.1} mm wide between its sewing lines, and has {allowance:.0} mm of allowance"
             );
+            let help = if is_tiny {
+                "check the units of its sizes"
+            } else {
+                "check the units of the allowance. 10 mm is usual"
+            };
             Diagnostic::warning(Code::TooSmall, message)
-                .with_help("check the units of its sizes")
+                .with_help(help)
                 .at(design.source(Kind::Piece, name))
         })
     };
@@ -399,7 +428,7 @@ fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
 }
 
 /// How far the farthest of these points lies outside of a panel's sewing line.
-fn reach_outside(panel: &Panel, points: &[Point]) -> f64 {
+pub(crate) fn reach_outside(panel: &Panel, points: &[Point]) -> f64 {
     let outline = sewing_line(panel);
     let mut area = BezPath::new();
     area.move_to(outline[0]);
@@ -461,7 +490,8 @@ fn patches_outside(design: &Design) -> Vec<Diagnostic> {
                         .map(|by| hangs_over(piece, onto, by, help)),
                 );
             }
-            Operation::Attach { piece, mark, .. } => {
+            Operation::Attach { what, piece, mark } => {
+                found.extend(end_at_edge(design, what, piece, mark).map(|d| d.at(at.clone())));
                 let trim = strap_on_line(design, &step.operation);
                 let (Some(trim), Some(panel)) = (trim, design.panel_of(piece)) else {
                     continue;
@@ -495,6 +525,35 @@ fn patches_outside(design: &Design) -> Vec<Diagnostic> {
         }
     }
     found
+}
+
+/// The end of a strap that is stitched down so close to an edge that nothing is left for the stitches.
+fn end_at_edge(design: &Design, what: &Attached, piece: &str, mark: &str) -> Option<Diagnostic> {
+    /// A small box of stitches, or a few rows of zigzag.
+    const LEAST_MM: f64 = 8.0;
+    let Attached::Trim { trim, end: Some(_) } = what else {
+        return None;
+    };
+    let panel = design.panel_of(piece)?;
+    let [place] = panel.marks.get(mark)?[..] else {
+        return None;
+    };
+    let place = Point::new(place.x_mm, place.y_mm);
+    let line = sewing_line(panel);
+    let next = line.iter().skip(1).chain(line.first());
+    let away = line.iter().zip(next).map(|(a, b)| {
+        let side = kurbo::Line::new(*a, *b);
+        side.nearest(place, 1e-3).distance_sq.sqrt()
+    });
+    let away = away.fold(f64::INFINITY, f64::min);
+    (away < LEAST_MM).then(|| {
+        let message = format!(
+            "an end of \"{trim}\" is stitched down at the mark \"{mark}\", {away:.0} mm from the edge of \"{piece}\", which leaves no room for the stitches"
+        );
+        Diagnostic::warning(Code::TrimPlace, message).with_help(
+            "move the mark inward to 15 mm or more, or catch the end in the seam: caught = [(strap.start, 5 * cm)]",
+        )
+    })
 }
 
 fn marks_outside(design: &Design, patterns: &[CutPattern]) -> Vec<Diagnostic> {

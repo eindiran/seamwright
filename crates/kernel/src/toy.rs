@@ -21,13 +21,14 @@ const LONGEST_CORD_MM: f64 = 12.0 * 25.4;
 const PADDING_IN_BED_YEARS: f64 = 1.0;
 
 /// Bought things with one of these words are no small parts.
-const SOFT: [&str; 10] = [
+const SOFT: [&str; 11] = [
     "batting",
     "elastic",
     "fabric",
     "felt",
     "floss",
     "interfacing",
+    "label",
     "ribbon",
     "tape",
     "thread",
@@ -81,11 +82,14 @@ const GRAINS: [&str; 10] = [
     "ball", "bead", "bean", "glass", "grain", "lentil", "pellet", "rice", "sand", "seed",
 ];
 /// What makes a thing padded, whatever it is made of.
-const PADDING: [&str; 7] = [
+const PADDING: [&str; 10] = [
     "batting",
     "cushion",
+    "down",
+    "feather",
     "fiberfill",
     "foam",
+    "pad",
     "padding",
     "pillow",
     "wadding",

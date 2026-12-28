@@ -767,9 +767,15 @@ fn tunnels(design: &Design) -> Vec<Diagnostic> {
 fn reaches(name: &str, length: f64, tunnel: f64, kind: BoughtKind) -> Option<Diagnostic> {
     /// Common elastic reaches about twice its length, and holds well at 0.75 to 0.95.
     const TIGHTEST: f64 = 0.55;
+    /// Two ends that a cord lock or a knot holds.
+    const TIED_MM: f64 = 80.0;
     let message = match kind {
         BoughtKind::Cord if length < tunnel => format!(
             "\"{name}\" is {length:.0} mm long, but its hem is {tunnel:.0} mm around, so its ends are lost inside"
+        ),
+        BoughtKind::Cord if length < tunnel + TIED_MM => format!(
+            "\"{name}\" is {length:.0} mm long, and its hem {tunnel:.0} mm around, which leaves {:.0} mm to pull and to tie",
+            length - tunnel
         ),
         BoughtKind::Elastic if length > tunnel - 1.0 => format!(
             "\"{name}\" is {length:.0} mm long, and its hem only {tunnel:.0} mm, so it does not hold"
