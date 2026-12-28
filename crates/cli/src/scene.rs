@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seamwright_kernel::{Ring, StackLayer, obstacles, rings, seam_letters, stack_layers};
+use seamwright_kernel::{
+    Ring, StackLayer, is_batting, obstacles, rings, seam_letters, stack_layers,
+};
 use seamwright_model::{
     Construction, Dart, Design, Ease, EdgeName, Face, Finish, Machine, Operation, Panel, Point,
     Seam, Trim,
@@ -37,6 +39,8 @@ struct ScenePiece<'a> {
     fabric: &'a str,
     /// Batting and the like, which nobody sees once the work is closed.
     is_filling: bool,
+    /// Batting that seams hold. It lies on the fabric beside it, and does not make the form.
+    is_batting: bool,
     /// A strip that a strap is made from.
     is_strap: bool,
     finishes: &'a BTreeMap<String, Finish>,
@@ -101,6 +105,7 @@ fn is_filling(design: &Design, piece: &str) -> bool {
         .map(|run| run.edge.as_str())
         .collect();
     is_laid_in
+        || is_batting(design, piece)
         || panel
             .outline
             .iter()
@@ -153,6 +158,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
         ScenePiece {
             fabric: &panel.material,
             is_filling: is_filling(design, &ring.piece),
+            is_batting: is_batting(design, &ring.piece),
             is_strap: design.is_strap(&ring.piece),
             marks: marks.collect(),
             creases: creases(panel, seen),

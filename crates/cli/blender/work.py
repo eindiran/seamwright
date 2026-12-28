@@ -3,6 +3,7 @@ The work as one mesh: every piece with its points, and the seams that are sewn s
 """
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -124,6 +125,8 @@ class Work:
             self.owner[part.points] = i
         self.sewn: list[str] = []
         self.closed: set[str] = set()
+        # Batting that seams hold lies on the fabric beside it, and is no layer of its own.
+        self.batting = {i for i, piece in enumerate(scene["pieces"]) if piece.get("is_batting")}
         # The pieces that seams only hold between their outer layers, such as spikes.
         layers = [self.owner[self.rows(seam).points] for seam in scene["seams"]]
         inner = {int(i) for owner in layers for i in np.unique(owner[:, 1:-1])}
@@ -280,9 +283,9 @@ class Work:
             self.held.append((mine, int(points[int(np.argmin(away))])))
         self.hosts.setdefault(ribbon, int(self.owner[points[0]]))
 
-    def rows(self, seam: str) -> Rows:
+    def rows(self, seam: str, batting: Collection[int] = ()) -> Rows:
         """
-        The points that a seam brings together.
+        The points that a seam brings together, with those of the named batting.
         """
         data = self.scene["seams"][seam]
         points = np.array(
@@ -293,7 +296,12 @@ class Work:
         if data["opening"] and seam not in self.closed:
             low, high = data["opening"]
             gap = (at > low + 1e-6) & (at < high - 1e-6)
-        return Rows(points, gap, [layer["face"] == "down" for layer in data["layers"]])
+        flips = [layer["face"] == "down" for layer in data["layers"]]
+        left_out = sorted(self.batting - set(batting))
+        kept = np.flatnonzero(~np.isin(self.owner[points], left_out).all(axis=0))
+        if len(kept) > 1:
+            points, flips = points[:, kept], [flips[i] for i in kept]
+        return Rows(points, gap, flips)
 
     def pairs(self, seams: list[str] | None = None) -> Indices:
         """

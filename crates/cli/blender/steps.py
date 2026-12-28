@@ -150,7 +150,41 @@ class Steps(Bodies):
     def _sew(self, operation: dict) -> None:
         seam = operation["seam"]
         data = self.work.scene["seams"][seam]
-        rows = self.work.rows(seam)
+        riding = {int(self.work.owner[rider.points[0]]) for rider in self.work.riders}
+        batting = self.work.batting - riding
+        rows = self.work.rows(seam, batting)
+        self._sew_layers(seam, data, rows)
+        self._keep_batting(rows, batting)
+
+    def _keep_batting(self, rows: Rows, batting: set[int]) -> None:
+        """
+        Let batting that a seam has just caught move along with the fabric beside it.
+        """
+        work = self.work
+        owner = work.owner[rows.points]
+        is_batting = np.isin(owner, sorted(batting)).any(axis=0)
+        fabrics = np.flatnonzero(~is_batting)
+        for part in np.unique(owner[np.isin(owner, sorted(batting))]).tolist():
+            column = int(np.argmax((owner == part).any(axis=0)))
+            beside = int(fabrics[np.argmin(np.abs(fabrics - column))])
+            here = owner[:, column] == part
+            names, counts = np.unique(owner[here, beside], return_counts=True)
+            host = int(names[np.argmax(counts)])
+            here &= owner[:, beside] == host
+            drawn = np.column_stack([work.rest, np.zeros(len(work.rest))])
+            lay, _ = fit(
+                drawn[rows.points[here, column]],
+                drawn[rows.points[here, beside]],
+                flip=rows.flips[column] != rows.flips[beside],
+            )
+            points = work.parts[part].points
+            rider = work.on(host, lay.of(drawn[points])[:, :2])
+            # The height goes with the right side of the fabric.
+            is_over = (column > beside) != rows.flips[beside]
+            rider.points, rider.above = points, self.gap() * (1.0 if is_over else -1.0)
+            work.riders.append(rider)
+
+    def _sew_layers(self, seam: str, data: dict, rows: Rows) -> None:
         groups = self._groups(rows)
         self.enter(groups)
         if data["kind"] == "pleat":

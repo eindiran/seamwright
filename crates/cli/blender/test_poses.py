@@ -193,10 +193,13 @@ def _ring(points: list[tuple[float, float]], name: str, fabric: str = "cotton") 
 SIDE, PARTS = 100.0, 10
 
 
-def _squares(more: list[dict], middle: list[list[list[int]]], steps: list[dict]) -> Work:
+def _squares(
+    more: list[dict], middle: list[list[list[int]]], steps: list[dict], *, is_padded: bool = False
+) -> Work:
     """
     Two squares of which one lies on the other. The upper seam also holds a third piece, by those of
-    its points that lie between each two others, and the seam around the rest has an opening.
+    its points that lie between each two others, and the seam around the rest has an opening. With
+    padding, both seams hold batting below the front.
     """
     side, n = SIDE, PARTS
     way = [side * i / n for i in range(n)]
@@ -221,6 +224,11 @@ def _squares(more: list[dict], middle: list[list[list[int]]], steps: list[dict])
     if middle:
         seams["top"]["layers"] = [faces[0], *faces]
     pieces = [_ring(square, "front"), _ring(square, "back"), *more]
+    if is_padded:
+        pieces.append(_ring(square, "pad") | {"is_filling": True, "is_batting": True})
+        for data in seams.values():
+            data["layers"] = [faces[0], *data["layers"]]
+            data["places"] = [[[len(pieces) - 1, row[0][1]], *row] for row in data["places"]]
     scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
     steps = [{"lies": None, "layers": [], **step} for step in steps]
     return Work({**scene, "steps": steps, "on_top": []})
@@ -266,7 +274,7 @@ def test_what_a_seam_catches_stands_out_of_a_toy_in_the_end() -> None:
 
 def test_a_mat_lies_flat_with_its_batting_inside() -> None:
     """
-    Its front is above in the end, with the right side up, and the batting between both squares.
+    Batting that was laid on the front, and batting that the seams hold.
     """
     square = [(0.0, 0.0), (SIDE, 0.0), (SIDE, SIDE), (0.0, SIDE)]
     pad = _ring(square, "pad") | {"is_filling": True}
@@ -276,19 +284,26 @@ def test_a_mat_lies_flat_with_its_batting_inside() -> None:
         {"piece": "front", "side": "up", "on": None},
     ]
     steps = [
-        {"operation": {"type": "stack"}, "layers": layers},
         {"operation": {"type": "sew", "seam": "top"}},
         {"operation": {"type": "sew", "seam": "around"}},
         {"operation": {"type": "turn", "through": THROUGH}},
         {"operation": {"type": "close", "seam": "around"}},
     ]
-    work = _squares([pad], [], steps)
+    stack = {"operation": {"type": "stack"}, "layers": layers}
+    _look_at_mat(_squares([pad], [], [stack, *steps]), lying=[0, 4])
+    _look_at_mat(_squares([], [], steps, is_padded=True), lying=[3])
+
+
+def _look_at_mat(work: Work, lying: list[int]) -> None:
+    """
+    Its front is above in the end, with the right side up, and the batting between both squares.
+    """
     played = Steps(work)
     played.play()
     assert played.missed == []
     assert played.stand == 0.0
     # Nothing but the turning lifts it off the table.
-    for step in (-1, 0, 4):
+    for step in (-1, *lying):
         assert np.ptp(played.frames[played.pictures[step]].at[:, 2]) < 0.05 * SIDE * MM
     front, back, inner = (work.at[work.parts[i].points] for i in range(3))
     middle = [np.median(part[:, 2]) for part in (back, inner, front)]
