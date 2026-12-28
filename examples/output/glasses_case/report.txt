@@ -5,17 +5,16 @@ Assumed, so ask the user:
   4. denim (width): typical light denim
   5. fleece (width): typical fleece
 Fabric:
-  1. denim: 25 cm of fabric that is 140 cm wide, laid out as in the PDF
-  2. fleece: 25 cm of fabric that is 145 cm wide, laid out as in the PDF. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
+  1. denim: 25 cm of fabric that is 140 cm wide
+  2. fleece: 25 cm of fabric that is 145 cm wide. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
 Cut:
-  1. lining_back: cut 1 from fleece (124 mm across the grain, 234 mm along it): lining_back
-  2. lining_front: cut 1 from fleece (124 mm across the grain, 234 mm along it): lining_front
-  3. outer: cut 2 from denim (124 mm across the grain, 234 mm along it): outer_back, outer_front. Its outline is that of lining_back
+  1. lining: cut 2 from fleece (124 mm across the grain, 234 mm along it): lining_back, lining_front
+  2. outer: cut 2 from denim (124 mm across the grain, 234 mm along it): outer_back, outer_front. It has the same shape as lining: use that pattern
 Sew:
   1. Sew seam A (outer_side): outer_front from left around to right, 5 edges to outer_back from right around to left, 5 edges, right sides together, 7 mm allowance. Clip the allowance along the curves.
-  2. Sew seam B (lining_side): lining_front from left around to right, 5 edges to lining_back from right around to left, 5 edges, right sides together, 7 mm allowance. Leave it open between the notches at 33 mm and 148 mm from the lower end of lining_front.left. Clip the allowance along the curves.
+  2. Sew seam B (lining_side): lining_front from left around to right, 5 edges to lining_back from right around to left, 5 edges, right sides together, 7 mm allowance. Leave it open between the notches at 33 mm and 148 mm from the lower end of the left edge of lining_front. Clip the allowance along the curves.
   3. Clip the allowances around the lower corners.
-  4. Sew seam C (rim): outer_front.top + outer_back.top to lining_front.top + lining_back.top, right sides together, 7 mm allowance.
+  4. Turn outer_front + outer_back right side out and put it into lining_front + lining_back, right sides together. Sew seam C (rim): the top edges of outer_front and outer_back to the top edges of lining_front and lining_back, right sides together, 7 mm allowance.
   5. Turn the work right side out through seam B (lining_side).
   6. Sew the opening of seam B (lining_side) shut by hand, or close to the edge.
   7. Press seam C (rim). From the denim side, with low heat.

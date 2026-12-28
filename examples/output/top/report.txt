@@ -12,7 +12,7 @@ Assumed, so ask the user:
   4. length from the neck is 620 mm: ends at the hip
   5. linen (weight, width): typical light linen
 Fabric:
-  1. linen: 100 cm of fabric that is 140 cm wide, laid out as in the PDF
+  1. linen: 100 cm of fabric that is 140 cm wide
 Buy, besides the fabric:
   1. Binding: 60 cm of edges to bind, and some more for the joins
 Cut:
@@ -20,15 +20,15 @@ Cut:
   2. front: cut 1 from linen (570 mm across the grain, 669 mm along it): front
   3. sleeve: cut 2 from linen, 1 of them with the pattern turned over (sleeve_left) (467 mm across the grain, 300 mm along it): sleeve_left, sleeve_right
 Sew:
-  1. Sew seam A (shoulder_right): front.shoulder_l to back.shoulder_r, right sides together, 10 mm allowance.
-  2. Sew seam B (shoulder_left): front.shoulder_r to back.shoulder_l, right sides together, 10 mm allowance.
-  3. Bind front.neck + back.neck in one go: 600 mm of binding, and some more to join or finish its ends.
-  4. Sew seam C (armhole_right): back.armhole_r + front.armhole_l to sleeve_right.cap_back + sleeve_right.cap_front, right sides together, 10 mm allowance. Ease 543 mm of sleeve_right.cap_back + sleeve_right.cap_front to 528 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
-  5. Sew seam D (armhole_left): front.armhole_r + back.armhole_l to sleeve_left.cap_front + sleeve_left.cap_back, right sides together, 10 mm allowance. Ease 543 mm of sleeve_left.cap_front + sleeve_left.cap_back to 528 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
-  6. Sew seam E (side_right): sleeve_right.under_front + front.side_l to sleeve_right.under_back + back.side_r, right sides together, 10 mm allowance.
-  7. Sew seam F (side_left): front.side_r + sleeve_left.under_front to back.side_l + sleeve_left.under_back, right sides together, 10 mm allowance.
-  8. Turn the work right side out through front.hem.
-  9. Hem sleeve_right.cuff: fold 15 mm to the wrong side twice, and stitch.
-  10. Hem sleeve_left.cuff: fold 15 mm to the wrong side twice, and stitch.
-  11. Hem front.hem + back.hem: fold 20 mm to the wrong side twice, and stitch.
+  1. Sew seam A (shoulder_right): the shoulder_l edge of front to the shoulder_r edge of back, right sides together, 10 mm allowance.
+  2. Sew seam B (shoulder_left): the shoulder_r edge of front to the shoulder_l edge of back, right sides together, 10 mm allowance.
+  3. Bind the neck edges of front and back in one go: 600 mm of binding, and some more to join or finish its ends. Open it, sew it on right sides together along its first fold, fold it around the edge, and stitch it down on the other side. Around a curve it has to be cut on the bias.
+  4. Sew seam C (armhole_right): the armhole_r edge of back and the armhole_l edge of front to the cap_back and cap_front edges of sleeve_right, right sides together, 10 mm allowance. Ease 543 mm of the cap_back and cap_front edges of sleeve_right to 528 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
+  5. Sew seam D (armhole_left): the armhole_r edge of front and the armhole_l edge of back to the cap_front and cap_back edges of sleeve_left, right sides together, 10 mm allowance. Ease 543 mm of the cap_front and cap_back edges of sleeve_left to 528 mm. Clip the allowance along the curves. Ease the sleeve in between the notches.
+  6. Sew seam E (side_right): the under_front edge of sleeve_right and the side_l edge of front to the under_back edge of sleeve_right and the side_r edge of back, right sides together, 10 mm allowance.
+  7. Sew seam F (side_left): the side_r edge of front and the under_front edge of sleeve_left to the side_l edge of back and the under_back edge of sleeve_left, right sides together, 10 mm allowance.
+  8. Turn the work right side out through the hem edge of front.
+  9. Hem the cuff edge of sleeve_right: fold 15 mm to the wrong side twice, and stitch.
+  10. Hem the cuff edge of sleeve_left: fold 15 mm to the wrong side twice, and stitch.
+  11. Hem the hem edges of front and back: fold 20 mm to the wrong side twice, and stitch.
 top: ok, 8 of 8 requirements met

@@ -1,22 +1,22 @@
 Assumed, so ask the user:
   1. seam allowance is 15 mm: not given
 Fabric:
-  1. cotton: 70 cm of fabric that is 110 cm wide, laid out as in the PDF
+  1. cotton: 70 cm of fabric that is 110 cm wide
 Cut:
   1. back_lower: cut 1 from cotton (480 mm across the grain, 340 mm along it): back_lower
   2. back_upper: cut 1 from cotton (480 mm across the grain, 340 mm along it): back_upper
   3. front: cut 1 from cotton (480 mm across the grain, 480 mm along it): front
 Sew:
-  1. Hem back_upper.bottom: fold 20 mm to the wrong side twice, and stitch.
-  2. Hem back_lower.top: fold 20 mm to the wrong side twice, and stitch.
-  3. Sew seam A (top): front.top to back_upper.top, right sides together, 15 mm allowance.
-  4. Sew seam B (right_high): front.right (63 to 100 percent) to back_upper.left (0 to 58 percent), right sides together, 15 mm allowance.
-  5. Sew seam C (right_middle): stack from the bottom front.right (37 to 63 percent) (right side up), then back_upper.left (58 to 100 percent) (right side down), then back_lower.left (0 to 42 percent) (right side down), 15 mm allowance. Once turned, back_upper lies on the outside of back_lower.
-  6. Sew seam D (right_low): front.right (0 to 37 percent) to back_lower.left (42 to 100 percent), right sides together, 15 mm allowance.
-  7. Sew seam E (bottom): front.bottom to back_lower.bottom, right sides together, 15 mm allowance.
-  8. Sew seam F (left_low): front.left (63 to 100 percent) to back_lower.right (0 to 58 percent), right sides together, 15 mm allowance.
-  9. Sew seam G (left_middle): stack from the bottom front.left (37 to 63 percent) (right side up), then back_upper.right (0 to 42 percent) (right side down), then back_lower.right (58 to 100 percent) (right side down), 15 mm allowance. Once turned, back_upper lies on the outside of back_lower.
-  10. Sew seam H (left_high): front.left (0 to 37 percent) to back_upper.right (42 to 100 percent), right sides together, 15 mm allowance.
+  1. Hem the bottom edge of back_upper: fold 20 mm to the wrong side twice, and stitch.
+  2. Hem the top edge of back_lower: fold 20 mm to the wrong side twice, and stitch.
+  3. Sew seam A (top): the top edge of front to the top edge of back_upper, right sides together, 15 mm allowance.
+  4. Sew seam B (right_high): the right edge of front (63 to 100 percent) to the left edge of back_upper (0 to 58 percent), right sides together, 15 mm allowance.
+  5. Sew seam C (right_middle): stack from the bottom the right edge of front (37 to 63 percent) (right side up), then the left edge of back_upper (58 to 100 percent) (right side down), then the left edge of back_lower (0 to 42 percent) (right side down), 15 mm allowance. Once turned, back_upper lies on the outside of back_lower.
+  6. Sew seam D (right_low): the right edge of front (0 to 37 percent) to the left edge of back_lower (42 to 100 percent), right sides together, 15 mm allowance.
+  7. Sew seam E (bottom): the bottom edge of front to the bottom edge of back_lower, right sides together, 15 mm allowance.
+  8. Sew seam F (left_low): the left edge of front (63 to 100 percent) to the right edge of back_lower (0 to 58 percent), right sides together, 15 mm allowance.
+  9. Sew seam G (left_middle): stack from the bottom the left edge of front (37 to 63 percent) (right side up), then the right edge of back_upper (0 to 42 percent) (right side down), then the right edge of back_lower (58 to 100 percent) (right side down), 15 mm allowance. Once turned, back_upper lies on the outside of back_lower.
+  10. Sew seam H (left_high): the left edge of front (0 to 37 percent) to the right edge of back_upper (42 to 100 percent), right sides together, 15 mm allowance.
   11. Clip the corners.
-  12. Turn the work right side out through back_upper.bottom. Between the two backs.
+  12. Turn the work right side out through the bottom edge of back_upper. Between the two backs.
 cushion cover: ok, 3 of 3 requirements met
