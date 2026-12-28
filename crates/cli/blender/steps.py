@@ -1096,7 +1096,7 @@ class Steps(Bodies):
         axis = _unit(door - middle)
         depth = (door - start) @ axis
         depth = np.clip(depth / depth.max(), 0, 1)
-        before = self.pressed(group)
+        before = self.hidden_by_turning(group)
         for i in range(1, 49):
             work.at[points] = through(start, depth, door, axis, i / 48)
             if i == 8:

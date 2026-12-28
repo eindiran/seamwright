@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from cloth import vertex_normals
+from cloth import merged, vertex_normals
 from covers import Covers, covers
 from form import (
     Flat,
@@ -221,7 +221,8 @@ class Bodies(Play):
             owner = work.owner[rows]
             if owner[0, 0] in parts and rows.shape[1] > 2:
                 held = {tuple(surface(work, i)) for i in np.unique(owner[:, 1:-1]).tolist()}
-                held = {limb for limb in held if len(limb) > 1}
+                # Nothing stands on ears that are not stuffed.
+                held = {limb for limb in held if len(limb) > 1 and self.is_stuffed(list(limb))}
                 if held:
                     limbs.append((normal[index[rows[:, 0]]] + normal[index[rows[:, -1]]]) / 2)
                     known |= held
@@ -297,7 +298,8 @@ class Bodies(Play):
         whole = goal[self.work.points_of([p for p in self.present(body) if p in body.parts])]
         middle = (whole.min(axis=0) + whole.max(axis=0)) / 2
         out = goal - middle
-        if points is None or body.is_flat:
+        # Into an open bag, the camera looks from above, and its handles stand up.
+        if points is None or body.is_flat or body.mouth is not None:
             return out
         long = np.linalg.eigh(np.cov(whole.T))[1][:, 2]
         way = out[points].mean(axis=0)
@@ -459,7 +461,7 @@ class Bodies(Play):
         axis = (door - middle) / max(float(np.linalg.norm(door - middle)), 1e-12)
         depth = np.clip((door - start) @ axis, 0, None)
         depth = np.minimum(depth / depth[mine].max(), 1.0)
-        before = self.pressed(parts)
+        before = self.hidden_by_turning(parts)
         body.is_out = True
         self.outside.update(body.here)
         end = self._seen(body, self.pose(body), None)
@@ -591,6 +593,9 @@ class Bodies(Play):
         work = self.work
         parts = np.unique(work.owner[mine]).tolist()
         pairs = np.concatenate([outer(work, seam) for seam in work.scene["seams"]])
+        index = np.full(len(work.at), -1)
+        index[mine] = np.arange(len(mine))
+        own_seams = index[pairs[np.isin(pairs, mine).all(axis=1)]]
         pairs = np.concatenate([pairs, pairs[:, ::-1]])
         pairs = pairs[np.isin(work.owner[pairs[:, 0]], parts)]
         pairs = pairs[np.isin(work.owner[pairs[:, 1]], sorted(set(body.parts) - set(parts)))]
@@ -619,7 +624,11 @@ class Bodies(Play):
             rider.shares /= rider.shares.sum(axis=1)[:, None]
             rider.above = -room[own][:, None]
             goal[own] = rider.place(work.at)
-        return goal
+        # Its own seams stay closed.
+        whole = merged(len(mine), own_seams)
+        count = np.maximum(np.bincount(whole), 1)
+        middle = np.column_stack([np.bincount(whole, goal[:, i]) / count for i in range(3)])
+        return middle[whole]
 
     def lines_of(self, points: Indices) -> list[Indices]:
         """

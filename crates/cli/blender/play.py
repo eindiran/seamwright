@@ -652,6 +652,19 @@ class Play:
             if key[0] in group and self.folded.get(key, 0.0) < 1.5
         }
 
+    def hidden_by_turning(self, group: list[int]) -> Flaps:
+        """
+        The allowances that are inside once the work is turned: those of its seams, and bits at
+        corners between two of them.
+        """
+        sewn = np.unique(self.work.pairs())
+        out = self.pressed(group)
+        for part in group:
+            is_sewn = np.isin(self.work.parts[part].ring, sewn)
+            between = np.flatnonzero(is_sewn & np.roll(is_sewn, -1))
+            out |= {(part, i): 2.0 for i in between.tolist()}
+        return out
+
     def strips_at(self, points: Indices) -> list[tuple[int, int]]:
         """
         The strips of allowance along some points of a ring.
