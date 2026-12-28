@@ -268,8 +268,8 @@ fn a_size_keeps_its_files() {
     };
     let both = export(&["--size", "8,8+"]);
     let second = export(&["--size", "8+"]);
-    assert_eq!((both.len(), second.len()), (4, 2), "{both:?} {second:?}");
-    assert_eq!(both[2..], second[..]);
+    assert_eq!((both.len(), second.len()), (6, 3), "{both:?} {second:?}");
+    assert_eq!(both[3..], second[..]);
     assert!(
         export(&[])
             .iter()
@@ -298,6 +298,8 @@ fn every_text_is_whole_on_its_page() {
         .lines()
         .find_map(|l| l.strip_prefix("wrote ").filter(|l| l.ends_with("pdf")));
     let pdf = Document::load(pdf.expect("a PDF")).expect("it can be read");
+    let count = format!("  {} pages", pdf.get_pages().len());
+    assert!(said.lines().any(|line| line == count), "{said}");
     let words = |page: u32| {
         pdf.extract_text(&[page])
             .expect("its text")
@@ -326,6 +328,26 @@ fn a_mistake_in_some_sizes_names_them() {
         .collect();
     assert_eq!(told.len(), 1, "{said}");
     assert!(told[0].ends_with("(size M, L)"), "{said}");
+}
+
+/// A slip in a loop is found at each piece that the loop makes.
+#[test]
+fn many_findings_of_one_kind_are_counted() {
+    let (_folder, file) = written(
+        "load(\"@blocks/shapes.star\", \"rectangle\")\nf = material(\"f\", construction = \"woven\")\nfor i in range(30):\n    piece(\"p%d\" % i, rectangle(\"p%d\" % i, f, 20 * cm, 20 * cm))\nsteps([manual(\"Cut them out\")])\n",
+    );
+    let said = text(&seamwright(&["check", &file]).stdout);
+    let told = said
+        .lines()
+        .filter(|l| l.starts_with("error[unfinished-edge]"));
+    let told: Vec<&str> = told.collect();
+    assert_eq!(told.len(), 11, "{said}");
+    assert!(
+        told[10].starts_with("error[unfinished-edge]: and "),
+        "{said}"
+    );
+    let all = text(&seamwright(&["check", &file, "--json"]).stdout);
+    assert!(all.matches("unfinished-edge").count() >= 30);
 }
 
 /// Names that differ only in signs, and one that is longer than a file system takes.

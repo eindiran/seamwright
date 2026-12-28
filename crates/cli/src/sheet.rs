@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use kurbo::{BezPath, ParamCurveNearest, Shape};
-use seamwright_core::{Design, Pattern, Point, Vec2, patterns};
+use kurbo::{BezPath, ParamCurveNearest, PathSeg, Rect, Shape};
+use seamwright_core::{Design, Label, Pattern, Point, Vec2, few};
 
-use crate::canvas::{Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, text_width};
+use crate::canvas::{Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, text_width, wrapped};
 
 const CUT: Line = Line {
     color: INK,
@@ -71,15 +71,12 @@ pub struct Sheet {
 impl Sheet {
     /// A sheet for a screen has the colors of the fabrics, and text that is still legible when all of it is
     /// shown at once.
-    pub fn new(design: &Design, paper: Paper, is_for_screen: bool) -> Self {
+    pub fn new(design: &Design, all: &[Pattern], paper: Paper, is_for_screen: bool) -> Self {
         /// The name of a small piece is wider than the piece.
         const NARROWEST: f64 = 80.0;
-        let all = patterns(design);
-        let mut drawn: Vec<(&Pattern, Vec2)> = all
-            .iter()
-            .filter(|p| !p.is_strip)
-            .map(|p| (p, Vec2::from(p.size_mm())))
-            .collect();
+        let shapes = all.iter().filter(|p| !p.is_strip);
+        let mut drawn: Vec<(&Pattern, Vec2)> =
+            shapes.map(|p| (p, Vec2::from(p.size_mm()))).collect();
         drawn.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
         let widest = drawn.iter().map(|(_, size)| size.x).fold(0.0, f64::max);
         let sizes: Vec<Vec2> = drawn.iter().map(|(_, size)| *size).collect();
@@ -212,12 +209,39 @@ fn draw(canvas: &mut Canvas, pattern: &Pattern, corner: Point, fill: Option<&str
         canvas.area(&placed(&pattern.cut_line), fill);
     }
     canvas.line(&sewing, true, SEW);
-    for (name, mark) in &pattern.marks {
-        let line = placed(mark);
-        match line[..] {
+    for (_, mark) in &pattern.marks {
+        match placed(mark)[..] {
             [at] => canvas.dot(at, 1.0, BLUE),
-            _ => canvas.line(&line, false, MARK),
+            ref line => canvas.line(line, false, MARK),
         }
+    }
+    canvas.line(&placed(&pattern.cut_line), true, CUT);
+    for notch in &pattern.notches {
+        canvas.line(&[place(&notch.outer), place(&notch.inner)], false, CUT);
+    }
+    let inward = |label: &Label| Vec2::new(label.inward.x, -label.inward.y);
+    // A circle stays at its edge, and the texts keep clear of it.
+    let is_circle = |label: &&Label| label.is_letter() && label.text.len() <= 3;
+    let mut texts = Texts {
+        canvas,
+        taken: Vec::new(),
+    };
+    for label in pattern.labels.iter().filter(is_circle) {
+        let at = place(&label.at) + inward(label) * 2.0 * small;
+        texts.canvas.dot(at, small, RED);
+        texts.write(&label.text, at, 1.15 * small, "#ffffff", Anchor::Middle);
+    }
+    for label in pattern.labels.iter().filter(|l| !is_circle(l)) {
+        let anchor = match inward(label).x {
+            x if x > 0.4 => Anchor::Start,
+            x if x < -0.4 => Anchor::End,
+            _ => Anchor::Middle,
+        };
+        let at = place(&label.at) + inward(label) * 3.0 * small;
+        texts.write(&label.text, at, small, RED, anchor);
+    }
+    for (name, mark) in pattern.marks.iter().filter(|(name, _)| !name.is_empty()) {
+        let line = placed(mark);
         let (low, high) = corners(&line);
         // Below a form, and beside a line or a dot.
         let y = if line.len() > 2 {
@@ -226,50 +250,79 @@ fn draw(canvas: &mut Canvas, pattern: &Pattern, corner: Point, fill: Option<&str
             f64::midpoint(low.y, high.y) - small
         };
         let beside = Point::new(low.x + 2.0, y);
-        canvas.text(name, beside, small, BLUE, Anchor::Start);
-    }
-    canvas.line(&placed(&pattern.cut_line), true, CUT);
-    for notch in &pattern.notches {
-        canvas.line(&[place(&notch.outer), place(&notch.inner)], false, CUT);
-    }
-    for label in &pattern.labels {
-        let inward = Vec2::new(label.inward.x, -label.inward.y);
-        if label.text.len() <= 3 {
-            let at = place(&label.at) + inward * 2.0 * small;
-            canvas.dot(at, small, RED);
-            canvas.text(&label.text, at, 1.15 * small, "#ffffff", Anchor::Middle);
-        } else {
-            let anchor = match inward.x {
-                x if x > 0.4 => Anchor::Start,
-                x if x < -0.4 => Anchor::End,
-                _ => Anchor::Middle,
-            };
-            // An opening is on an edge that has a letter as well.
-            let deep = if label.text.starts_with("leave ") {
-                3.0
-            } else {
-                1.5
-            };
-            let at = place(&label.at) + inward * deep * small;
-            canvas.text(&label.text, at, small, RED, anchor);
+        for (row, one) in (0..).zip(name.split(" / ")) {
+            let below = Vec2::new(0.0, f64::from(row) * 1.3 * small);
+            texts.write(one, beside + below, small, BLUE, Anchor::Start);
         }
     }
-    name(canvas, pattern, &sewing, zoom);
+    let marks = pattern.marks.iter().map(|(_, mark)| placed(mark));
+    let sides = |line: Vec<Point>| {
+        let side = |ends: &[Point]| PathSeg::Line(kurbo::Line::new(ends[0], ends[1]));
+        line.windows(2).map(side).collect::<Vec<_>>()
+    };
+    name(texts, pattern, &sewing, marks.flat_map(sides), zoom);
+}
+
+/// The texts on a pattern, which keep clear of each other.
+struct Texts<'a> {
+    canvas: &'a mut Canvas,
+    taken: Vec<Rect>,
+}
+
+impl Texts<'_> {
+    /// Writes a text at a place, or above or below it where another text leaves no room.
+    fn write(&mut self, text: &str, at: Point, size: f64, color: &str, anchor: Anchor) {
+        let wide = text_width(text, size);
+        let left = match anchor {
+            Anchor::Start => 0.0,
+            Anchor::Middle => wide / 2.0,
+            Anchor::End => wide,
+        };
+        let around = |at: Point| {
+            let corner = at - Vec2::new(left, 0.65 * size);
+            Rect::from_origin_size(corner, (wide, 1.3 * size))
+        };
+        let is_free = |at: &Point| {
+            let own = around(*at);
+            let is_clear = |other: &Rect| own.intersect(*other).area() == 0.0;
+            own.y0 >= 0.0 && own.y1 <= self.canvas.height && self.taken.iter().all(is_clear)
+        };
+        let rows = [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0];
+        let mut places = rows.iter().map(|row| at + Vec2::new(0.0, row * 1.3 * size));
+        let at = places.find(is_free).unwrap_or(at);
+        self.taken.push(around(at));
+        self.canvas.text(text, at, size, color, anchor);
+    }
 }
 
 /// The name of a pattern, what to cut by it, and the grain, where they have the most room.
-fn name(canvas: &mut Canvas, pattern: &Pattern, sewing: &[Point], zoom: f64) {
+fn name(
+    texts: Texts,
+    pattern: &Pattern,
+    sewing: &[Point],
+    marks: impl Iterator<Item = PathSeg>,
+    zoom: f64,
+) {
+    /// Of the pieces of one fabric.
+    const MOST: usize = 8;
+    /// About 30 letters.
+    const WIDEST: f64 = 18.0;
     let mut lines = vec![pattern.name.clone()];
     for cut in &pattern.cuts {
         let turned = match cut.turned.len() {
             0 => String::new(),
             count => format!(", {count} turned over"),
         };
-        lines.push(format!(
-            "{} of {}{turned}",
-            cut.pieces.len() + cut.turned.len(),
-            cut.material
-        ));
+        let pieces: Vec<&String> = cut.pieces.iter().chain(&cut.turned).collect();
+        let of = format!("{} of {}{turned}", pieces.len(), cut.material);
+        // The steps call the pieces by their own names.
+        let is_named = pieces[..] == [&pattern.name];
+        let text = if is_named {
+            of
+        } else {
+            format!("{of}: {}", few(&pieces, MOST, ", "))
+        };
+        lines.extend(wrapped(&text, 1.0, WIDEST));
     }
     let widest = lines.iter().map(|l| text_width(l, 1.0)).fold(0.0, f64::max);
     let rows = f64::from(u32::try_from(lines.len()).unwrap_or(1));
@@ -277,9 +330,9 @@ fn name(canvas: &mut Canvas, pattern: &Pattern, sewing: &[Point], zoom: f64) {
     outline.move_to(sewing[0]);
     sewing[1..].iter().for_each(|p| outline.line_to(*p));
     outline.close_path();
-    let edges: Vec<_> = outline.segments().collect();
+    let edges: Vec<_> = outline.segments().chain(marks).collect();
     let room = |at: Point| {
-        let distance = |s: &kurbo::PathSeg| s.nearest(at, 0.1).distance_sq;
+        let distance = |s: &PathSeg| s.nearest(at, 0.1).distance_sq;
         let nearest = edges
             .iter()
             .map(distance)
@@ -291,7 +344,15 @@ fn name(canvas: &mut Canvas, pattern: &Pattern, sewing: &[Point], zoom: f64) {
             -nearest
         }
     };
+    let Texts { canvas, taken } = texts;
     let area = outline.bounding_box();
+    let room = |at: Point| {
+        let distance = |text: &Rect| {
+            let aside = (text.x0 - at.x).max(at.x - text.x1);
+            aside.max(text.y0 - at.y).max(at.y - text.y1)
+        };
+        taken.iter().map(distance).fold(room(at), f64::min)
+    };
     // Wide texts need room to both sides more than above and below.
     let score = |at: Point, half: f64| {
         let ends = [at, at - Vec2::new(half, 0.0), at + Vec2::new(half, 0.0)];

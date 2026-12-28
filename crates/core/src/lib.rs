@@ -19,5 +19,5 @@ pub use geometry::draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pl
 pub use geometry::outline::{EdgeShape, corner_angles, signed_area};
 pub use instructions::{cut_list, instructions, worked_lines};
 pub use kurbo::{Point, Vec2};
-pub use pattern::{Cut, Label, Notch, Part, Pattern, parts, patterns, seam_letters};
+pub use pattern::{Cut, Label, Notch, Part, Pattern, few, parts, patterns, seam_letters};
 pub use solve::solve;

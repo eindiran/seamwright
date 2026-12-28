@@ -104,7 +104,8 @@ runs along the lengthwise grain.
 | `fold` | The name of a straight edge along y. The panel is drawn as a half, and is mirrored at this edge |
 
 On a folded panel, names get `_r` at larger x and `_l` at smaller x: `side_r`, `tip_l`. An edge that ends at the fold
-is one edge across it, and keeps its name.
+is one edge across it, and keeps its name. A mark is doubled even where it touches the fold, so draw a line across the
+fold on a panel without one. The fold is no edge of the piece.
 
 ```python
 flap_shape = panel(
@@ -192,7 +193,8 @@ flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
 `edges(piece, *, but = None, backward = False)`
 
 All edges of a piece in order. `but` leaves out one or several, and the list starts after them. `backward` lists them
-the other way around, for the layer of a seam that lies face down.
+the other way around, for the layer of a seam that lies face down. A mirrored piece is turned around already, so it
+needs none there.
 
 ## Seams
 
@@ -213,7 +215,7 @@ Sews two or more layers along one line. A layer is an edge, a list of edges that
 | --- | --- |
 | `allowance` | Fabric beside the seam |
 | `kind` | `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`: raw edges with binding around them, and an allowance of 0 |
-| `opening` | The part that stays unsewn at first, to turn the work or for a zip: `(30 * pct, 70 * pct)` of the seam |
+| `opening` | The part that stays unsewn at first, to turn the work or for a zip: `(30 * pct, 70 * pct)` of the seam. Keep it between two corners |
 | `open_for` | Why an opening is never closed, such as `"the cord"` |
 | `caught` | Ends of straps between the layers, each with the place of its middle: `[(handle.start, 8 * cm)]` |
 
@@ -288,7 +290,7 @@ A strap, belt, or tie, with its finished size. The strip to cut follows from it,
 | `fabric` or `bought` | A material, or the name of a bought tape: `bought = "cotton webbing"` |
 | `length` | Without what a seam catches, which is added |
 | `fold` | `"in_four"`: four layers, stitched along both sides. `"tube"`: two layers, sewn and turned |
-| `ends` | `"open"` for an end that disappears in a seam, or `"closed"` for one that shows or is sewn on. A pair for the start and the end |
+| `ends` | Of a strap of fabric: `"open"` for an end that disappears in a seam, or `"closed"` for one that shows or is sewn on. A pair for the start and the end |
 | `allowance` | Of a tube |
 
 `handle.start` and `handle.end` are its ends. They are caught in a seam, or sewn on with `attach()`.
@@ -311,7 +313,8 @@ A zip that two seams hold by its sides, each between a fabric and its lining. `w
 the opening of one seam, use `insert_zip()`.
 
 `left` and `right` are its sides, and `visible` is the width that shows. Both seams list the fabric first, then the side
-of the zip, then the lining, and take their allowance from the zip:
+of the zip, then the lining, and take their allowance from the zip. The instructions say when to open it, so that the
+work can be turned:
 
 ```py
 load("@blocks/shapes.star", "rectangle")
@@ -342,7 +345,7 @@ which is added to the instructions.
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes or quilts them |
 | `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is the place of its point (0, 0), as both panels are drawn, or a mark |
-| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark. All of a strap goes along a mark that is a line. A stuffed limb is sewn on by hand |
+| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
 | `manual(text)` | Anything else, in your words, such as stitching along a mark. No check looks at it |
@@ -350,7 +353,8 @@ which is added to the instructions.
 - Straps are made before the first step
 - Sew what is flat first: hems, pockets, and topstitching before the seams that close a tube around them
 - A seam comes after those that it crosses. A limb is turned before a seam catches it
-- The work ends right side out, and as one thing
+- The work ends right side out, and as one thing or as a pair, such as two mitts
+- Padding that is not `"nonwoven"`, such as fleece, is the last layer of a seam that is turned
 
 ```python
 steps([

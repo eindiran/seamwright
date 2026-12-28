@@ -6,41 +6,54 @@ use kurbo::Point;
 
 use crate::geometry::mouth::{Pressed, pressed};
 use crate::geometry::outline::{EdgeShape, rounded};
-use crate::geometry::path::{edge_names, layer_lengths, run_names};
+use crate::geometry::path::{layer_lengths, lines_between, run_names};
 use crate::geometry::trim::{caught_allowance, strap_on_line, zip_length_mm};
-use crate::pattern::{patches, patterns, seam_letters};
+use crate::pattern::{few, patches, patterns, seam_letters};
 use crate::work::Work;
 use crate::work::nest::two_tubes;
 use crate::work::stack::stack_layers;
 use crate::{
     Attached, BoughtKind, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made, Operation, Seam,
-    SeamKind, StripFold, Target, Trim,
+    SeamKind, Step, StripFold, Target, Trim,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
 #[must_use]
 pub fn cut_list(design: &Design) -> Vec<String> {
+    const MOST: usize = 12;
     let mut out = Vec::new();
     for pattern in patterns(design) {
         let (wide, high) = pattern.size_mm();
         for cut in &pattern.cuts {
             let count = cut.pieces.len() + cut.turned.len();
+            // The steps call the pieces by their own names.
+            let pieces: Vec<&String> = cut.pieces.iter().chain(&cut.turned).collect();
+            let is_told = |piece: &&&String| cut.name.split(" + ").any(|name| name == **piece);
+            let of = if pieces.iter().filter(is_told).count() == count {
+                String::new()
+            } else {
+                format!(", for {}", few(&pieces, MOST, ", "))
+            };
             let turned = match cut.turned.len() {
                 0 => String::new(),
                 all if all == count => ", with the pattern turned over".into(),
                 _ => format!(
-                    ", {} with the pattern turned over",
+                    "{} {} with the pattern turned over",
+                    if of.is_empty() { "," } else { ";" },
                     cut.turned.join(" and ")
                 ),
             };
             let strap = cut.pieces.first().and_then(|piece| design.trims.get(piece));
             let strap = strap.map_or(String::new(), |trim| format!(". {}", make_strap(trim)));
+            let instead = pattern.instead.iter().map(|how| format!(", {how}"));
+            let instead: String = instead.collect();
             out.push(format!(
-                "{}: {count} of {}, {wide:.0} x {high:.0} mm{turned}{strap}",
+                "{}: {count} of {}, {wide:.0} x {high:.0} mm{of}{turned}{instead}{strap}",
                 cut.name, cut.material
             ));
         }
     }
+    out.extend(bindings(design));
     for (name, trim) in &design.trims {
         let Made::Bought { what, .. } = &trim.made else {
             continue;
@@ -60,6 +73,38 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         out.push(format!("{name}: a zip, {long:.0} mm long"));
     }
     out
+}
+
+/// The binding for each bound seam, and for the edges that are finished with it.
+fn bindings(design: &Design) -> Vec<String> {
+    /// Miters at the corners, and ends that lie over each other.
+    const MORE_MM: f64 = 150.0;
+    let seams = design
+        .seams
+        .iter()
+        .filter(|(_, s)| s.kind == SeamKind::Bound);
+    let seams = seams.map(|(name, seam)| (format!("seam \"{name}\""), length_mm(design, seam)));
+    let works = design.steps.iter().filter_map(|step| {
+        let Operation::Finish { edges } = &step.operation else {
+            return None;
+        };
+        let is_bound =
+            |e: &&EdgeName| design.pieces[&e.piece].finishes.get(&e.edge) == Some(&Finish::Bound);
+        let bound: Vec<EdgeName> = edges.iter().filter(is_bound).cloned().collect();
+        let length = |e: &EdgeName| {
+            let panel = design.panel_of(&e.piece)?;
+            Some(EdgeShape::new(panel, panel.edges.get(&e.edge)?)?.length_mm)
+        };
+        let long = bound.iter().filter_map(length).sum();
+        (!bound.is_empty()).then(|| (runs(design, &whole(&bound)), long))
+    });
+    let told = seams.chain(works).map(|(what, long): (String, f64)| {
+        format!(
+            "binding for {what}: {:.0} mm, {MORE_MM:.0} mm of it for corners and ends",
+            long + MORE_MM
+        )
+    });
+    told.collect()
 }
 
 /// How the strip of a strap becomes the strap.
@@ -143,7 +188,7 @@ impl Words<'_> {
     }
 
     fn edges(&self, edges: &[EdgeName]) -> String {
-        edge_names(self.design, edges).join(" + ")
+        runs(self.design, &whole(edges))
     }
 
     fn target(&self, on: &Target) -> String {
@@ -157,7 +202,11 @@ impl Words<'_> {
     fn step(&self, work: &Work, index: usize) -> String {
         let operation = &self.design.steps[index].operation;
         match operation {
-            Operation::Sew { seam } => self.sew(work, seam),
+            Operation::Sew { seam } => {
+                let zip = self.zip_to_open(work, seam, index);
+                let zip = zip.map(|zip| sentence(&format!("open {zip} halfway")) + " ");
+                zip.unwrap_or_default() + &self.sew(work, seam)
+            }
             Operation::Close { seam } => format!("sew the opening of {} shut", self.seam(seam)),
             Operation::Turn { through } => {
                 format!(
@@ -242,6 +291,33 @@ impl Words<'_> {
         }
     }
 
+    /// A zip that this seam is the first one to shut in, in work that is turned later.
+    fn zip_to_open(&self, work: &Work, name: &str, index: usize) -> Option<&String> {
+        let steps = &self.design.steps;
+        let is_turn = |step: &Step| matches!(step.operation, Operation::Turn { .. });
+        if !steps[index..].iter().any(is_turn) {
+            return None;
+        }
+        self.design.zippers.keys().find(|zipper| {
+            let holds = |seam: &str| {
+                let zip = self.design.seams[seam].zip.as_ref();
+                zip.is_some_and(|zip| zip.zipper == **zipper)
+            };
+            let sewn: Vec<&str> = steps[..index].iter().filter_map(sewn_by).collect();
+            let sides = sewn.iter().filter(|s| holds(s)).count();
+            let Some(last) = sewn.iter().rposition(|s| holds(s)).filter(|_| sides > 1) else {
+                return false;
+            };
+            let held = &self.design.seams[sewn[last]].layers[0].runs[0].piece;
+            let body = work.joined_to(held);
+            let shuts = |seam: &str| {
+                let is_dart = self.design.seams[seam].kind.is_within_piece();
+                !is_dart && work.pieces_of(seam).iter().any(|p| body.contains(p))
+            };
+            shuts(name) && !sewn[last + 1..].iter().any(|s| shuts(s))
+        })
+    }
+
     fn sew(&self, work: &Work, name: &str) -> String {
         let seam = &self.design.seams[name];
         let titled = self.seam(name);
@@ -322,13 +398,7 @@ impl Words<'_> {
     }
 
     fn runs(&self, layer: &Layer) -> String {
-        let piece = &layer.runs[0].piece;
-        let count = self.design.panel_of(piece).map_or(0, |p| p.outline.len());
-        let is_own = |r: &EdgeRun| r.piece == *piece && r.is_whole();
-        if count > 1 && layer.runs.len() == count && layer.runs.iter().all(is_own) {
-            return format!("{piece} all around");
-        }
-        run_names(self.design, &layer.runs).join(" + ")
+        runs(self.design, &layer.runs)
     }
 
     fn dart(&self, seam: &Seam, titled: &str) -> String {
@@ -368,6 +438,44 @@ impl Words<'_> {
     }
 }
 
+fn sewn_by(step: &Step) -> Option<&str> {
+    match &step.operation {
+        Operation::Sew { seam } => Some(seam),
+        _ => None,
+    }
+}
+
+fn whole(edges: &[EdgeName]) -> Vec<EdgeRun> {
+    let whole = |e: &EdgeName| EdgeRun::whole(&e.piece, &e.edge);
+    edges.iter().map(whole).collect()
+}
+
+/// Edges that follow each other. Most of a piece is told by the edges that are left out.
+fn runs(design: &Design, all: &[EdgeRun]) -> String {
+    let of_piece = |runs: &[EdgeRun]| {
+        let piece = &runs[0].piece;
+        let named = run_names(design, runs).join(" + ");
+        let outline = design.panel_of(piece).map_or(&[][..], |p| &p.outline);
+        if outline.len() < 2 || !runs.iter().all(EdgeRun::is_whole) {
+            return named;
+        }
+        let is_out = |edge: &&String| !runs.iter().any(|r| r.edge == **edge);
+        let out = outline.iter().filter(is_out);
+        let out: Vec<EdgeRun> = out.map(|edge| EdgeRun::whole(piece, edge)).collect();
+        if out.is_empty() {
+            return format!("{piece} all around");
+        }
+        let out = run_names(design, &out).join(", ");
+        let but = format!(
+            "{piece} (all but {})",
+            out.replace(&format!("{piece}."), "")
+        );
+        if but.len() < named.len() { but } else { named }
+    };
+    let pieces = all.chunk_by(|a, b| a.piece == b.piece);
+    pieces.map(of_piece).collect::<Vec<_>>().join(" + ")
+}
+
 fn side(face: Face) -> &'static str {
     match face {
         Face::Up => " (right side up)",
@@ -385,54 +493,78 @@ fn length_mm(design: &Design, seam: &Seam) -> f64 {
 /// Empty for a step that no line shows.
 #[must_use]
 pub fn worked_lines(design: &Design, step: &Operation) -> Vec<(String, Vec<Vec<Point>>)> {
-    let mut out: Vec<(String, Vec<Vec<Point>>)> = Vec::new();
-    let mut add = |run: &EdgeRun| {
-        let panel = design.panel_of(&run.piece);
-        let shape = panel.and_then(|p| EdgeShape::new(p, p.edges.get(&run.edge)?));
-        let Some(line) = shape.map(|s| s.between(run.start, run.end)) else {
-            return;
-        };
-        match out.iter_mut().find(|(piece, _)| *piece == run.piece) {
-            Some((_, lines)) => lines.push(line),
-            None => out.push((run.piece.clone(), vec![line])),
-        }
+    let seam = |name: &String| &design.seams[name];
+    let all = |name: &String| lines_between(design, seam(name), (0.0, 1.0));
+    let open = |name: &String| match seam(name).opening {
+        Some(open) => lines_between(design, seam(name), open),
+        None => all(name),
     };
-    let seam = |name: &String| design.seams[name].layers.iter().flat_map(|l| &l.runs);
-    let edges = |edges: &[EdgeName]| -> Vec<EdgeRun> {
-        edges
-            .iter()
-            .map(|e| EdgeRun::whole(&e.piece, &e.edge))
+    let sewn = |name: &String| {
+        let (from, to) = seam(name).opening.unwrap_or((1.0, 1.0));
+        let parts = [(0.0, from), (to, 1.0)].into_iter();
+        parts
+            .flat_map(|part| lines_between(design, seam(name), part))
             .collect()
     };
-    match step {
-        Operation::Sew { seam: name }
-        | Operation::Close { seam: name }
-        | Operation::Zip { seam: name, .. } => {
-            seam(name).for_each(&mut add);
+    let edges = |edges: &'_ [EdgeName]| -> Vec<(&str, Vec<Point>)> {
+        let shape = |e: &EdgeName| {
+            let (piece, panel) = design.pieces.get_key_value(&e.piece)?;
+            let panel = &design.panels[&panel.panel];
+            let shape = EdgeShape::new(panel, panel.edges.get(&e.edge)?)?;
+            Some((piece.as_str(), shape.points))
+        };
+        edges.iter().filter_map(shape).collect()
+    };
+    let lines: Vec<(&str, Vec<Point>)> = match step {
+        Operation::Sew { seam } => sewn(seam),
+        Operation::Close { seam }
+        | Operation::Zip { seam, .. }
+        | Operation::Turn {
+            through: Target::Seam { seam },
         }
-        Operation::Finish { edges: on } | Operation::Thread { through: on, .. } => {
-            edges(on).iter().for_each(&mut add);
+        | Operation::Stuff {
+            through: Target::Seam { seam },
+            ..
+        } => open(seam),
+        Operation::Press {
+            target: Target::Seam { seam },
         }
-        Operation::Turn { through: on }
-        | Operation::Stuff { through: on, .. }
-        | Operation::Press { target: on }
-        | Operation::Topstitch { target: on } => match on {
-            Target::Seam { seam: name } => seam(name).for_each(&mut add),
-            Target::Edges { edges: on } => edges(on).iter().for_each(&mut add),
-            Target::Piece { .. } => {}
-        },
+        | Operation::Topstitch {
+            target: Target::Seam { seam },
+        } => all(seam),
+        Operation::Finish { edges: on }
+        | Operation::Thread { through: on, .. }
+        | Operation::Turn {
+            through: Target::Edges { edges: on },
+        }
+        | Operation::Stuff {
+            through: Target::Edges { edges: on },
+            ..
+        }
+        | Operation::Press {
+            target: Target::Edges { edges: on },
+        }
+        | Operation::Topstitch {
+            target: Target::Edges { edges: on },
+        } => edges(on),
         Operation::SewOn { piece, onto, .. } => {
-            let lines = patches(design, onto).into_iter();
-            let own = lines
-                .filter(|(name, _)| name == piece)
-                .map(|(_, line)| line);
-            out.push((onto.clone(), own.collect()));
+            let laid = patches(design, onto).into_iter();
+            let own = laid.filter(|(name, _)| name == piece);
+            own.map(|(_, line)| (onto.as_str(), line)).collect()
         }
         Operation::Attach { piece, mark, .. } => {
             let mark = design.panel_of(piece).and_then(|p| p.marks.get(mark));
-            out.push((piece.clone(), mark.cloned().into_iter().collect()));
+            let mark = mark.into_iter().cloned();
+            mark.map(|line| (piece.as_str(), line)).collect()
         }
-        Operation::Stack { .. } | Operation::Insert { .. } | Operation::Manual => {}
+        _ => Vec::new(),
+    };
+    let mut out: Vec<(String, Vec<Vec<Point>>)> = Vec::new();
+    for (piece, line) in lines {
+        match out.iter_mut().find(|(known, _)| known == piece) {
+            Some((_, lines)) => lines.push(line),
+            None => out.push((piece.to_owned(), vec![line])),
+        }
     }
     out
 }

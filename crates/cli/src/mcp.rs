@@ -128,12 +128,8 @@ impl Server {
                 "nothing was written, because the design has errors\n{}",
                 Report::new(&project)
             );
-            let files = project.export(&request.output_dir, request.paper.paper())?;
-            let names: Vec<String> = files
-                .iter()
-                .map(|f| format!("wrote {}", f.display()))
-                .collect();
-            Ok(vec![ContentBlock::text(names.join("\n"))])
+            let told = project.export(&request.output_dir, request.paper.paper())?;
+            Ok(vec![ContentBlock::text(told.join("\n"))])
         })
         .await
     }

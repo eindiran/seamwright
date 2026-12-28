@@ -1,6 +1,8 @@
 //! The PDF: how to print it, what to cut, how to sew it, and the patterns over as many pages as they take.
 
-use seamwright_core::{Design, Operation, Point, Vec2, cut_list, instructions, worked_lines};
+use seamwright_core::{
+    Design, EdgeShape, Operation, Point, Vec2, cut_list, instructions, patterns, worked_lines,
+};
 
 use crate::canvas::{
     Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, pdf, shortened, text_width, wrapped,
@@ -12,14 +14,22 @@ const THIN: Line = Line {
     width: 0.2,
     dash: "",
 };
+const WORKED: Line = Line {
+    color: RED,
+    width: 0.8,
+    dash: "",
+};
 const TEXT: f64 = 3.2;
 const LEADING: f64 = 4.8;
-/// The width and height of the drawing beside a step.
-const PICTURE: Vec2 = Vec2::new(56.0, 30.0);
+/// The width of the drawing beside a step.
+const PICTURE: f64 = 56.0;
 
-pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<Vec<u8>> {
+/// The PDF, and how many pages it has.
+pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<(usize, Vec<u8>)> {
+    let mut printed = patterns(design);
+    printed.retain(|p| p.instead.is_none());
     let mut pages = Pages::new(title, paper);
-    front(&mut pages, design);
+    front(&mut pages, &Sheet::new(design, &printed, paper, true));
     if !design.assumptions.is_empty() {
         pages.heading("Assumed");
         for text in &design.assumptions {
@@ -37,11 +47,11 @@ pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<Vec
     }
     let mut all = pages.done;
     all.push(pages.page);
-    let sheet = Sheet::new(design, paper, false);
+    let sheet = Sheet::new(design, &printed, paper, false);
     for (name, corner) in sheet.pages() {
         all.push(tile(&sheet, &name, corner, title));
     }
-    pdf(&all)
+    Ok((all.len(), pdf(&all)?))
 }
 
 /// The title at the bottom of a page.
@@ -94,7 +104,7 @@ impl<'a> Pages<'a> {
         /// A text that is higher goes on over the page.
         const TOGETHER: f64 = 100.0;
         let left = MARGIN + 10.0;
-        let aside = picture.map_or(0.0, |_| PICTURE.x + 6.0);
+        let aside = picture.map_or(0.0, |_| PICTURE + 6.0);
         let lines = wrapped(text, TEXT, self.paper.width - MARGIN - left - aside);
         let rows = f64::from(u32::try_from(lines.len()).unwrap_or(1));
         let height = picture.map_or(0.0, |p| p.height).max(rows * LEADING);
@@ -103,7 +113,7 @@ impl<'a> Pages<'a> {
         let at = Point::new(left - 3.0, top + 2.0);
         self.page.title(mark, at, TEXT, Anchor::End);
         if let Some(picture) = picture {
-            let at = Point::new(self.paper.width - MARGIN - PICTURE.x, top);
+            let at = Point::new(self.paper.width - MARGIN - PICTURE, top);
             let size = Vec2::new(picture.width, picture.height);
             self.page.place(picture, Point::ZERO, size, at, 1.0);
         }
@@ -121,7 +131,7 @@ impl<'a> Pages<'a> {
 }
 
 /// How to print and join the pages, with all patterns at a small scale.
-fn front(pages: &mut Pages, design: &Design) {
+fn front(pages: &mut Pages, sheet: &Sheet) {
     const SQUARE: f64 = 100.0;
     pages.need(0.0);
     let mut top = 2.0 * MARGIN;
@@ -162,7 +172,6 @@ fn front(pages: &mut Pages, design: &Design) {
     }
     pages.y = top + SQUARE + 10.0;
 
-    let sheet = Sheet::new(design, pages.paper, true);
     let size = Vec2::new(sheet.canvas.width, sheet.canvas.height);
     let step = pages.paper.step();
     let tiles = sheet.pages();
@@ -214,84 +223,94 @@ fn tile(sheet: &Sheet, name: &str, corner: Point, title: &str) -> Canvas {
     page
 }
 
-/// The pieces of a step, as they are cut, with the lines that it is worked along.
+/// The pieces of a step in rows, as they are cut, each with its name and the lines that it is worked along.
 fn picture(design: &Design, step: &Operation) -> Option<Canvas> {
-    const MOST: usize = 4;
+    /// More are too small to tell apart.
+    const MOST: usize = 16;
     const GAP: f64 = 3.0;
     const NAME: f64 = 2.2;
-    let worked = worked_lines(design, step);
-    let colors = colors(design);
-    let line = |piece: &str| -> Option<Vec<Point>> {
-        let panel = design.panel_of(piece)?;
-        let edges = panel.outline.iter().filter_map(|name| {
-            let shape = seamwright_core::EdgeShape::new(panel, &panel.edges[name])?;
-            Some(shape.points)
-        });
-        Some(edges.flatten().collect())
-    };
-    let shown: Vec<_> = worked
-        .iter()
-        .take(MOST)
-        .filter_map(|(piece, lines)| Some((piece, line(piece)?, lines)))
-        .collect();
-    if shown.is_empty() {
-        return None;
+    /// Below each row, for the names.
+    const FOOT: f64 = 5.0;
+    /// The height of a single piece, and of all rows.
+    const HIGHEST: [f64; 2] = [25.0, 60.0];
+    struct Shown {
+        name: String,
+        outline: Vec<Point>,
+        lines: Vec<Vec<Point>>,
+        size: Vec2,
+        fill: String,
     }
-    // Seen from its right side, a piece that is cut turned over is drawn turned over.
-    let seen = |piece: &str, p: &Point| {
-        Point::new(
-            if design.pieces[piece].mirrored {
-                -p.x
-            } else {
-                p.x
-            },
-            -p.y,
-        )
-    };
-    let boxes: Vec<(Point, Vec2)> = shown
-        .iter()
-        .map(|(piece, outline, _)| {
-            let points: Vec<Point> = outline.iter().map(|p| seen(piece, p)).collect();
-            let (low, high) = corners(&points);
-            (low, high - low)
+    let colors = colors(design);
+    let worked = worked_lines(design, step);
+    let more = worked.len().saturating_sub(MOST);
+    let shown = worked.into_iter().take(MOST).filter_map(|(name, lines)| {
+        // Seen from its right side, a piece that is cut turned over is drawn turned over.
+        let side = if design.pieces[&name].mirrored {
+            -1.0
+        } else {
+            1.0
+        };
+        let seen = |p: &Point| Point::new(side * p.x, -p.y);
+        let panel = design.panel_of(&name)?;
+        let edges = panel.outline.iter();
+        let edges = edges.filter_map(|edge| EdgeShape::new(panel, &panel.edges[edge]));
+        let outline: Vec<Point> = edges.flat_map(|e| e.points).map(|p| seen(&p)).collect();
+        let (low, high) = corners(&outline);
+        let place = |p: Point| p - low.to_vec2();
+        let line = |line: Vec<Point>| line.iter().map(|p| place(seen(p))).collect();
+        Some(Shown {
+            outline: outline.into_iter().map(place).collect(),
+            lines: lines.into_iter().map(line).collect(),
+            size: high - low,
+            fill: colors[panel.material.as_str()].clone(),
+            name: shortened(&name, NAME, PICTURE),
         })
-        .collect();
-    let count = f64::from(u32::try_from(boxes.len()).unwrap_or(1));
-    let wide: f64 = boxes.iter().map(|b| b.1.x).sum();
-    let high = boxes.iter().map(|b| b.1.y).fold(0.0, f64::max);
-    let scale = ((PICTURE.x - (count - 1.0) * GAP - 1.0) / wide).min((PICTURE.y - 5.0) / high);
-    let mut canvas = Canvas::new(PICTURE.x, high * scale + 6.0);
-    let (mut x, mut named) = (0.5, 0.0);
-    for ((piece, outline, lines), (low, size)) in shown.into_iter().zip(boxes) {
-        let place = |p: &Point| Point::new(x, 0.5) + (seen(piece, p) - low) * scale;
-        let outline: Vec<Point> = outline.iter().map(place).collect();
-        let material = &design.panel_of(piece)?.material;
-        canvas.area(&outline, &colors[material.as_str()]);
+    });
+    let shown: Vec<Shown> = shown.collect();
+    let highest = shown.iter().map(|s| s.size.y).reduce(f64::max)?;
+    // The middle of the top of each piece, and the height of all rows.
+    let rows = |scale: f64| {
+        let (mut x, mut y, mut high) = (0.0, 0.5, 0.0_f64);
+        let mut places = Vec::new();
+        for piece in &shown {
+            let wide = (piece.size.x * scale).max(text_width(&piece.name, NAME));
+            if x > 0.0 && x + wide > PICTURE {
+                (x, y, high) = (0.0, y + high + FOOT, 0.0);
+            }
+            places.push(Point::new(x + wide / 2.0, y));
+            x += wide + GAP;
+            high = high.max(piece.size.y * scale);
+        }
+        (places, y + high + FOOT)
+    };
+    let widest = shown.iter().map(|s| s.size.x).fold(0.0, f64::max);
+    let largest = (HIGHEST[0] / highest).min((PICTURE - 1.0) / widest);
+    let mut scales = (0..20).map(|i| largest * 0.9_f64.powi(i));
+    let scale = scales.find(|scale| rows(*scale).1 <= HIGHEST[1]);
+    let scale = scale.unwrap_or(0.1 * largest);
+    let (tops, height) = rows(scale);
+    let foot = if more > 0 { FOOT } else { 0.0 };
+    let mut canvas = Canvas::new(PICTURE, height + foot);
+    for (piece, top) in shown.iter().zip(tops) {
+        let left = top - Vec2::new(piece.size.x * scale / 2.0, 0.0);
+        let placed = |line: &[Point]| -> Vec<Point> {
+            line.iter().map(|p| left + p.to_vec2() * scale).collect()
+        };
+        let outline = placed(&piece.outline);
+        canvas.area(&outline, &piece.fill);
         canvas.line(&outline, true, THIN);
-        for line in lines {
-            let line: Vec<Point> = line.iter().map(place).collect();
-            match line[..] {
+        for line in &piece.lines {
+            match placed(line)[..] {
                 [at] => canvas.dot(at, 0.8, RED),
-                _ => canvas.line(
-                    &line,
-                    false,
-                    Line {
-                        color: RED,
-                        width: 0.8,
-                        dash: "",
-                    },
-                ),
+                ref line => canvas.line(line, false, WORKED),
             }
         }
-        // The text of the step names the pieces in the same order, so a name without room is left out.
-        let half = text_width(piece, NAME) / 2.0;
-        let middle = (x + size.x * scale / 2.0).clamp(half, (PICTURE.x - half).max(half));
-        if middle - half >= named {
-            let below = Point::new(middle, high * scale + 3.5);
-            canvas.text(piece, below, NAME, BLUE, Anchor::Middle);
-            named = middle + half + 1.0;
-        }
-        x += size.x * scale + GAP;
+        let below = top + Vec2::new(0.0, piece.size.y * scale + 3.0);
+        canvas.text(&piece.name, below, NAME, BLUE, Anchor::Middle);
+    }
+    if more > 0 {
+        let at = Point::new(0.0, height + foot / 2.0);
+        canvas.text(&format!("and {more} more"), at, NAME, BLUE, Anchor::Start);
     }
     Some(canvas)
 }

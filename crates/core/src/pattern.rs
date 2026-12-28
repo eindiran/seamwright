@@ -10,7 +10,7 @@ use crate::geometry::mouth::{Mouth, other_end, pleats};
 use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, rounded, sewing_line,
 };
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths};
 use crate::geometry::trim::{catching, spans, straps_on};
 use crate::{Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
 
@@ -40,6 +40,15 @@ pub struct Label {
     pub inward: Vec2,
 }
 
+impl Label {
+    /// Whether it is the letter of a seam, or a few of them.
+    #[must_use]
+    pub fn is_letter(&self) -> bool {
+        let is_one = |one: &str| one.chars().all(|c| c.is_ascii_uppercase());
+        self.text.split(" / ").all(is_one)
+    }
+}
+
 /// Pieces that are cut from one fabric by one pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cut {
@@ -61,12 +70,14 @@ pub struct Pattern {
     pub notches: Vec<Notch>,
     pub labels: Vec<Label>,
     /// Lines and places inside the outline, with a name where they have one: marks, darts, pleats, straps,
-    /// and the pieces that are sewn onto it.
+    /// and the pieces that are sewn onto it. A name that is not for all pieces has the others behind it.
     pub marks: Vec<(String, Vec<Point>)>,
     /// The parts of the sewing line that stay open until the work is turned.
     pub openings: Vec<Vec<Point>>,
     /// The strip of a strap, which is easier to measure than to cut from a pattern.
     pub is_strip: bool,
+    /// How it is cut without printing it, where that is easier.
+    pub instead: Option<String>,
 }
 
 impl Pattern {
@@ -269,7 +280,10 @@ fn notches(design: &Design, piece: &str) -> Vec<Notch> {
                     let touching = covers.filter(|c| c.0 - 1e-9 <= at && at <= c.1 + 1e-9);
                     width = touching.map(|c| c.2.width_mm()).fold(width, f64::max);
                 }
-                out.push(notch(on_line, across / across.hypot().max(1e-9), width));
+                // A bound edge has no allowance to cut into.
+                if width > 0.0 {
+                    out.push(notch(on_line, across / across.hypot().max(1e-9), width));
+                }
             }
         }
     }
@@ -397,22 +411,10 @@ pub(crate) fn patches(design: &Design, onto: &str) -> Vec<(String, Vec<Point>)> 
 
 /// The parts of a piece's sewing line that a seam leaves open.
 fn openings(design: &Design, piece: &str) -> Vec<Vec<Point>> {
-    let mut out = Vec::new();
-    for seam in design.seams.values() {
-        let Some((from, to)) = seam.opening else {
-            continue;
-        };
-        for path in paths(design, seam) {
-            for leg in path.legs.iter().filter(|leg| leg.run.piece == piece) {
-                let (a, b) = (from.max(leg.begin), to.min(leg.end));
-                if a < b {
-                    let (a, b) = (leg.on_edge(a), leg.on_edge(b));
-                    out.push(leg.shape.between(a.min(b), a.max(b)));
-                }
-            }
-        }
-    }
-    out
+    let seams = design.seams.values();
+    let open = seams.filter_map(|seam| Some(lines_between(design, seam, seam.opening?)));
+    let own = open.flatten().filter(|(on, _)| *on == piece);
+    own.map(|(_, line)| line).collect()
 }
 
 /// What is drawn inside a piece.
@@ -456,6 +458,7 @@ fn bare_patterns(design: &Design) -> Vec<Pattern> {
             marks: Vec::new(),
             openings: Vec::new(),
             is_strip: design.is_strap(name),
+            instead: None,
         })
     };
     design.pieces.iter().filter_map(bare).collect()
@@ -470,7 +473,7 @@ pub fn patterns(design: &Design) -> Vec<Pattern> {
     let letters = seam_letters(design);
     // The text that says how a strap is made is for all that share its pattern.
     let strap = |piece: &str| design.trims.get(piece).map(|t| (&t.made, t.width_mm));
-    let mut out: Vec<Pattern> = Vec::new();
+    let mut groups: Vec<Vec<Pattern>> = Vec::new();
     for (name, piece) in &design.pieces {
         let panel = &design.panels[&piece.panel];
         let one = |is_it: bool| Vec::from_iter(is_it.then(|| name.clone()));
@@ -490,96 +493,197 @@ pub fn patterns(design: &Design) -> Vec<Pattern> {
             marks: marks(design, name, panel),
             openings: openings(design, name),
             is_strip: design.is_strap(name),
+            instead: None,
         };
-        let is_same = |p: &&mut Pattern| {
-            strap(&p.name) == strap(name)
-                && is_close(&p.cut_line, &own.cut_line)
-                && is_close(&p.sewing_line, &own.sewing_line)
+        let is_same = |group: &&mut Vec<Pattern>| {
+            let known = &group[0];
+            strap(&known.name) == strap(name)
+                && is_close(&known.cut_line, &own.cut_line)
+                && is_close(&known.sewing_line, &own.sewing_line)
         };
-        match out.iter_mut().find(is_same) {
-            Some(known) => share(known, own),
-            None => out.push(own),
+        match groups.iter_mut().find(is_same) {
+            Some(group) => group.push(own),
+            None => groups.push(vec![own]),
         }
     }
-    for pattern in &mut out {
-        // An opening has a notch at both ends, and one between them would be taken for an end.
-        let is_between = |at: Point, line: &Vec<Point>| {
-            let ends = [line[0], line[line.len() - 1]];
-            distance_to(line, at) < SAME_PLACE_MM
-                && ends.iter().all(|end| end.distance(at) > SAME_PLACE_MM)
-        };
-        let openings = &pattern.openings;
-        pattern
-            .notches
-            .retain(|n| !openings.iter().any(|line| is_between(n.at, line)));
-        for cut in &mut pattern.cuts {
-            cut.name = named(design, cut.pieces.iter().chain(&cut.turned));
-        }
-        let all = pattern
-            .cuts
-            .iter()
-            .flat_map(|c| c.pieces.iter().chain(&c.turned));
-        pattern.name = named(design, all);
+    let mut out: Vec<Pattern> = groups.into_iter().map(|g| shared(design, g)).collect();
+    let instead: Vec<Option<String>> = out.iter().map(|p| instead(p, &out)).collect();
+    for (pattern, instead) in out.iter_mut().zip(instead) {
+        pattern.instead = instead;
     }
     out
 }
 
+/// How a pattern is cut without printing it: a large rectangle with nothing on it is measured on the
+/// fabric faster than its pages are taped, and batting without allowance is cut by the seam of its cover.
+fn instead(pattern: &Pattern, all: &[Pattern]) -> Option<String> {
+    /// Smaller ones share a page with others.
+    const LARGE_MM: f64 = 260.0;
+    let is_bare =
+        pattern.notches.is_empty() && pattern.marks.is_empty() && pattern.openings.is_empty();
+    let (wide, high) = pattern.size_mm();
+    if !is_bare || pattern.is_strip || wide.max(high) < LARGE_MM {
+        return None;
+    }
+    let from_corner = |line: &[Point]| -> Vec<Point> {
+        let (low, _) = bounds(line);
+        line.iter().map(|p| *p - low.to_vec2()).collect()
+    };
+    let own = from_corner(&pattern.cut_line);
+    let is_rectangle = own.iter().all(|p| {
+        let is_end = |v: f64, far: f64| v.abs() < 0.01 || (v - far).abs() < 0.01;
+        is_end(p.x, wide) && is_end(p.y, high)
+    });
+    if is_rectangle {
+        return Some("measured on the fabric".into());
+    }
+    let is_cover = |p: &&Pattern| {
+        !std::ptr::eq(*p, pattern) && is_same_line(&from_corner(&p.sewing_line), &own)
+    };
+    let cover = all.iter().find(is_cover)?;
+    Some(format!("cut by the dashed line of {}", cover.name))
+}
+
 /// The only piece, or the panels that some pieces are cut from.
 fn named<'a>(design: &Design, pieces: impl Iterator<Item = &'a String>) -> String {
-    const MOST: usize = 4;
     let pieces: Vec<&String> = pieces.collect();
     if let [only] = pieces[..] {
         return only.clone();
     }
-    let panels: BTreeSet<&str> = pieces
-        .iter()
-        .map(|p| design.pieces[*p].panel.as_str())
-        .collect();
-    let panels: Vec<&str> = panels.into_iter().collect();
-    match panels.len().saturating_sub(MOST) {
-        0 => panels.join(" + "),
-        more => format!("{} and {more} more", panels[..MOST].join(" + ")),
+    let panels = pieces.iter().map(|p| &design.pieces[*p].panel);
+    let panels: Vec<&String> = panels.collect::<BTreeSet<_>>().into_iter().collect();
+    few(&panels, 4, " + ")
+}
+
+/// Some names, and how many more there are.
+#[must_use]
+pub fn few<T: AsRef<str>>(names: &[T], most: usize, between: &str) -> String {
+    let shown: Vec<&str> = names.iter().take(most).map(T::as_ref).collect();
+    match names.len().saturating_sub(most) {
+        0 => shown.join(between),
+        more => format!("{} and {more} more", shown.join(between)),
     }
 }
 
-/// Adds the pieces of a pattern to another one with the same outline, and all that is printed for them.
-fn share(known: &mut Pattern, own: Pattern) {
-    for cut in own.cuts {
-        match known.cuts.iter_mut().find(|c| c.material == cut.material) {
-            Some(same) => {
-                same.pieces.extend(cut.pieces);
-                same.turned.extend(cut.turned);
+/// What is told at one place of a pattern, each text with the pieces that it is for.
+#[derive(Default)]
+struct Told(Vec<(String, Vec<String>)>);
+
+impl Told {
+    fn add(&mut self, text: String, piece: &str) {
+        let at = self.0.iter().position(|(known, _)| *known == text);
+        let at = at.unwrap_or_else(|| {
+            self.0.push((text, Vec::new()));
+            self.0.len() - 1
+        });
+        let on = &mut self.0[at].1;
+        if !on.iter().any(|known| known == piece) {
+            on.push(piece.to_owned());
+        }
+    }
+
+    /// A text that is not for all `count` pieces says for which.
+    fn text(&self, count: usize) -> String {
+        let texts = self.0.iter().map(|(text, on)| {
+            if on.len() >= count {
+                text.clone()
+            } else {
+                let on = format!("{text} ({})", few(on, 3, ", "));
+                on.trim_start().to_owned()
             }
-            None => known.cuts.push(cut),
-        }
-    }
-    let is_at = |a: &Point, b: &Point| a.distance(*b) < SAME_PLACE_MM;
-    for notch in own.notches {
-        if !known.notches.iter().any(|n| is_at(&n.outer, &notch.outer)) {
-            known.notches.push(notch);
-        }
-    }
-    for label in own.labels {
-        match known.labels.iter_mut().find(|l| is_at(&l.at, &label.at)) {
-            Some(same) => add_name(&mut same.text, &label.text),
-            None => known.labels.push(label),
-        }
-    }
-    known.openings.extend(own.openings);
-    for (name, line) in own.marks {
-        let back: Vec<Point> = line.iter().rev().copied().collect();
-        let is_same = |known: &[Point]| is_close(known, &line) || is_close(known, &back);
-        match known.marks.iter_mut().find(|(_, known)| is_same(known)) {
-            Some((same, _)) => add_name(same, &name),
-            None => known.marks.push((name, line)),
-        }
+        });
+        texts.collect::<Vec<_>>().join(" / ")
     }
 }
 
-/// Adds a name to those that share a place.
-fn add_name(names: &mut String, name: &str) {
-    if !names.split(" / ").any(|known| known == name) {
-        *names = format!("{names} / {name}");
+/// One pattern for all pieces that have the same outline, with all that is printed for them.
+fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
+    let count = group.len();
+    let is_at = |a: &Point, b: &Point| a.distance(*b) < SAME_PLACE_MM;
+    let mut cuts: Vec<Cut> = Vec::new();
+    let mut notches: Vec<Notch> = Vec::new();
+    let mut labels: Vec<(Label, Told)> = Vec::new();
+    let mut marks: Vec<(Vec<Point>, Told)> = Vec::new();
+    let mut openings: Vec<Vec<Point>> = Vec::new();
+    let mut lines = None;
+    for own in group {
+        for cut in own.cuts {
+            match cuts.iter_mut().find(|c| c.material == cut.material) {
+                Some(same) => {
+                    same.pieces.extend(cut.pieces);
+                    same.turned.extend(cut.turned);
+                }
+                None => cuts.push(cut),
+            }
+        }
+        for notch in own.notches {
+            if !notches.iter().any(|n| is_at(&n.outer, &notch.outer)) {
+                notches.push(notch);
+            }
+        }
+        for label in own.labels {
+            // An opening is beside the letter of its seam, and is told apart from it.
+            let is_same = |(known, _): &(Label, Told)| {
+                is_at(&known.at, &label.at) && known.is_letter() == label.is_letter()
+            };
+            let at = labels.iter().position(is_same).unwrap_or_else(|| {
+                labels.push((label.clone(), Told::default()));
+                labels.len() - 1
+            });
+            labels[at].1.add(label.text, &own.name);
+        }
+        for (name, line) in own.marks {
+            let back: Vec<Point> = line.iter().rev().copied().collect();
+            let is_same =
+                |(known, _): &(Vec<Point>, Told)| is_close(known, &line) || is_close(known, &back);
+            let at = marks.iter().position(is_same).unwrap_or_else(|| {
+                marks.push((line.clone(), Told::default()));
+                marks.len() - 1
+            });
+            marks[at].1.add(name, &own.name);
+        }
+        openings.extend(own.openings);
+        lines.get_or_insert((own.cut_line, own.sewing_line, own.is_strip));
+    }
+    // An opening has a notch at both ends, and one between them would be taken for an end.
+    notches.retain(|notch| {
+        !openings.iter().any(|line| {
+            let ends = [line[0], line[line.len() - 1]];
+            distance_to(line, notch.at) < SAME_PLACE_MM
+                && ends.iter().all(|end| !is_at(end, &notch.at))
+        })
+    });
+    let pieces =
+        |cut: &Cut| -> Vec<String> { cut.pieces.iter().chain(&cut.turned).cloned().collect() };
+    for cut in &mut cuts {
+        cut.name = named(design, pieces(cut).iter());
+    }
+    let (cut_line, sewing_line, is_strip) = lines.expect("a group has a piece");
+    Pattern {
+        name: named(
+            design,
+            cuts.iter().flat_map(pieces).collect::<Vec<_>>().iter(),
+        ),
+        cuts,
+        cut_line,
+        sewing_line,
+        notches,
+        labels: labels
+            .into_iter()
+            .map(|(label, told)| {
+                // Letters are matched with those of the other layers anyway.
+                let count = if label.is_letter() { 0 } else { count };
+                let text = told.text(count);
+                Label { text, ..label }
+            })
+            .collect(),
+        marks: marks
+            .into_iter()
+            .map(|(line, told)| (told.text(count), line))
+            .collect(),
+        openings,
+        is_strip,
+        instead: None,
     }
 }
 

@@ -56,7 +56,6 @@ steps([
     sew("zip_back", note = "The sides have to be level with those of the front"),
     press("zip_back"),
     topstitch("zip_back", note = "Keep the front out of the way"),
-    manual("Open the zip halfway"),
     sew("around"),
     sew("lining"),
     turn(through = "lining", note = "Push the corners out with a blunt stick"),
