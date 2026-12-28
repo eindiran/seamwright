@@ -51,6 +51,15 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
     out
 }
 
+/// A width in millimeters, with a decimal where it is only a few.
+fn narrow(mm: f64) -> String {
+    if mm < 9.95 {
+        format!("{mm:.1}")
+    } else {
+        format!("{mm:.0}")
+    }
+}
+
 /// The longer and the shorter side of the box around a piece, without its allowance.
 fn extent(design: &Design, piece: &str) -> Option<(f64, f64)> {
     let line = sewing_line(design.panel_of(piece)?);
@@ -284,7 +293,8 @@ impl<'a> Handling<'a, '_> {
                 _ if !is_edge => return self.reach_in(way.piece, gap, place),
                 _ => return self.pull_through(way.piece),
             };
-            let reason = format!("the work is turned through {gap:.0} mm at {place}");
+            let gap = narrow(gap);
+            let reason = format!("the work is turned through {gap} mm at {place}");
             let instead = if !is_edge && self.far_end(way.piece).is_some() {
                 format!("leave {HAND} open")
             } else {
@@ -300,8 +310,9 @@ impl<'a> Handling<'a, '_> {
             _ => return self.pull_through(way.piece),
         };
         let enough = (PI / 2.0 * bundle * EASY.sqrt() / 5.0).ceil() * 5.0;
+        let gap = narrow(gap);
         let reason = format!(
-            "the work is turned through {gap:.0} mm at {place}, which opens to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
+            "the work is turned through {gap} mm at {place}, which opens to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
         );
         let instead = match (is_edge, ease) {
             (true, Ease::Impossible) => {
@@ -324,8 +335,9 @@ impl<'a> Handling<'a, '_> {
         let Some(long) = self.far_end(piece) else {
             return self.pull_through(piece);
         };
+        let gap = narrow(gap);
         let reason = format!(
-            "the work is {long:.0} mm long and is turned through {gap:.0} mm at {place}, where no hand reaches in to pull out the far end"
+            "the work is {long:.0} mm long and is turned through {gap} mm at {place}, where no hand reaches in to pull out the far end"
         );
         let instead = format!("leave {HAND} open. Or push it out with a long blunt stick");
         Some((Ease::Difficult, reason, Some(instead)))
@@ -411,8 +423,9 @@ impl<'a> Handling<'a, '_> {
             _ => return None,
         };
         let known = if size.is_some() { "" } else { " about" };
+        let gap = narrow(gap);
         let reason = format!(
-            "a pad{known} {short:.0} mm wide goes through {gap:.0} mm at {}",
+            "a pad{known} {short:.0} mm wide goes through {gap} mm at {}",
             way.place
         );
         let instead = format!(
@@ -440,8 +453,9 @@ impl<'a> Handling<'a, '_> {
         };
         let liters = volume.filter(|v| *v > 1e5);
         let liters = liters.map_or(String::new(), |v| format!(", about {:.1} liters,", v / 1e6));
+        let gap = narrow(gap);
         let reason = format!(
-            "the stuffing{liters} goes through {gap:.0} mm at {}",
+            "the stuffing{liters} goes through {gap} mm at {}",
             way.place
         );
         let instead = if is_large {

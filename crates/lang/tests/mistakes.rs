@@ -1154,3 +1154,86 @@ steps([attach(tape.start, to = p, at = "m")])
         Code::TrimPlace,
     );
 }
+
+/// A bag with a wing at one side. Its rim is as long either way, and only the outline says that the lining
+/// was cut the wrong way around. `{sides}` are the things to make.
+#[test]
+fn a_lining_goes_into_its_shell_one_way_around() {
+    let mitts = |sides: &str, lining_is_mirrored: &str, inserted: &str| {
+        found(&format!(
+            r#"
+shape = panel("shape", fabric = canvas,
+    points = {{"a": (0 * cm, 0 * cm), "b": (16 * cm, 0 * cm), "c": (16 * cm, 10 * cm), "d": (22 * cm, 18 * cm), "e": (16 * cm, 24 * cm), "f": (0 * cm, 24 * cm)}},
+    edges = {{"wrist": line("a", "b"), "low": line("b", "c"), "wing": line("c", "d"), "over": line("d", "e"), "top": line("e", "f"), "side": line("f", "a")}})
+def around(p):
+    return [p.low, p.wing, p.over, p.top, p.side]
+def mitt(side, mirrored):
+    lining_is_mirrored = {lining_is_mirrored}
+    f, b = piece(side + "_f", shape, mirrored = mirrored), piece(side + "_b", shape, mirrored = not mirrored)
+    lf, lb = piece(side + "_lf", shape, mirrored = lining_is_mirrored), piece(side + "_lb", shape, mirrored = not lining_is_mirrored)
+    seam(side + "_shell", around(f), around(b), allowance = 1 * cm)
+    seam(side + "_lining", around(lf), around(lb), allowance = 1 * cm, opening = (80 * pct, 95 * pct))
+    seam(side + "_front", f.wrist, lf.wrist, allowance = 1 * cm)
+    seam(side + "_back", b.wrist, lb.wrist, allowance = 1 * cm)
+    tubes, rims = [sew(side + "_shell"), sew(side + "_lining")], [sew(side + "_front"), sew(side + "_back")]
+    steps({inserted} + [turn(through = side + "_lining"), close(side + "_lining"), insert(lf, into = f)])
+for side, mirrored in {sides}:
+    mitt(side, mirrored)
+"#
+        ))
+    };
+    let both = r#"[("left", False), ("right", True)]"#;
+    for order in ["tubes + rims", "rims + tubes"] {
+        assert_eq!(mitts(both, "not mirrored", order), [], "a pair, {order}");
+        let wrong = mitts(r#"[("left", False)]"#, "mirrored", order);
+        assert!(wrong.contains(&Code::CornersApart), "{order}: {wrong:?}");
+    }
+    // Two pieces that no seam joins are alike as well, and were forgotten.
+    let loose = "a, b = piece('a', square), piece('b', square, mirrored = True)\nplain([a.bottom, a.right, a.top, a.left, b.bottom, b.right, b.top, b.left])\nsteps([manual('Look at them')])\n";
+    assert_eq!(found(loose), [Code::SeparateParts]);
+}
+
+/// Two ears on one edge of a head each turn their corners where they are. That is no twist.
+#[test]
+fn two_limbs_beside_each_other_are_not_twisted() {
+    let ears = r#"
+head = panel("head", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 20 * cm), "e": (12 * cm, 20 * cm), "f": (8 * cm, 20 * cm), "d": (0 * cm, 20 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "seat_r": line("c", "e"), "mid": line("e", "f"), "seat_l": line("f", "d"), "left": line("d", "a")})
+front, back = piece("front", head), piece("back", head, mirrored = True)
+def ear(side):
+    shape = panel("ear_" + side, fabric = canvas, points = {"a": (0 * cm, 0 * cm), "b": (8 * cm, 0 * cm), "t": (4 * cm, 9 * cm)},
+        edges = {"base": line("a", "b"), "r": line("b", "t"), "l": line("t", "a")})
+    o, i = piece(side + "_o", shape), piece(side + "_i", shape, mirrored = True)
+    seam(side, [o.r, o.l], [i.r, i.l], allowance = 1 * cm)
+    seam("seat_" + side, front.edge("seat_" + side), o.base, layer(i.base, face = "up"), back.edge("seat_" + side), allowance = 1 * cm)
+    return [sew(side), turn(through = o.base)]
+steps(ear("l") + ear("r"))
+seam("mid", front.mid, back.mid, allowance = 1 * cm)
+seam("sides", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm, opening = (35 * pct, 65 * pct))
+steps([sew("seat_l"), sew("mid"), sew("seat_r"), sew("sides"), turn(through = "sides"), close("sides")])
+"#;
+    assert_eq!(found(ears), []);
+}
+
+/// A strap that is never made is told once, and so is one that is made too late.
+#[test]
+fn a_loop_without_its_steps_is_told_once() {
+    let loops = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+loop = strap("loop", fabric = canvas, width = 2 * cm, length = 10 * cm)
+seam("side", front.right, back.right, allowance = 1 * cm, caught = [(loop.start, 5 * cm), (loop.end, 5 * cm)])
+plain([front.top, front.bottom, front.left, back.top, back.bottom, back.left])
+steps(loop.steps + [sew("side")])
+"#;
+    assert_eq!(found(loops), []);
+    assert_eq!(
+        found(&loops.replace("loop.steps + ", "")),
+        [Code::StepOrder]
+    );
+    let late = loops.replace(
+        "loop.steps + [sew(\"side\")]",
+        "[sew(\"side\")] + loop.steps",
+    );
+    assert_eq!(found(&late), [Code::StepOrder]);
+}

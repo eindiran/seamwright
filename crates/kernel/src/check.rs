@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape, Vec2};
 use seamwright_model::{
-    Attached, Code, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece, Relation,
-    Requirement, SeamKind,
+    Attached, Code, Construction, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece,
+    Relation, Requirement, SeamKind,
 };
 
 use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, patches, used_materials};
@@ -319,11 +319,21 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
             let gap: f64 = bare.iter().map(|(_, gap)| gap).sum();
             let edges: Vec<EdgeName> = bare.into_iter().map(|(edge, _)| edge).collect();
             let message = format!(
-                "{gap:.1} mm of {} is in no seam and has no finish, so its allowance is not known",
+                "{gap:.1} mm{} of {} is in no seam and has no finish, so its allowance is not known",
+                if edges.len() > 1 { " in all" } else { "" },
                 edge_names(design, &edges).join(" + ")
             );
-            let help = if design.is_strap(name) {
+            let is_attached = design.steps.iter().any(|s| {
+                matches!(&s.operation, Operation::Attach { what: Attached::Trim { trim, .. }, .. } if trim == name)
+            });
+            let material = design.materials.get(&panel.material);
+            let is_nonwoven = material.is_some_and(|m| m.construction == Construction::Nonwoven);
+            let help = if design.is_strap(name) && is_attached {
+                "attach() stitches an end down, but does not close it: give the strap ends = \"square\", which are folded in and sewn shut"
+            } else if design.is_strap(name) {
                 "catch the end in a seam, or give the strap ends = \"square\", which are sewn shut"
+            } else if is_nonwoven {
+                "add the edge to a seam. Batting that is only laid in, and felt, stay as they are cut: finish([...], \"raw\", allowance = 0 * mm)"
             } else {
                 "add the edge to a seam, or give it a hem() or finish()"
             };

@@ -197,8 +197,9 @@ it is smaller on purpose, `bare_for = "the flap"` says what stays free. `at` is 
 patch's panel lies on the other panel as it is drawn, or the name of a mark there. `insert()` puts a
 lining that is inside out into a turned shell, a turned shell into its lining before the rim seam, or a
 lining that is joined at the rim into its shell. A limb, collar, or flap between two other layers is not
-turned with them: `turn()` it before that seam. A seam comes after those that it crosses. All has to end
-as one thing. `design("cover", make = 2)` is for two of it, and `seamwright shop` adds up several designs.
+turned with them: `turn()` it before that seam. A seam comes after those that it crosses. All ends as one
+thing, or as a left and a right one. `design("cover", make = 2)` makes two alike, and `seamwright shop`
+adds up several designs.
 
 ## Requirements
 
@@ -230,8 +231,7 @@ prefer("an easy sleeve", cap, equals = 14 * cm)
   already met does not. Among several answers, the solver takes one near the `start`
 - The file is run many times with trial values. Do not add or drop a seam or a requirement
   depending on an unknown
-- When a solve fails, the report names the limit or the conditions in the way, and `render` draws
-  the best attempt
+- When a solve fails, the report names what is in the way, and `render` draws the best attempt
 
 ### Smooth lines across a seam
 

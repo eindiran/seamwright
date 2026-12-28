@@ -15,7 +15,7 @@ use crate::check::open_length;
 use crate::fit::{sides, turn};
 use crate::meet::{Stretch, ends_of, joined_by, joints, stretches};
 use crate::mouth::{other_end, pleat_name};
-use crate::nest::{Meeting, check_seam, meeting};
+use crate::nest::{Meeting, check_outlines, check_pushed, check_seam, meeting};
 use crate::outline::EdgeShape;
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
 use crate::stack::{self, fabric_layers};
@@ -301,6 +301,7 @@ impl<'a> Work<'a> {
                 Vec::new()
             }
             Operation::Insert { piece, into } => {
+                let found = check_pushed(self, piece, into);
                 let met = meeting(self, piece, into);
                 // A lining stays with its right side in, where it is seen.
                 let inner = self.joined_to(piece);
@@ -312,7 +313,7 @@ impl<'a> Work<'a> {
                 self.nested.push(([inner, self.joined_to(into)], met));
                 self.tie([piece.as_str(), into.as_str()]);
                 self.filled.extend(self.joined_to(piece));
-                Vec::new()
+                found
             }
             Operation::Finish { edges } => {
                 let mut found: Vec<Diagnostic> = self.open_darts(edges);
@@ -375,14 +376,14 @@ impl<'a> Work<'a> {
             ))];
         }
         let seam = &self.design.seams[name];
-        let unmade = seam
-            .caught
-            .iter()
-            .filter_map(|c| self.unmade(&c.trim, "sewn in"));
+        // Both ends of a loop are one strap.
+        let caught: BTreeSet<&str> = seam.caught.iter().map(|c| c.trim.as_str()).collect();
+        let unmade = caught.iter().filter_map(|c| self.unmade(c, "sewn in"));
         let mut found: Vec<Diagnostic> = unmade.collect();
         found.extend(self.crosses_too_early(name, seam));
         found.extend(self.lies_inside_out(name, seam));
         found.extend(check_seam(self, name, seam));
+        found.extend(check_outlines(self, name, seam));
         found.extend(stack::check_seam(self.design, name, seam));
         found.extend(stack::all_one_way(self.design, name, seam));
         // A stuffed limb that is caught between two layers is held at its flat end.
@@ -682,7 +683,13 @@ impl<'a> Work<'a> {
         let is_bought = |t: &Trim| matches!(t.made, Made::Bought { .. });
         let is_ready =
             self.made.contains(name) || self.design.trims.get(name).is_some_and(is_bought);
-        (!is_ready).then(|| {
+        // One that no step makes is told at the end.
+        let is_made_later = self.design.steps.iter().any(|s| match &s.operation {
+            Operation::Make { trim } => trim == name,
+            Operation::MakeBow { bow } => bow == name,
+            _ => false,
+        });
+        (!is_ready && is_made_later).then(|| {
             out_of_order(format!("\"{name}\" is {used} before it is made"))
                 .with_help("put the .steps of the strap or bow before this step")
         })
@@ -1147,6 +1154,23 @@ impl<'a> Work<'a> {
     }
 
     /// The way that a step goes into the work, and the volume there. `None` when there is none.
+    /// The pieces that seams alone hold together with one.
+    pub fn sewn_to(&self, piece: &'a str) -> Vec<&'a str> {
+        let mut found = BTreeSet::from([piece]);
+        loop {
+            let count = found.len();
+            for name in &self.sewn {
+                let pieces = self.pieces_of(name);
+                if !pieces.is_disjoint(&found) {
+                    found.extend(pieces);
+                }
+            }
+            if found.len() == count {
+                return found.into_iter().collect();
+            }
+        }
+    }
+
     pub fn way(&self, through: &'a Target) -> Option<(WayIn<'a>, Option<f64>)> {
         let way = self.way_in(through, "reached").ok()?;
         let volume_mm3 = self.volume_mm3(way.piece);
@@ -1431,6 +1455,26 @@ impl<'a> Work<'a> {
         ])
     }
 
+    /// Whether some things are made of the same panels, and sewn by as many seams, such as a left and a
+    /// right mitt. Each has to be a closed form, because a front and a back that no seam joins are alike as
+    /// well.
+    fn are_a_pair<'p>(&self, things: impl Iterator<Item = &'p Vec<&'p str>>) -> bool {
+        let mut known = things.map(|pieces| {
+            let mut panels: Vec<&str> = pieces
+                .iter()
+                .map(|p| self.design.pieces[*p].panel.as_str())
+                .collect();
+            panels.sort_unstable();
+            let own = |name: &&&str| self.pieces_of(name).iter().any(|p| pieces.contains(p));
+            let is_closed = !self.closed_forms(pieces).is_empty();
+            (panels, self.sewn.iter().filter(own).count(), is_closed)
+        });
+        let Some(first) = known.next() else {
+            return false;
+        };
+        first.2 && known.all(|other| other == first)
+    }
+
     /// Work that ends up inside out, or that its stuffing falls out of.
     fn end_state(&self) -> Vec<Diagnostic> {
         let mut found = Vec::new();
@@ -1461,7 +1505,7 @@ impl<'a> Work<'a> {
         for piece in bodies {
             parts.entry(self.group[piece]).or_default().push(piece);
         }
-        if parts.len() > 1 {
+        if parts.len() > 1 && !self.are_a_pair(parts.values()) {
             let names: Vec<String> = parts.into_values().map(|p| p.join(" + ")).collect();
             let message = format!(
                 "the design ends as {} separate things that no step puts together: {}",

@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use seamwright_model::{Code, Design, Diagnostic, Face, Operation, Seam, SeamKind};
+use seamwright_model::{Code, Design, Diagnostic, Face, Layer, Operation, Seam, SeamKind};
 
+use crate::fit::misses_in_tube;
 use crate::order::Work;
 use crate::outline::{sewing_line, signed_area};
 use crate::path::{SAME_PLACE_MM, paths};
@@ -85,22 +86,13 @@ pub fn nesting(design: &Design, step: usize) -> Option<Nesting<'_>> {
         return None;
     }
     let work = before(design, step);
-    let layers = fabric_layers(design, seam);
-    let pair = layers
-        .windows(2)
-        .find(|pair| Meeting::of_faces(pair[0].1.face, pair[1].1.face) == Meeting::RightSides)?;
-    let [low, high] = [&pair[0], &pair[1]].map(|(_, l)| l.runs[0].piece.as_str());
-    let parts = [low, high].map(|p| work.joined_to(p));
-    // A flap is held by both of its layers, and lies between the others.
-    let is_once = |part: &Vec<&str>| {
-        let held = layers.iter().filter(|(_, l)| {
-            let mut runs = l.runs.iter();
-            runs.any(|r| part.contains(&r.piece.as_str()))
-        });
-        held.count() == 1
+    let [low, high] = two_tubes(&work, seam)?.map(|i| seam.layers[i].runs[0].piece.as_str());
+    let is_in = |([inner, outer], _): &([Vec<&str>; 2], _)| {
+        [inner, outer]
+            .iter()
+            .all(|part| part.contains(&low) || part.contains(&high))
     };
-    let is_tube = |part: &Vec<&str>| !work.closed_forms(part).is_empty();
-    if parts[0].contains(&high) || !parts.iter().all(|p| is_once(p) && is_tube(p)) {
+    if work.nested.iter().any(is_in) {
         return None;
     }
     let is_inside_out = [low, high].map(|p| work.has_right_side_in(p));
@@ -123,6 +115,73 @@ pub fn nesting(design: &Design, step: usize) -> Option<Nesting<'_>> {
         meeting: Some(Meeting::RightSides),
         is_joined: false,
         needs_turn,
+    })
+}
+
+/// The two layers of a seam that joins two tubes with right sides together, by their places in it.
+fn two_tubes(work: &Work, seam: &Seam) -> Option<[usize; 2]> {
+    let layers = fabric_layers(work.design(), seam);
+    let pair = layers
+        .windows(2)
+        .find(|pair| Meeting::of_faces(pair[0].1.face, pair[1].1.face) == Meeting::RightSides)?;
+    let [low, high] = [&pair[0], &pair[1]].map(|(_, l)| l.runs[0].piece.as_str());
+    // What only lies on each other can still be apart at the mouth.
+    let parts = [low, high].map(|p| work.sewn_to(p));
+    // A flap is held by both of its layers, and lies between the others.
+    let is_once = |part: &Vec<&str>| {
+        let held = layers.iter().filter(|(_, l)| {
+            let mut runs = l.runs.iter();
+            runs.any(|r| part.contains(&r.piece.as_str()))
+        });
+        held.count() == 1
+    };
+    let is_tube = |part: &Vec<&str>| !work.closed_forms(part).is_empty();
+    let are_apart = !parts[0].contains(&high) && parts.iter().all(|p| is_once(p) && is_tube(p));
+    are_apart.then_some([pair[0].0, pair[1].0])
+}
+
+/// Reports a lining whose outline does not lie in that of its shell, because it was cut the other way
+/// around, where a seam is about to join the two.
+pub(crate) fn check_outlines(work: &Work, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    if matches!(seam.kind, SeamKind::Lapped) || seam.kind.is_within_piece() {
+        return None;
+    }
+    turned_around(work.design(), name, seam, two_tubes(work, seam)?)
+}
+
+/// The same for a lining that is pushed into its shell, for the seams that join the two already.
+pub(crate) fn check_pushed(work: &Work, piece: &str, into: &str) -> Vec<Diagnostic> {
+    if !work.joined_to(piece).contains(&into) {
+        return Vec::new();
+    }
+    let [inner, outer] = two_parts(work, piece, into);
+    let seams = work.sewn.iter().filter_map(|name| {
+        let seam = &work.design().seams[*name];
+        let place = |part: &[&str]| {
+            let is_in = |l: &Layer| l.runs.iter().all(|r| part.contains(&r.piece.as_str()));
+            let layers = fabric_layers(work.design(), seam);
+            layers.iter().find(|(_, l)| is_in(l)).map(|(i, _)| *i)
+        };
+        let at = [place(&outer)?, place(&inner)?];
+        turned_around(work.design(), name, seam, at)
+    });
+    seams.collect()
+}
+
+fn turned_around(design: &Design, name: &str, seam: &Seam, at: [usize; 2]) -> Option<Diagnostic> {
+    /// A lining is often a little smaller than its shell.
+    const LOOSE_MM: f64 = 15.0;
+    let [miss, turned] = misses_in_tube(design, seam, at)?;
+    let [first, second] = at.map(|i| seam.layers[i].runs[0].piece.as_str());
+    let mirrored = design.pieces.get(second)?.mirrored;
+    (miss > LOOSE_MM && turned < miss / 2.0).then(|| {
+        let message = format!(
+            "\"{second}\" does not lie in \"{first}\" once one is put into the other: from seam \"{name}\" on, their outlines are up to {miss:.0} mm apart, and turned around {turned:.0} mm"
+        );
+        Diagnostic::warning(Code::CornersApart, message).with_help(format!(
+            "cut \"{second}\" the other way around, and what it is sewn to as well: piece(\"{second}\", ..., mirrored = {})",
+            if mirrored { "False" } else { "True" }
+        ))
     })
 }
 
