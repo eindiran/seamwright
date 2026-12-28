@@ -807,3 +807,57 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
     );
     assert_eq!(found(&caught), []);
 }
+
+/// A mat with batting that its seam holds. `{seam}` is the seam's list of layers.
+const PADDED: &str = r#"
+batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+def mat(name, fabric):
+    return panel(name, fabric = fabric,
+        points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 15 * cm), "d": (0 * cm, 30 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "slope": line("c", "d"), "left": line("d", "a")})
+front, pad = piece("front", mat("front", canvas)), piece("pad", mat("pad", batting))
+back = piece("back", mat("back", canvas), mirrored = True)
+def edges(p):
+    return [p.bottom, p.right, p.slope, p.left]
+seam("around", {seam}, allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+
+/// Batting has no right side, so the fabrics lie right sides together wherever it is in the list.
+#[test]
+fn batting_in_a_seam_is_the_first_or_the_last_layer() {
+    let mat = |seam: &str| PADDED.replace("{seam}", seam);
+    let first = "edges(pad), edges(front), edges(back)";
+    assert_eq!(found(&mat(first)), []);
+    assert_eq!(found(&mat("edges(front), edges(back), edges(pad)")), []);
+    mistake(
+        &mat(first),
+        first,
+        "edges(front), edges(pad), edges(back)",
+        Code::Stacking,
+    );
+    let sides = r#"layer(edges(front), face = "down"), layer(edges(back), face = "up")"#;
+    mistake(
+        &mat(first),
+        "edges(front), edges(back)",
+        sides,
+        Code::NoWayToTurn,
+    );
+}
+
+/// Felt that stands out of a seam is no batting, and is seen outside.
+#[test]
+fn felt_spikes_go_between_the_right_sides() {
+    let source = r#"
+felt = material("felt", construction = "nonwoven", usable_width = 90 * cm, thickness = 1 * mm, origin = given_by("test"))
+spikes = piece("spikes", panel("spikes", fabric = felt,
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "p": (30 * cm, 5 * cm), "q": (10 * cm, 5 * cm)},
+    edges = {"base": line("a", "b"), "low": line("b", "p"), "tip": line("p", "q"), "high": line("q", "a")}))
+front, back = piece("front", square), piece("back", square)
+finish([spikes.low, spikes.tip, spikes.high], "raw", allowance = 0 * mm)
+plain([p.edge(e) for p in [front, back] for e in ["right", "bottom", "left"]])
+seam("ridge", front.top, spikes.base, back.top, allowance = 1 * cm)
+steps([sew("ridge")])
+"#;
+    assert_eq!(found(source), []);
+}

@@ -152,6 +152,8 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
   right edge of one piece then meets the left edge of another copy that is not mirrored. A lining or
   other half of a shape that is not symmetric has to be the mirrored one. Say
   `layer(edge, face = "up")` for a layer that lies the other way, such as a flap that is turned
+- Batting that a seam holds is its first or its last layer, against a wrong side:
+  `seam("around", edges(pad), edges(front), edges(back))`, listed like the fabric beside it
 - Layers have to be equally long. `ease = 4 * pct` makes a layer 4 percent longer than the first
 - An edge that meets different pieces along its length needs a seam for each `part()`
 - `opening` is the part left unsewn, for turning or for a zip, as fractions of the whole seam. They
@@ -164,8 +166,7 @@ seam("rim", [front.top, back.top], [facing_f.top, facing_b.top], allowance = 10 
   way: `[back.bottom, back.left, back.top, back.right]` on `[front.bottom, front.right, ...]`
 - `title = "the back, from the tail to the neck"` is what a person calls the seam. The instructions say
   it instead of the names of the edges
-- Notches are added by themselves: along long seams, at the ends of an opening, and where a seam
-  starts, stops, or is crossed on a smooth edge
+- Notches are added by themselves, also at the ends of an opening
 
 Every edge of every piece needs a seam or a finish:
 
@@ -194,10 +195,9 @@ steps([
 `stack()` lists the lowest layer first. Batting that no seam holds has the finished size, and goes
 against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`. `at` is
 where (0, 0) of the patch's panel lies on the other panel as it is drawn, or the name of a mark there. A
-seam comes after the seams that it crosses. Work that is sewn right sides together has to be turned. A
-limb, collar, or flap between two other layers is not turned with them: `turn()` it before that seam.
-Everything has to end as one thing. `design("cover", make = 2)` is for two of it, and `seamwright shop
-a.star b.star` adds up what several products need.
+seam comes after the seams that it crosses. A limb, collar, or flap between two other layers is not
+turned with them: `turn()` it before that seam. Everything has to end as one thing. `design("cover",
+make = 2)` is for two of it, and `seamwright shop a.star b.star` adds up what several products need.
 
 ## Requirements
 

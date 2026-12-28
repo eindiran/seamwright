@@ -329,9 +329,14 @@ fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Op
             }
         )
     };
+    let piece = &first.run.piece;
+    if seam.layers.len() > 2 && !seam.is_edge_bound() {
+        return Some(format!(
+            "\"{piece}\" lies with its right side {side}, where its edges run the other way around. If its right side should be {other}, say layer([...], face = \"{other}\"). If not, list the edges as [{names}], or cut the piece the other way around with mirrored"
+        ));
+    }
     Some(format!(
-        "\"{}\" lies with its right side {side}, where its edges run the other way around. List them as [{names}]{or}",
-        first.run.piece
+        "\"{piece}\" lies with its right side {side}, where its edges run the other way around. List them as [{names}]{or}"
     ))
 }
 

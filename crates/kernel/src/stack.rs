@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use kurbo::{Rect, Vec2};
-use seamwright_model::{Code, Construction, Design, Diagnostic, Face, Finish, Operation};
+use seamwright_model::{
+    Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam,
+};
 
 use crate::order::Work;
 use crate::outline::{sewing_line, signed_area};
@@ -21,6 +23,58 @@ pub struct StackLayer<'a> {
     /// For a loose layer: the piece that it lies on, and where the point (0, 0) of its panel lies on
     /// the panel of that piece, both as they are drawn.
     pub on: Option<(&'a str, Vec2)>,
+}
+
+/// Whether a piece is batting that seams hold: it is the same from both sides, and all of its edges are
+/// in seams that join two other layers or more. Felt that stands out of a seam is not, such as spikes.
+#[must_use]
+pub fn is_batting(design: &Design, piece: &str) -> bool {
+    if !is_filling(design, piece) {
+        return false;
+    }
+    let is_fabric = |l: &&Layer| l.runs.iter().all(|r| !is_filling(design, &r.piece));
+    let joins = |s: &&Seam| s.layers.iter().filter(is_fabric).count() >= 2;
+    let layers = design.seams.values().filter(joins).flat_map(|s| &s.layers);
+    let own = layers.flat_map(|l| &l.runs).filter(|r| r.piece == piece);
+    let held: BTreeSet<&str> = own.map(|r| r.edge.as_str()).collect();
+    let panel = design.panel_of(piece);
+    panel.is_some_and(|p| p.outline.iter().all(|edge| held.contains(edge.as_str())))
+}
+
+/// The layers of a seam that have a right side, with their places in it. All of them when batting
+/// leaves less than two.
+#[must_use]
+pub fn fabric_layers<'a>(design: &Design, seam: &'a Seam) -> Vec<(usize, &'a Layer)> {
+    let all = || seam.layers.iter().enumerate();
+    let is_fabric = |(_, l): &(usize, &Layer)| !l.runs.iter().all(|r| is_batting(design, &r.piece));
+    let fabrics: Vec<_> = all().filter(is_fabric).collect();
+    if fabrics.len() < 2 {
+        all().collect()
+    } else {
+        fabrics
+    }
+}
+
+/// Batting that a seam holds between two right sides, which ends up outside.
+pub(crate) fn check_seam(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    let fabrics = fabric_layers(design, seam);
+    let pair = fabrics
+        .windows(2)
+        .find(|w| w[0].1.face == Face::Up && w[1].1.face == Face::Down && w[0].0 + 1 < w[1].0)?;
+    if seam.is_edge_bound() || seam.kind.is_within_piece() {
+        return None;
+    }
+    let piece = |layer: &Layer| layer.runs[0].piece.clone();
+    let between = piece(&seam.layers[pair[0].0 + 1]);
+    let (below, above) = (piece(pair[0].1), piece(pair[1].1));
+    let message = format!(
+        "\"{between}\" lies between the right sides of \"{below}\" and \"{above}\" in seam \"{name}\", so it is outside once the work is turned"
+    );
+    Some(
+        Diagnostic::warning(Code::Stacking, message).with_help(format!(
+            "batting goes against a wrong side: list it before {below}, or after {above}"
+        )),
+    )
 }
 
 /// How the pieces of a `stack()` or `fuse()` step lie, from the bottom. Empty for other steps.
@@ -75,8 +129,9 @@ fn layers<'a>(design: &Design, pieces: &[&'a str], sewn: &BTreeSet<&str>) -> Vec
     (0..pieces.len()).map(layer).collect()
 }
 
-/// Which pieces of a stack nothing else holds. When that is so for all of them, only batting and the
-/// like is loose. A piece with a hem is no filling, such as a pocket.
+/// Which pieces of a stack nothing else holds, or only as batting between other layers. When that is so
+/// for all of them, only batting and the like is loose. A piece with a hem is no filling, such as a
+/// pocket.
 fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
     let is_held = |piece: &str| {
         let runs = design.seams.values().flat_map(|s| &s.layers);
@@ -84,7 +139,7 @@ fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
         let is_stitched =
             |o: &Operation| matches!(o, Operation::SewOn { piece: p, .. } if p == piece);
         let is_worked = |f: &Finish| !matches!(f, Finish::Raw { .. });
-        runs.any(|r| r.piece == piece)
+        runs.any(|r| r.piece == piece) && !is_batting(design, piece)
             || design.steps.iter().any(|s| is_stitched(&s.operation))
             || design.pieces[piece].finishes.values().any(is_worked)
     };

@@ -39,7 +39,7 @@ pub use path::{
 };
 pub use ring::{Ring, SeamPoints, rings};
 pub use solve::solve;
-pub use stack::{StackLayer, stack_layers};
+pub use stack::{StackLayer, fabric_layers, is_batting, stack_layers};
 pub use stop::stops;
 pub use trims::{
     Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,
