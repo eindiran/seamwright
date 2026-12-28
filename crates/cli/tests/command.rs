@@ -315,10 +315,11 @@ fn the_exit_code_says_how_it_went() {
 
     let skirt = example("skirt");
     let skirt = plain(&skirt);
+    let under_a_file = format!("{skirt}/there.png");
     for arguments in [
         &["check", "none.star"][..],
         &["check", skirt, "--size", "39"],
-        &["render", skirt, "-o", "/none/there.png"],
+        &["render", skirt, "-o", &under_a_file],
         &["render", skirt, "-o", "skirt.jpg"],
     ] {
         assert_eq!(

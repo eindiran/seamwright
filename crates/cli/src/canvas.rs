@@ -3,18 +3,45 @@
 use std::fmt::Write;
 use std::sync::{Arc, LazyLock};
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, ensure};
 use krilla::Document;
 use krilla::geom::Size;
 use krilla::page::PageSettings;
 use krilla_svg::{SurfaceExt, SvgSettings};
+use resvg::usvg::fontdb::{Database, Family, Query};
 use resvg::{tiny_skia, usvg};
 use seamwright_core::{Point, Vec2};
 
 /// Every letter is this wide, as a share of the font's size.
 const LETTER: f64 = 0.602;
-const FONTS: &str =
-    "JetBrains Mono, SF Mono, Menlo, DejaVu Sans Mono, Liberation Mono, Consolas, monospace";
+/// The first one that is installed is used. No letter in them is wider than 0.62 of the font's size, so that a
+/// text keeps to its place.
+const FONTS: [&str; 24] = [
+    "JetBrains Mono",
+    "SF Mono",
+    "Menlo",
+    "Fira Code",
+    "Fira Mono",
+    "Source Code Pro",
+    "IBM Plex Mono",
+    "Hack",
+    "Cascadia Mono",
+    "Cascadia Code",
+    "Adwaita Mono",
+    "Ubuntu Sans Mono",
+    "Ubuntu Mono",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Roboto Mono",
+    "Cousine",
+    "Noto Mono",
+    "Inconsolata",
+    "Go Mono",
+    "FreeMono",
+    "Nimbus Mono PS",
+    "Consolas",
+];
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
 /// A line is drawn to both sides of its points. No half of a line is wider than this.
 const EDGE: Vec2 = Vec2::new(0.5, 0.5);
@@ -125,7 +152,7 @@ impl Canvas {
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         let shape = format!(
-            "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{FONTS}\" font-size=\"{size}\" font-weight=\"{weight}\" text-anchor=\"{anchor}\" fill=\"{color}\">{plain}</text>",
+            "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"{size}\" font-weight=\"{weight}\" text-anchor=\"{anchor}\" fill=\"{color}\">{plain}</text>",
             at.x,
             at.y + 0.35 * size
         );
@@ -171,7 +198,8 @@ impl Canvas {
     pub fn svg(&self) -> String {
         let Self { width, height, .. } = self;
         let mut out = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"0 0 {width} {height}\">"
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"0 0 {width} {height}\" font-family=\"{}, monospace\">",
+            FONTS.join(", ")
         );
         self.elements.iter().for_each(|e| out.push_str(&e.svg));
         out.push_str("</svg>\n");
@@ -179,11 +207,15 @@ impl Canvas {
     }
 
     fn tree(&self) -> anyhow::Result<usvg::Tree> {
-        static INSTALLED: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-            let mut fonts = usvg::fontdb::Database::new();
+        static INSTALLED: LazyLock<Arc<Database>> = LazyLock::new(|| {
+            let mut fonts = Database::new();
             fonts.load_system_fonts();
             Arc::new(fonts)
         });
+        ensure!(
+            can_write(&INSTALLED),
+            "there is no font to write with: install a monospaced one, such as DejaVu Sans Mono"
+        );
         let options = usvg::Options {
             fontdb: Arc::clone(&INSTALLED),
             ..usvg::Options::default()
@@ -210,6 +242,17 @@ impl Canvas {
         );
         picture.encode_png().context("writing the picture")
     }
+}
+
+/// Whether there is a font for the texts. usvg leaves them out without one, and tries the serif font last.
+fn can_write(fonts: &Database) -> bool {
+    let names = FONTS.map(Family::Name).into_iter();
+    let families: Vec<Family> = names.chain([Family::Monospace, Family::Serif]).collect();
+    let query = Query {
+        families: &families,
+        ..Query::default()
+    };
+    fonts.query(&query).is_some()
 }
 
 /// A PDF at true size, with one page for each canvas.
@@ -301,4 +344,17 @@ pub fn corners(points: &[Point]) -> (Point, Point) {
         high = Point::new(high.x.max(p.x), high.y.max(p.y));
     }
     (low, high)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_need_a_font() {
+        let mut fonts = Database::new();
+        assert!(!can_write(&fonts));
+        fonts.load_system_fonts();
+        assert!(can_write(&fonts));
+    }
 }
