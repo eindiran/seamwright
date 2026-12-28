@@ -2,14 +2,14 @@ Assumed, so ask the user:
   1. fleece (weight, width): typical polyester fleece
   2. satin (weight, width): typical polyester satin
 Fabric:
-  1. fleece: 35 cm of fabric that is 150 cm wide, with the pieces in simple rows. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
-  2. satin: 25 cm of fabric that is 140 cm wide, with the pieces in simple rows
+  1. fleece: 35 cm of fabric that is 150 cm wide, laid out as in the PDF. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
+  2. satin: 25 cm of fabric that is 140 cm wide, laid out as in the PDF
 Buy, besides the fabric:
   1. polyester fiberfill: about 36 g for 1.4 liters, at 25 g per liter. A rough guess from the size of the pieces
 Cut:
   1. back: cut 1 from fleece (185 mm across the grain, 345 mm along it): back. It is printed whole, because its two sides differ in allowance, notches, or what is sewn on
-  2. bow_knot: cut 1 from satin (67 mm across the grain, 60 mm along it): bow_knot. Measure this strip on the fabric. The PDF has no pages for it
-  3. bow_loop: cut 1 from satin (120 mm across the grain, 240 mm along it): bow_loop. Measure this strip on the fabric. The PDF has no pages for it
+  2. bow_knot: cut 1 from satin (67 mm across the grain, 60 mm along it): bow_knot. Measure it on the fabric. The PDF has no pages for it
+  3. bow_loop: cut 1 from satin (120 mm across the grain, 240 mm along it): bow_loop. Measure it on the fabric. The PDF has no pages for it
   4. bow_tails: cut 1 from satin (80 mm across the grain, 205 mm along it): bow_tails
   5. front: cut 1 from fleece (185 mm across the grain, 345 mm along it): front. It is printed whole, because its two sides differ in allowance, notches, or what is sewn on
 Sew:

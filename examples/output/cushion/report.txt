@@ -1,7 +1,7 @@
 Assumed, so ask the user:
   1. seam allowance is 15 mm: not given
 Fabric:
-  1. cotton: 85 cm of fabric that is 110 cm wide, with the pieces in simple rows
+  1. cotton: 70 cm of fabric that is 110 cm wide, laid out as in the PDF
 Cut:
   1. back_lower: cut 1 from cotton (480 mm across the grain, 340 mm along it): back_lower
   2. back_upper: cut 1 from cotton (480 mm across the grain, 340 mm along it): back_upper

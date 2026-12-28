@@ -4,8 +4,8 @@ Assumed, so ask the user:
   3. canvas (weight, thickness, width, shrinkage): typical 10 oz canvas
   4. cotton lining (weight, thickness, width, shrinkage): typical quilting cotton
 Fabric:
-  1. canvas: 10 cm of fabric that is 145 cm wide, with the pieces in simple rows. Wash it before cutting: it shrinks by 3 percent along and 2 percent across, which is included
-  2. cotton lining: 10 cm of fabric that is 110 cm wide, with the pieces in simple rows. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
+  1. canvas: 10 cm of fabric that is 145 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 3 percent along and 2 percent across, which is included
+  2. cotton lining: 10 cm of fabric that is 110 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
 Buy, besides the fabric:
   1. nylon zip, number 3, 24 mm wide with its tape: 25 cm or longer, for "closure"
 Cut:

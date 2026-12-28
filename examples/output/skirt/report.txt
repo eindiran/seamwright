@@ -16,11 +16,11 @@ Assumed, so ask the user:
   4. waist to hip is 200 mm: usual for an adult
   5. twill (weight, width): typical cotton twill
 Fabric:
-  1. twill: 70 / 75 / 80 / 85 / 90 / 95 cm of fabric that is 145 cm wide, with the pieces in simple rows
+  1. twill: 70 / 75 / 80 / 85 / 90 / 95 cm of fabric that is 145 cm wide, laid out as in the PDF
 Buy, besides the fabric:
   1. invisible zip, 18 cm long, for seam "center_back"
 Cut:
-  1. back: cut 2 from twill, 1 with the pattern turned over (265 / 275 / 285 / 295 / 308 / 320 mm across the grain, 645 mm along it): back_left, back_right
+  1. back: cut 2 from twill, 1 with the pattern turned over (back_left) (265 / 275 / 285 / 295 / 308 / 320 mm across the grain, 645 mm along it): back_left, back_right
   2. front: cut 1 on the fold from twill (500 / 520 / 540 / 560 / 585 / 610 mm across the grain when unfolded, 645 mm along it): front
   3. waistband: cut 1 from twill (80 mm across the grain, 700 / 740 / 780 / 820 / 870 / 930 mm along it): waistband
 Sew:

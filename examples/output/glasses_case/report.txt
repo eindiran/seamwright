@@ -5,8 +5,8 @@ Assumed, so ask the user:
   4. denim (width): typical light denim
   5. fleece (width): typical fleece
 Fabric:
-  1. denim: 25 cm of fabric that is 140 cm wide, with the pieces in simple rows
-  2. fleece: 25 cm of fabric that is 145 cm wide, with the pieces in simple rows. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
+  1. denim: 25 cm of fabric that is 140 cm wide, laid out as in the PDF
+  2. fleece: 25 cm of fabric that is 145 cm wide, laid out as in the PDF. Sew it with a stretch or zigzag stitch and a ballpoint or stretch needle
 Cut:
   1. lining_back: cut 1 from fleece (124 mm across the grain, 234 mm along it): lining_back
   2. lining_front: cut 1 from fleece (124 mm across the grain, 234 mm along it): lining_front

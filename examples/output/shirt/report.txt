@@ -18,13 +18,13 @@ Assumed, so ask the user:
   3. length from the neck is 620 mm: ends at the hip
   4. linen (weight, width): typical light linen
 Fabric:
-  1. linen: 110 cm of fabric that is 140 cm wide, with the pieces in simple rows
+  1. linen: 80 / 110 / 110 / 110 / 110 cm of fabric that is 140 cm wide, laid out as in the PDF
 Buy, besides the fabric:
   1. Binding: 60 cm of edges to bind, and some more for the joins
 Cut:
   1. back: cut 1 from linen (490 / 530 / 570 / 610 / 650 mm across the grain, 669 mm along it): back
   2. front: cut 1 from linen (490 / 530 / 570 / 610 / 650 mm across the grain, 669 mm along it): front
-  3. sleeve: cut 2 from linen, 1 with the pattern turned over (367 / 417 / 465 / 512 / 559 mm across the grain, 380 mm along it): sleeve_left, sleeve_right
+  3. sleeve: cut 2 from linen, 1 with the pattern turned over (sleeve_left) (367 / 417 / 465 / 512 / 559 mm across the grain, 380 mm along it): sleeve_left, sleeve_right
 Sew:
   1. Sew seam A (shoulder_right): front.shoulder_l to back.shoulder_r, right sides together, 10 mm allowance.
   2. Sew seam B (shoulder_left): front.shoulder_r to back.shoulder_l, right sides together, 10 mm allowance.

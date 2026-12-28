@@ -3,12 +3,12 @@ Assumed, so ask the user:
   2. canvas (weight, width): typical 10 oz canvas
   3. cotton (weight, width): typical quilting cotton
 Fabric:
-  1. canvas: 65 cm of fabric that is 145 cm wide, with the pieces in simple rows
-  2. cotton: 45 cm of fabric that is 110 cm wide, with the pieces in simple rows
+  1. canvas: 65 cm of fabric that is 145 cm wide, laid out as in the PDF
+  2. cotton: 45 cm of fabric that is 110 cm wide, laid out as in the PDF
 Buy, besides the fabric:
   1. 1 x matching thread
 Cut:
-  1. handle_back: cut 2 from canvas (120 mm across the grain, 640 mm along it): handle_back, handle_front. Measure this strip on the fabric. The PDF has no pages for it
+  1. handle_back: cut 2 from canvas (120 mm across the grain, 640 mm along it): handle_back, handle_front. Measure it on the fabric. The PDF has no pages for it
   2. lining: cut 2 from cotton (380 mm across the grain, 420 mm along it): lining_back, lining_front
   3. outer: cut 2 from canvas (380 mm across the grain, 420 mm along it): outer_back, outer_front
   4. tie: cut 2 from cotton (60 mm across the grain, 424 mm along it): tie, tie_back

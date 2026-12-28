@@ -3,8 +3,8 @@ Assumed, so ask the user:
   2. canvas (weight, thickness, width, shrinkage): typical 10 oz cotton canvas
   3. cotton (weight, thickness, width, shrinkage): typical quilting cotton
 Fabric:
-  1. canvas: 25 cm of fabric that is 145 cm wide, with the pieces in simple rows. Wash it before cutting: it shrinks by 3 percent along and 2 percent across, which is included
-  2. cotton: 25 cm of fabric that is 110 cm wide, with the pieces in simple rows. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
+  1. canvas: 25 cm of fabric that is 145 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 3 percent along and 2 percent across, which is included
+  2. cotton: 25 cm of fabric that is 110 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
 Cut:
   1. lining: cut 2 from cotton (300 mm across the grain, 200 mm along it): lining_back, lining_front
   2. shell: cut 2 from canvas (300 mm across the grain, 200 mm along it): shell_back, shell_front
