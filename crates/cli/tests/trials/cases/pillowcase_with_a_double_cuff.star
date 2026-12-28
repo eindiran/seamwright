@@ -1,6 +1,6 @@
 # A cuff of two rings, whose open edges go into one seam with the bag.
 # expect: ok
-# expect: says "Turn cuff_outer right side out and put it into cuff_inner"
+# expect: says "Put cuff_outer and cuff_inner into each other, right sides together"
 
 load("@blocks/shapes.star", "rectangle")
 load("parts/cloth.star", "bag", "cotton")

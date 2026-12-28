@@ -1,9 +1,0 @@
-# A lockstitch machine for a workshop, set into a table. It has no free arm, and more room and force.
-
-name = "industrial"
-arm_around = 0.0
-reach = 270.0
-height = 150.0
-foot_length = 25.0
-thickness = 6.0
-lift = 13.0

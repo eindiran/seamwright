@@ -1,12 +1,13 @@
 //! Names inside a block. What `block("left", ...)` makes is called `left_sleeve`, so that a design can
 //! make the same block twice.
 
-use seamwright_model::SourceSpan;
+use seamwright_core::SourceSpan;
 use starlark::collections::SmallMap;
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::Value;
+use starlark::values::tuple::UnpackTuple;
 
 use crate::draft::Draft;
 use crate::load::LIBRARY;
@@ -60,6 +61,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn block<'v>(
         #[starlark(require = pos)] name: &str,
         #[starlark(require = pos)] make: Value<'v>,
+        #[starlark(args)] arguments: UnpackTuple<Value<'v>>,
         #[starlark(kwargs)] values: SmallMap<String, Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<Value<'v>> {
@@ -73,7 +75,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         let depth = draft.scope.borrow().len();
         draft.scope.borrow_mut().push(name.to_owned());
         let values: Vec<(&str, Value)> = values.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        let made = eval.eval_function(make, &[], &values);
+        let made = eval.eval_function(make, &arguments.items, &values);
         draft.scope.borrow_mut().truncate(depth);
         made
     }

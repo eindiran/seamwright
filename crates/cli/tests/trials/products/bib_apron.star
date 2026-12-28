@@ -1,8 +1,8 @@
 # A bib apron with a neck strap, waist ties, and a wide pocket divided in two.
 # expect: ok
 # expect: says "6 of 6 requirements met"
-# expect: says "front: cut 1 on the fold from canvas (760 mm across the grain when unfolded"
-# expect: says "a square of stitches through all layers, with a cross in it"
+# expect: says "front: 1 of canvas, 760 x 950 mm"
+# expect: says "Stitch neck.start onto front at "neck_l", with a box and a cross"
 
 design("apron")
 
@@ -20,12 +20,10 @@ pocket_bottom = assumed("height of the pocket's bottom above the hem", 28 * cm, 
 canvas = material(
     "canvas",
     construction = "woven",
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
     usable_width = 145 * cm,
-    shrinkage = (3 * pct, 2 * pct),
     color = "#2f5d50",
-    origin = assumed_from("typical 10 oz cotton canvas"),
+    assumed = "typical 10 oz cotton canvas",
 )
 
 require("width at the hem", 72 * cm, equals = hem_width)
@@ -74,9 +72,9 @@ pocket_shape = panel(
 )
 pocket = piece("pocket", pocket_shape)
 
-neck = strap("neck", fabric = canvas, width = strap_width, length = neck_length, ends = ("square", "square"))
-tie_l = strap("tie_left", fabric = canvas, width = strap_width, length = tie_length, ends = ("square", "square"))
-tie_r = strap("tie_right", fabric = canvas, width = strap_width, length = tie_length, ends = ("square", "square"))
+neck = strap("neck", fabric = canvas, width = strap_width, length = neck_length, ends = ("closed", "closed"))
+tie_l = strap("tie_left", fabric = canvas, width = strap_width, length = tie_length, ends = ("closed", "closed"))
+tie_r = strap("tie_right", fabric = canvas, width = strap_width, length = tie_length, ends = ("closed", "closed"))
 
 # Armholes first, bound with tape: the hems at the top, sides, and bottom then cover their ends.
 finish([front.armhole_r, front.armhole_l], "bound", allowance = 0 * mm)
@@ -100,7 +98,7 @@ steps([
            note = "sew a small triangle at both ends of the mouth"),
     manual("Stitch down the marked line in the middle of the pocket, through pocket and apron, to make two pockets. Stitch back and forth at the mouth"),
 ])
-steps(neck.steps + tie_l.steps + tie_r.steps + [
+steps([
     attach(neck.start, to = front, at = "neck_l"),
     attach(neck.end, to = front, at = "neck_r"),
     attach(tie_l.start, to = front, at = "tie_l"),

@@ -9,7 +9,7 @@ use std::fmt;
 
 use allocative::Allocative;
 use anyhow::{anyhow, bail};
-use seamwright_model::{Quantity, Unit};
+use seamwright_core::{Quantity, Unit};
 use starlark::any::ProvidesStaticType;
 use starlark::starlark_simple_value;
 use starlark::values::float::StarlarkFloat;
@@ -18,29 +18,27 @@ use starlark::values::{
     Heap, NoSerialize, StarlarkValue, UnpackValue, Value, ValueLike, starlark_value,
 };
 
-/// Powers of length, angle, and mass.
+/// Powers of length and angle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Allocative)]
-pub(crate) struct Dimension(pub i8, pub i8, pub i8);
+pub(crate) struct Dimension(pub i8, pub i8);
 
 impl Dimension {
-    pub const NONE: Self = Self(0, 0, 0);
-    pub const LENGTH: Self = Self(1, 0, 0);
-    pub const ANGLE: Self = Self(0, 1, 0);
-    pub const AREAL_MASS: Self = Self(-2, 0, 1);
+    pub const NONE: Self = Self(0, 0);
+    pub const LENGTH: Self = Self(1, 0);
+    pub const ANGLE: Self = Self(0, 1);
 
     fn name(self) -> &'static str {
         match self {
             Self::NONE => "a plain number",
             Self::LENGTH => "a length",
             Self::ANGLE => "an angle",
-            Self::AREAL_MASS => "a fabric weight",
-            Self(2, 0, 0) => "an area",
+            Self(2, 0) => "an area",
             _ => "a mixed quantity",
         }
     }
 }
 
-/// A number in millimeters, degrees, and grams, with its dimension. A number without a
+/// A number in millimeters and degrees, with its dimension. A number without a
 /// dimension is a Starlark int or float instead.
 #[derive(Debug, Clone, Copy, ProvidesStaticType, NoSerialize, Allocative)]
 pub(crate) struct Number {
@@ -94,7 +92,6 @@ impl Number {
             Dimension::NONE => (self.value, Unit::One),
             Dimension::LENGTH => (self.value, Unit::Millimeter),
             Dimension::ANGLE => (self.value, Unit::Degree),
-            Dimension::AREAL_MASS => (self.value * 1e6, Unit::GramPerSquareMeter),
             other => bail!("{} cannot be used here", other.name()),
         };
         Ok(Quantity { value, unit })
@@ -128,8 +125,8 @@ impl Number {
         if power < 0 && other.value == 0.0 {
             bail!("division by zero");
         }
-        let (Dimension(l0, a0, m0), Dimension(l1, a1, m1)) = (self.dimension, other.dimension);
-        let dimension = Dimension(l0 + power * l1, a0 + power * a1, m0 + power * m1);
+        let (Dimension(l0, a0), Dimension(l1, a1)) = (self.dimension, other.dimension);
+        let dimension = Dimension(l0 + power * l1, a0 + power * a1);
         let factor = if power < 0 {
             1.0 / other.value
         } else {

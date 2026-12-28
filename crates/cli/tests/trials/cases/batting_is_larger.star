@@ -1,5 +1,5 @@
 # Batting that no seam holds, half as large again as the cover that it goes into.
-# expect: warning stacking ""pad" is 670 x 480 mm"
+# expect: warning stacking "reaches up to 136 mm over the edge of "front""
 
 load("parts/cloth.star", "batting", "cotton", "cover", "loose")
 

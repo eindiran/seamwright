@@ -4,31 +4,31 @@
 //! The limits catch a runaway design. They are not a sandbox for hostile code: starlark checks
 //! them only from time to time, so a string that doubles in a loop can still take gigabytes.
 
-mod api;
+mod args;
+mod conditions;
 mod draft;
-mod item;
 mod load;
+mod math;
 mod number;
+mod panels;
 mod scope;
 mod seams;
-mod sizes;
+mod steps;
 mod trims;
+mod value;
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use seamwright_kernel::solve;
-use seamwright_model::{Code, Design, Diagnostic, SizeColumn, SourceSpan, Unit};
+use seamwright_core::{Code, Design, Diagnostic, SourceSpan, solve};
 use starlark::environment::{Globals, GlobalsBuilder, LibraryExtension, Module};
+use starlark::errors::Frame;
 use starlark::eval::Evaluator;
 use starlark::syntax::{AstModule, Dialect};
 
-use crate::draft::Draft;
+use crate::draft::{Draft, Sizes};
 use crate::load::{LIBRARY, Loader, SHAPES};
-use starlark::errors::Frame;
-
-pub use crate::load::library;
 
 /// Function calls plus loop turns. The largest design here uses a few hundred.
 const MAX_TICKS: u64 = 200_000;
@@ -59,9 +59,12 @@ fn limit(evaluator: &mut Evaluator) -> starlark::Result<()> {
 fn globals() -> Globals {
     let extensions = [LibraryExtension::StructType, LibraryExtension::Print];
     GlobalsBuilder::extended_by(&extensions)
-        .with(api::functions)
+        .with(math::functions)
+        .with(panels::functions)
+        .with(seams::functions)
         .with(trims::functions)
-        .with(sizes::functions)
+        .with(steps::functions)
+        .with(conditions::functions)
         .with(scope::functions)
         .build()
 }
@@ -72,79 +75,60 @@ fn syntax(file: &str, source: &str) -> starlark::Result<AstModule> {
     AstModule::parse(file, source.to_owned(), &dialect())
 }
 
-fn parse(file: &str, source: &str) -> Result<AstModule, Diagnostic> {
-    syntax(file, source).map_err(|e| diagnostic(Code::Syntax, &e))
-}
-
-/// Checks a design file's syntax. `file` is the name that a diagnostic reports.
-pub fn check_syntax(file: &str, source: &str) -> Result<(), Diagnostic> {
-    parse(file, source).map(|_| ())
-}
-
-/// Runs a design file, and solves for its unknowns. A design with sizes runs for its base size. The
-/// design it returns may still have errors that a check finds.
-pub fn evaluate(file: &str, source: &str) -> Result<Design, Diagnostic> {
-    evaluate_fully(file, source).design
-}
-
-/// What came of a design file.
+/// What a design file comes to in one of its sizes.
 #[derive(Debug)]
-pub struct Evaluated {
+pub struct Run {
+    /// `None` for a design in one size, and for a file that fails as a whole.
+    pub size: Option<String>,
+    /// The checks are not run yet.
     pub design: Result<Design, Diagnostic>,
     /// The lines that it printed, also before it failed.
     pub printed: Vec<String>,
-    /// The block files of the project that it loaded, with their contents. The design depends on them,
-    /// on its own source, and on nothing else.
-    pub loaded: Vec<(PathBuf, String)>,
 }
 
-/// Like [`evaluate`], with what else is known of the run.
+/// Runs a design file for each of its sizes, and solves for its unknowns. `file` is the name that a
+/// diagnostic reports, and the folder that `load()` reads from. There is at least one run.
 #[must_use]
-pub fn evaluate_fully(file: &str, source: &str) -> Evaluated {
-    evaluate_for(file, source, None, None)
-}
-
-/// Runs a design file for the other sizes of its table, by their places in it. `base` is what
-/// [`evaluate`] returned.
-///
-/// Each size starts from the answer of its neighbor toward the base, so that all of them have the
-/// same kind of answer. The sizes on the way to a wanted one are solved as well.
-#[must_use]
-pub fn evaluate_sizes(
-    file: &str,
-    source: &str,
-    base: &Design,
-    wanted: &[usize],
-) -> Vec<(usize, Result<Design, Diagnostic>)> {
-    let Some(table) = &base.sizes else {
-        return Vec::new();
+pub fn compile(file: &str, source: &str) -> Vec<Run> {
+    let globals = globals();
+    let program = Program {
+        file,
+        source,
+        globals: &globals,
+        loader: Loader::new(&globals, file),
+        printed: RefCell::default(),
+        sizes: RefCell::default(),
     };
-    let (Some(first), Some(last)) = (wanted.iter().min(), wanted.iter().max()) else {
-        return Vec::new();
+    let run = |size: Option<usize>, near: Option<&[f64]>| Run {
+        size: None,
+        design: program.solve(size, near),
+        printed: program.printed.take(),
     };
-    let chain = |places: Vec<usize>| {
-        let mut near = answer(base);
-        let mut out = Vec::new();
-        for place in places {
-            let design = evaluate_for(file, source, Some(place), near.as_deref()).design;
-            if let Ok(solved) = &design {
-                near = answer(solved).or(near);
-            }
-            out.push((place, design));
-        }
-        out
+    let first = run(None, None);
+    let sizes = program.sizes.take();
+    let (Ok(design), Some(Sizes { names, base })) = (&first.design, sizes) else {
+        return vec![first];
     };
-    let smaller: Vec<usize> = (*first..table.base).rev().collect();
-    let larger: Vec<usize> = (table.base + 1..=*last).collect();
-    let mut all = std::thread::scope(|scope| {
-        let smaller = scope.spawn(|| chain(smaller));
-        let mut all = chain(larger);
-        all.extend(smaller.join().expect("a design that fails is an error"));
-        all
-    });
-    all.retain(|(place, _)| wanted.contains(place));
-    all.sort_by_key(|(place, _)| *place);
-    all
+    // From the base outward, each from its neighbor's answer, so that all have one kind of answer.
+    let start = answer(design);
+    let outward = |places: &mut dyn Iterator<Item = usize>| -> Vec<Run> {
+        let mut near = start.clone();
+        let next = |place: usize| {
+            let run = run(Some(place), near.as_deref());
+            let found = run.design.as_ref().ok().and_then(answer);
+            near = found.or(near.take());
+            run
+        };
+        places.map(next).collect()
+    };
+    let mut runs = outward(&mut (0..base).rev());
+    runs.reverse();
+    runs.push(first);
+    runs.extend(outward(&mut (base + 1..names.len())));
+    for (run, name) in runs.iter_mut().zip(names) {
+        run.size = Some(name);
+    }
+    runs
 }
 
 /// The values of the unknowns, when they meet every condition.
@@ -153,116 +137,66 @@ fn answer(design: &Design) -> Option<Vec<f64>> {
     is_met.then(|| design.unknowns.iter().map(|u| u.value.value).collect())
 }
 
-/// Runs a design file for one size, and solves for its unknowns from a neighbor's answer.
-fn evaluate_for(file: &str, source: &str, size: Option<usize>, near: Option<&[f64]>) -> Evaluated {
-    let globals = globals();
-    let loader = Loader::new(&globals, file);
-    let printed = RefCell::new(Vec::new());
-    let run = |trial| {
-        let (design, lines) = run(file, source, &globals, &loader, size, trial);
-        printed.replace(lines);
-        design
-    };
-    let design = solve_file(file, near, &run);
-    Evaluated {
-        design,
-        printed: printed.take(),
-        loaded: loader.loaded.take(),
-    }
+/// A design file with what it needs to run.
+struct Program<'a> {
+    file: &'a str,
+    source: &'a str,
+    globals: &'a Globals,
+    loader: Loader<'a>,
+    printed: RefCell<Vec<String>>,
+    sizes: RefCell<Option<Sizes>>,
 }
 
-/// Runs a design file, and again with trial values until its unknowns are solved.
-fn solve_file(
-    file: &str,
-    near: Option<&[f64]>,
-    run: &impl Fn(Option<Trial>) -> Result<Design, Diagnostic>,
-) -> Result<Design, Diagnostic> {
-    let first = run(None)?;
-    let names: Vec<String> = first.unknowns.iter().map(|u| u.name.clone()).collect();
-    let try_values = |values: &[f64]| {
-        run(Some(
-            names.iter().cloned().zip(values.iter().copied()).collect(),
-        ))
-    };
-    let mut design = solve(&try_values, first, near)?;
-    if design.name.is_empty() {
-        let stem = Path::new(file).file_stem();
-        design.name = stem.map_or_else(|| "design".into(), |s| s.to_string_lossy().into_owned());
+impl Program<'_> {
+    /// Runs the file, and again with trial values until its unknowns are solved.
+    fn solve(&self, size: Option<usize>, near: Option<&[f64]>) -> Result<Design, Diagnostic> {
+        let first = self.run(size, None)?;
+        let names: Vec<String> = first.unknowns.iter().map(|u| u.name.clone()).collect();
+        let try_values = |values: &[f64]| {
+            let trial = names.iter().cloned().zip(values.iter().copied());
+            self.run(size, Some(trial.collect()))
+        };
+        let mut design = solve(&try_values, first, near)?;
+        if design.name.is_empty() {
+            let stem = Path::new(self.file).file_stem();
+            design.name =
+                stem.map_or_else(|| "design".into(), |s| s.to_string_lossy().into_owned());
+        }
+        Ok(design)
     }
-    Ok(design)
-}
 
-/// Runs a design file once. Returns the design, and the lines that the file printed.
-fn run(
-    file: &str,
-    source: &str,
-    globals: &Globals,
-    loader: &Loader,
-    size: Option<usize>,
-    trial: Option<Trial>,
-) -> (Result<Design, Diagnostic>, Vec<String>) {
-    let ast = match parse(file, source) {
-        Ok(ast) => ast,
-        Err(error) => return (Err(error), Vec::new()),
-    };
-    let draft = Draft {
-        trial,
-        size,
-        ..Draft::default()
-    };
-    let run = || {
-        Module::with_temp_heap(|module| -> starlark::Result<()> {
-            let mut evaluator = Evaluator::new(&module);
-            limit(&mut evaluator)?;
-            evaluator.set_print_handler(&draft);
-            evaluator.set_loader(loader);
-            evaluator.extra = Some(&draft);
-            evaluator.eval_module(ast, globals).map(|_| ())
-        })
-    };
-    // starlark panics when a string outgrows its length field. The half-built design is dropped
-    // with the error, so no broken state is seen.
-    let error = match catch_unwind(AssertUnwindSafe(run)) {
-        Ok(Ok(())) => None,
-        Ok(Err(e)) => {
-            let error = diagnostic(Code::Evaluation, &e);
-            Some(match table_hint(&draft.design.borrow(), &error.message) {
-                Some(hint) if error.help.is_none() || hint.contains("no unit") => {
-                    error.with_help(hint)
-                }
-                _ => error,
+    /// Runs the file once.
+    fn run(&self, size: Option<usize>, trial: Option<Trial>) -> Result<Design, Diagnostic> {
+        let ast = syntax(self.file, self.source).map_err(|e| diagnostic(Code::Syntax, &e))?;
+        let draft = Draft {
+            trial,
+            size,
+            ..Draft::default()
+        };
+        let run = || {
+            Module::with_temp_heap(|module| -> starlark::Result<()> {
+                let mut evaluator = Evaluator::new(&module);
+                limit(&mut evaluator)?;
+                evaluator.set_print_handler(&draft);
+                evaluator.set_loader(&self.loader);
+                evaluator.extra = Some(&draft);
+                evaluator.eval_module(ast, self.globals).map(|_| ())
             })
+        };
+        // starlark panics when a string outgrows its length field. The half-built design is dropped
+        // with the error, so no broken state is seen.
+        let result = catch_unwind(AssertUnwindSafe(run));
+        self.printed.replace(draft.printed.take());
+        self.sizes.replace(draft.sizes.take());
+        match result {
+            Ok(Ok(())) => Ok(draft.design.into_inner()),
+            Ok(Err(error)) => Err(diagnostic(Code::Evaluation, &error)),
+            Err(_) => {
+                let message = "the design file made a value that is too large to hold";
+                Err(Diagnostic::error(Code::Evaluation, message))
+            }
         }
-        Err(_) => {
-            let message = "the design file made a value that is too large to hold";
-            Some(Diagnostic::error(Code::Evaluation, message))
-        }
-    };
-    let design = error.map_or_else(|| Ok(draft.design.into_inner()), Err);
-    (design, draft.printed.into_inner())
-}
-
-/// What the size table has to do with an error. A wrong number fails where it is used, far from the
-/// table.
-fn table_hint(design: &Design, message: &str) -> Option<String> {
-    let table = design.sizes.as_ref()?;
-    let value = |c: &SizeColumn| c.values[table.current];
-    let is_plain = |c: &&SizeColumn| value(c).unit == Unit::One && message.contains("plain number");
-    if let Some(plain) = table.columns.iter().find(is_plain) {
-        return Some(format!(
-            "\"{}\" in sizes() has no unit. Write its list as [80, 88] * cm",
-            plain.name
-        ));
     }
-    let list = table
-        .columns
-        .iter()
-        .map(|c| format!("{} {}", c.name, value(c)));
-    Some(format!(
-        "this is size {}, with {}",
-        table.names[table.current],
-        list.collect::<Vec<_>>().join(", ")
-    ))
 }
 
 fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
@@ -336,7 +270,8 @@ mod tests {
     use super::*;
 
     fn error(source: &str) -> Diagnostic {
-        evaluate("bag.star", source).unwrap_err()
+        let run = compile("bag.star", source).remove(0);
+        run.design.expect_err("the design is wrong")
     }
 
     #[test]
@@ -352,7 +287,11 @@ mod tests {
 
     #[test]
     fn a_byte_order_mark_is_skipped() {
-        evaluate("t.star", "\u{feff}width = 1 * cm\n").unwrap();
+        assert!(
+            compile("t.star", "\u{feff}width = 1 * cm\n")[0]
+                .design
+                .is_ok()
+        );
         let found = error("\u{feff}width = nothing\n");
         assert_eq!(found.source.unwrap().column, 9);
     }
@@ -379,11 +318,11 @@ expect(-(1 * cm) + 3 * cm == 20 * mm)
 expect(1 * inch / (1 * mm) == 25.4)
 expect(max(1 * cm, 2 * mm) == 1 * cm)
 expect(sum([1 * cm, 2 * cm]) == 30 * mm)
-expect(fmt(123.4 * mm, 'cm', 1) == '12.3 cm')
 expect(hypot(3 * mm, 4 * mm) == 5 * mm)
 expect(1 * mm != 1)
 ";
-        evaluate("t.star", source).unwrap();
+        let run = compile("t.star", source).remove(0);
+        assert_eq!(run.design.err(), None);
     }
 
     #[test]

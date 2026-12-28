@@ -1,14 +1,14 @@
 # A stuffed crocodile with an open mouth, a belly gusset, four legs, and spikes along the back.
 # expect: ok
 # expect: says "3 of 3 requirements met"
-# expect: says "leg_back: cut 4 from green cotton fleece, 2 of them with the pattern turned over"
-# expect: says "Turn leg_front_left_inner + leg_front_left_outer right side out"
+# expect: says "leg_back: 4 of green cotton fleece, 73 x 71 mm, leg_back_left_inner and leg_back_right_outer with the pattern turned over"
+# expect: says "Turn the work right side out through leg_front_left_outer.top"
 
 load("@blocks/shapes.star", "circle")
 
 design("crocodile")
 
-length = given("length from snout to tail", 45 * cm, source = "user message")
+length = 45 * cm
 depth = assumed("body width at the belly", 9 * cm, reason = "round enough to stand on four legs")
 sa = assumed("seam allowance", 7 * mm, reason = "usual for soft toys")
 
@@ -16,29 +16,24 @@ fleece = material(
     "green cotton fleece",
     construction = "knit",
     usable_width = 150 * cm,
-    mass = 280 * gsm,
     thickness = 1.8 * mm,
     stretch = (10 * pct, 25 * pct),
-    shrinkage = (5 * pct, 5 * pct),
-    origin = assumed_from("typical brushed cotton sweatshirt fleece"),
+    assumed = "typical brushed cotton sweatshirt fleece",
 )
 light = material(
     "light belly fabric",
     construction = "knit",
     usable_width = 150 * cm,
-    mass = 200 * gsm,
     thickness = 0.8 * mm,
     stretch = (10 * pct, 25 * pct),
-    shrinkage = (5 * pct, 5 * pct),
-    origin = assumed_from("typical cotton interlock, pale green or cream"),
+    assumed = "typical cotton interlock, pale green or cream",
 )
 felt = material(
     "felt",
     construction = "nonwoven",
     usable_width = 90 * cm,
-    mass = 250 * gsm,
     thickness = 1.5 * mm,
-    origin = assumed_from("typical craft felt"),
+    assumed = "typical craft felt",
 )
 
 def pt(x, y):
@@ -287,7 +282,7 @@ seam("cheek_right", right.cheek, mouth.cheek_l, allowance = sa)
 seam("mouth_upper", [left.jaw_u, crown.nose, right.jaw_u], teeth.base, [mouth.upper_r, mouth.nose, mouth.upper_l], allowance = sa)
 seam("mouth_lower", [left.jaw_l, belly.chin, right.jaw_l], [mouth.lower_r, mouth.chin, mouth.lower_l], allowance = sa)
 
-fluff = filling("polyester fiberfill", firmness = "medium")
+fluff = "polyester fiberfill"
 
 leg_steps = []
 for name in legs:
@@ -317,7 +312,7 @@ steps([
     sew("mouth_upper", note = "with the teeth toward the inside"),
     sew("mouth_lower"),
     turn(through = "belly_left"),
-    stuff(through = "belly_left", filling = fluff, note = "tail and snout first, in small pieces"),
+    stuff(through = "belly_left", what = fluff, note = "tail and snout first, in small pieces"),
     close("belly_left"),
 ])
 

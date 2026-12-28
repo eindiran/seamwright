@@ -1,5 +1,5 @@
 # Round batting in a square cover leaves its corners flat.
-# expect: warning stacking "has another outline, and leaves up to 62 mm at the edge of "front" bare"
+# expect: warning stacking "leaves up to 62 mm at the edge of "front" bare"
 
 load("@blocks/shapes.star", "circle")
 load("parts/cloth.star", "batting", "cotton", "cover")

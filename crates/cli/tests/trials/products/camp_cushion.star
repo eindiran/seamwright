@@ -1,7 +1,6 @@
 # A cover for a bought pad of 16 x 12 inches. The back is two hemmed pieces that overlap, so it comes off.
 # expect: ok
 # expect: says "3 of 3 requirements met"
-# expect: says "Once turned, back_upper lies on the outside of back_lower"
 
 design("camp cushion")
 
@@ -13,12 +12,10 @@ sa = assumed("seam allowance", 12 * mm, reason = "room to zigzag the canvas, whi
 canvas = material(
     "cotton canvas",
     construction = "woven",
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
     usable_width = 145 * cm,
-    shrinkage = (3 * pct, 2 * pct),
     color = "#4f6b4a",
-    origin = assumed_from("typical 10 oz cotton canvas"),
+    assumed = "typical 10 oz cotton canvas",
 )
 
 load("@blocks/shapes.star", "rectangle")
@@ -52,7 +49,7 @@ steps([
     sew("left_middle"), sew("left_high"), sew("left_low"),
     manual("Zigzag the allowances together, and clip the corners"),
     turn(through = upper.bottom, note = "between the two backs"),
-    insert_pad("cushion pad 12 x 16 inches", through = upper.bottom),
+    stuff(through = upper.bottom, what = "cushion pad", size = (width, height)),
 ])
 
 require("cover width", front.bottom.length, equals = width)

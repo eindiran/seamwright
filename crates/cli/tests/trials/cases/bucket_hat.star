@@ -1,13 +1,13 @@
 # A band between a round top and a brim of two rings, whose seam holds three layers.
 # expect: ok
-# expect: says "brim: cut 4 from canvas"
+# expect: says "brim: 4 of canvas"
 
 load("@blocks/shapes.star", "circle", "rectangle")
 load("parts/cloth.star", "canvas")
 
 design("bucket hat")
 cloth = canvas()
-head = given("head", 58 * cm, source = "user message")
+head = 58 * cm
 inner = head / 3.14159265
 top = piece("top", circle("top", cloth, inner / 2))
 band = piece("band", rectangle("band", cloth, head, 8 * cm))

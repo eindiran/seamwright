@@ -7,28 +7,23 @@ design("oven_mitts")
 canvas = material(
     "canvas",
     construction = "woven",
-    mass = 340 * gsm,
     thickness = 0.6 * mm,
     usable_width = 145 * cm,
-    shrinkage = (3 * pct, 2 * pct),
-    origin = assumed_from("typical 10 oz canvas"),
+    assumed = "typical 10 oz canvas",
 )
 cotton = material(
     "cotton",
     construction = "woven",
-    mass = 120 * gsm,
     thickness = 0.25 * mm,
     usable_width = 110 * cm,
-    shrinkage = (4 * pct, 3 * pct),
-    origin = assumed_from("typical quilting cotton"),
+    assumed = "typical quilting cotton",
 )
 batting = material(
     "cotton batting",
     construction = "nonwoven",
-    mass = 200 * gsm,
     thickness = 2 * mm,
     usable_width = 90 * cm,
-    origin = assumed_from("typical cotton batting"),
+    assumed = "typical cotton batting",
 )
 
 # One hand, drawn as a left mitt with its thumb on the right. Its sewing line has no allowance.
@@ -86,7 +81,7 @@ def hand(side, mirror):
     )
 
     return struct(
-        steps = loop.steps + [
+        steps = [
             stack([pf, lf, sf], note = "quilt the front in lines 3 cm apart"),
             stack([pb, lb, sb], note = "quilt the back in lines 3 cm apart"),
             sew(side + "_shell"),
@@ -102,7 +97,6 @@ def hand(side, mirror):
 left = hand("left", False)
 right = hand("right", True)
 
-buy("matching thread", count = 1)
 
 steps(left.steps + right.steps)
 

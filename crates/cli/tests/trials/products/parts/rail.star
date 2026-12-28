@@ -5,22 +5,18 @@ def fabrics():
     cotton = material(
         "quilting cotton",
         construction = "woven",
-        usable_width = given("cotton width", 110 * cm, source = "user message") - 3 * cm,
-        mass = 145 * gsm,
+        usable_width = (110 * cm) - 3 * cm,
         thickness = 0.25 * mm,
-        shrinkage = (3 * pct, 2 * pct),
         color = "#6f8f7a",
-        origin = assumed_from("typical quilting cotton, less 15 mm of selvage at each side"),
+        assumed = "typical quilting cotton, less 15 mm of selvage at each side",
     )
     batting = material(
         "cotton batting",
         construction = "nonwoven",
         usable_width = 2.28 * m,
-        mass = 160 * gsm,
         thickness = 3 * mm,
-        shrinkage = (3 * pct, 3 * pct),
         color = "#efe7d2",
-        origin = assumed_from("typical needled cotton batting, 90 inch wide"),
+        assumed = "typical needled cotton batting, 90 inch wide",
     )
     return cotton, batting
 
@@ -88,7 +84,6 @@ def straight_cover(cotton, batting, high, deep, length, thick, support = None, s
         [lining.edge(e) for e in around],
         allowance = 10 * mm,
         opening = (start / total, (start + 20 * cm) / total),
-        title = "all around the cover",
     )
 
     straps = []

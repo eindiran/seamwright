@@ -12,7 +12,6 @@ help:
 	@printf '  format        Apply cargo fmt in place\n'
 	@printf '  format-check  Check formatting without changing files\n'
 	@printf '  check         format-check, lint, deny, test, pre-commit\n'
-	@printf '  examples      Write the outputs of the examples again\n'
 	@printf '  clean         Remove build artifacts and generated output\n'
 
 .PHONY: all
@@ -43,17 +42,6 @@ format-check:
 .PHONY: check
 check: format-check lint deny test
 	pre-commit run --all-files
-
-.PHONY: examples
-examples:
-	cargo build --release
-	set -e; for file in examples/*.star; do \
-		out=examples/output/$$(basename $$file .star); \
-		mkdir -p $$out; \
-		target/release/seamwright check $$file > $$out/report.txt; \
-		target/release/seamwright render $$file -o $$out/pattern.png > /dev/null; \
-		target/release/seamwright export $$file -o $$out > /dev/null; \
-	done
 
 .PHONY: clean
 clean:

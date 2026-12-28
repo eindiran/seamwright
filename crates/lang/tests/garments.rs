@@ -1,15 +1,14 @@
 //! Small designs whose patterns are worked out by hand.
 
-use std::path::Path;
+mod common;
 
+use common::{evaluate, example};
 use kurbo::{Affine, Point};
-use seamwright_kernel::{CutPattern, EdgeShape, check, cut_patterns, rings, stops};
-use seamwright_lang::evaluate;
-use seamwright_model::{Code, Design, Severity};
+use seamwright_core::{Code, Design, EdgeShape, Pattern, Severity, check, patterns};
 
 /// A canvas and a function for rectangles, which every design here starts with.
 const RECTANGLES: &str = r#"
-canvas = material("canvas", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm)
 def rectangle(name, w, h):
     return panel(name, fabric = canvas,
         points = {"a": (0 * mm, 0 * mm), "b": (w, 0 * mm), "c": (w, h), "d": (0 * mm, h)},
@@ -27,19 +26,22 @@ fn codes(design: &Design) -> Vec<Code> {
     check(design)
         .iter()
         .map(|d| d.code)
-        .filter(|c| *c != Code::StepOrder)
+        .filter(|c| !matches!(c, Code::StepOrder | Code::HardToSew))
         .collect()
 }
 
-fn pattern<'a>(patterns: &'a [CutPattern], piece: &str) -> &'a CutPattern {
-    let found = patterns
-        .iter()
-        .find(|p| p.pieces.iter().any(|n| n == piece));
+fn pattern<'a>(patterns: &'a [Pattern], piece: &str) -> &'a Pattern {
+    let found = patterns.iter().find(|p| {
+        p.cuts
+            .iter()
+            .flat_map(|c| c.pieces.iter().chain(&c.turned))
+            .any(|n| n == piece)
+    });
     found.expect("the piece has a pattern")
 }
 
 /// The x of the notches at the top or bottom of a piece, in whole millimeters.
-fn notches_at(pattern: &CutPattern, y: f64) -> Vec<String> {
+fn notches_at(pattern: &Pattern, y: f64) -> Vec<String> {
     let at = pattern
         .notches
         .iter()
@@ -66,7 +68,7 @@ plain([front.top, back.top, front.bottom, back.bottom])
 hem([front.right, back.left], depth = 10 * mm, folds = 2)"#,
     );
     assert_eq!(codes(&slit), []);
-    let patterns = cut_patterns(&slit);
+    let patterns = patterns(&slit);
     let front = pattern(&patterns, "front");
     let corners: Vec<String> = front
         .cut_line
@@ -78,7 +80,7 @@ hem([front.right, back.left], depth = 10 * mm, folds = 2)"#,
     let hem = front
         .labels
         .iter()
-        .find(|l| l.texts[0].starts_with("hem"))
+        .find(|l| l.text.starts_with("hem"))
         .unwrap();
     assert!(hem.at.y < 150.0, "the label is on the part that is hemmed");
 }
@@ -120,7 +122,7 @@ plain([yoke.left, yoke.right, yoke.top, left.left, left.bottom, right.right, rig
 "#
         ));
         assert_eq!(codes(&design), [], "{kind}");
-        let patterns = cut_patterns(&design);
+        let patterns = patterns(&design);
         assert_eq!(
             notches_at(pattern(&patterns, "yoke"), -10.0),
             ["150", "200", "300", "450"],
@@ -143,8 +145,7 @@ plain([yoke.left, yoke.right, yoke.top, left.left, left.bottom, right.right, rig
 /// shows that its peak is at the underarm.
 #[test]
 fn a_sleeve_that_is_set_in_upside_down_differs_from_the_other_one() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/top.star");
-    let top = std::fs::read_to_string(path).expect("the example exists");
+    let top = example("top");
     let closed =
         top.replace(
             "[right.under_front, front.side_l], [right.under_back, back.side_r],",
@@ -163,6 +164,7 @@ fn a_sleeve_that_is_set_in_upside_down_differs_from_the_other_one() {
         check(&evaluate("top.star", source).unwrap())
             .iter()
             .map(|d| d.code)
+            .filter(|c| *c != Code::HardToSew)
             .collect()
     };
     assert_eq!(codes(&closed), []);
@@ -253,8 +255,8 @@ finish([f.waist, f.side, f.armhole, f.shoulder, f.neck, f.center], 'raw', allowa
     ));
     assert_eq!(codes(&design), []);
     let panel = &design.panels["front"];
-    let at = |name: &str| Point::new(panel.points[name].x_mm, panel.points[name].y_mm);
-    let patterns = cut_patterns(&design);
+    let at = |name: &str| Point::new(panel.points[name].x, panel.points[name].y);
+    let patterns = patterns(&design);
     let cut = &patterns[0].cut_line;
     for dart in ["bust", "waist_dart"] {
         let [a, b, tip] = ["a", "b", "tip"].map(|p| at(&format!("{dart}_{p}")));
@@ -326,7 +328,7 @@ plain([f.bottom, f.side, f.top, f.center])
     };
     let (below, above) = (part("side_1"), part("side_2"));
     let tip = panel.points["x_tip"];
-    let tip = Point::new(tip.x_mm, tip.y_mm);
+    let tip = Point::new(tip.x, tip.y);
     let legs = [below[below.len() - 1] - tip, above[0] - tip];
     assert!((legs[0].hypot() - legs[1].hypot()).abs() < 1e-6, "{dart}");
     let turn = Affine::rotate_about(legs[0].atan2() - legs[1].atan2(), tip);
@@ -389,7 +391,7 @@ plain([skirt.left, skirt.right, skirt.bottom, band.left, band.right, band.top])
 "#
         ));
         assert_eq!(codes(&design), [], "{mirrored}");
-        let patterns = cut_patterns(&design);
+        let patterns = patterns(&design);
         let at_dart = notches_at(pattern(&patterns, "band"), -10.0);
         // The dart is 32.5 cm from the skirt's right end, and takes a centimeter on each side.
         assert!(
@@ -407,24 +409,23 @@ fn a_half_on_a_fold_is_the_whole_piece() {
         "{BODICE}\nf = piece('front', panel('front', fold = 'center', **half))\n{ends}\n"
     ));
     assert_eq!(codes(&folded), []);
-    let on_fold = pattern(&cut_patterns(&folded), "front").clone();
-    let [low, high] = on_fold.fold.expect("the two halves are alike");
-    assert_eq!((low.x, high.x), (0.0, 0.0));
-    assert!(on_fold.cut_line.iter().all(|p| p.x >= 0.0));
+    let on_fold = pattern(&patterns(&folded), "front").clone();
+    for p in &on_fold.cut_line {
+        let other = Point::new(-p.x, p.y);
+        assert!(distance(other, &on_fold.cut_line) < 0.01, "{p:?}");
+    }
 
-    // Another allowance on one side makes the halves differ, so the whole piece is printed.
+    // Another allowance on one side changes that side only.
     let uneven = ends.replace("f.side_l, ", "") + "\nfinish(f.side_l, 'raw', allowance = 2 * cm)";
     let uneven = design(&format!(
         "{BODICE}\nf = piece('front', panel('front', fold = 'center', **half))\n{uneven}\n"
     ));
     assert_eq!(codes(&uneven), []);
-    let whole = pattern(&cut_patterns(&uneven), "front").clone();
-    assert!(whole.fold.is_none());
-    // The even half is the same line as before.
+    let whole = pattern(&patterns(&uneven), "front").clone();
     for p in on_fold.cut_line.iter().filter(|p| p.x > 1.0) {
         assert!(distance(*p, &whole.cut_line) < 0.01, "{p:?}");
     }
-    assert!(whole.size_mm().0 > on_fold.fabric_width_mm() + 5.0);
+    assert!(whole.size_mm().0 > on_fold.size_mm().0 + 5.0);
 }
 
 #[test]
@@ -544,10 +545,10 @@ steps([{steps}])
 fn a_strap_is_cut_for_its_folds_and_its_seams() {
     let handle = "handle = strap('handle', fabric = canvas, width = 3 * cm, length = 50 * cm)";
     let caught = "caught = [(handle.start, 10 * cm), (handle.end, 75 * pct)]";
-    let good = bag(handle, caught, "make(handle), sew('top')");
+    let good = bag(handle, caught, "sew('top')");
     assert_eq!(check(&good), []);
-    let patterns = cut_patterns(&good);
-    let strip = pattern(&patterns, "handle");
+    let all = patterns(&good);
+    let strip = pattern(&all, "handle");
     let (width, length) = strip.size_mm();
     // Four layers of 3 cm, and a centimeter at both ends for the seam.
     assert!(
@@ -557,43 +558,31 @@ fn a_strap_is_cut_for_its_folds_and_its_seams() {
     assert!(strip.is_strip);
     // The seam runs from the right end of the front, and 3 cm are marked for each end.
     assert_eq!(
-        notches_at(pattern(&patterns, "front"), 310.0),
+        notches_at(pattern(&all, "front"), 310.0),
         ["85", "115", "200", "285", "315"]
     );
 
     let belt = design(
-        "belt = strap('belt', fabric = canvas, width = 4 * cm, length = 90 * cm, ends = ('square', 'pointed'))\nsteps(belt.steps)\n",
+        "belt = strap('belt', fabric = canvas, width = 4 * cm, length = 90 * cm, fold = 'tube', ends = 'closed')\n",
     );
-    assert_eq!(check(&belt), []);
-    let (width, length) = pattern(&cut_patterns(&belt), "belt").size_mm();
+    let (width, length) = pattern(&patterns(&belt), "belt").size_mm();
     assert!(
         (width - 100.0).abs() < 1e-6,
         "two layers and two allowances: {width}"
     );
-    // The points are cut a little higher than a straight end.
-    assert!((length - 924.14).abs() < 0.01, "{length}");
+    assert!((length - 920.0).abs() < 0.01, "{length}");
 }
 
 #[test]
-fn straps_in_the_wrong_place_or_order_are_errors() {
+fn straps_in_the_wrong_place_are_errors() {
     let handle = "handle = strap('handle', fabric = canvas, width = 3 * cm, length = 50 * cm)\nraw = finish(handle.end, 'raw')";
-    let make = "make(handle), sew('top')";
+    let make = "sew('top')";
     for (seam, steps, wanted) in [
         ("caught = [(handle.start, 1 * cm)]", make, Code::TrimPlace),
         (
             "caught = [(handle.start, 20 * cm)], opening = (45 * pct, 70 * pct)",
-            "make(handle), sew('top'), close('top')",
+            "sew('top'), close('top')",
             Code::TrimPlace,
-        ),
-        (
-            "caught = [(handle.start, 20 * cm)]",
-            "sew('top'), make(handle)",
-            Code::StepOrder,
-        ),
-        (
-            "caught = [(handle.start, 20 * cm)]",
-            "sew('top')",
-            Code::StepOrder,
         ),
         (
             "caught = [(handle.start, 20 * cm), (handle.start, 30 * cm)]",
@@ -646,7 +635,7 @@ fn work_is_turned_before_it_is_stuffed() {
 a = piece("a", rectangle("a", 40 * cm, 40 * cm))
 b = piece("b", rectangle("b", 40 * cm, 40 * cm))
 seam("around", [a.bottom, a.right, a.top, a.left], [b.bottom, b.left, b.top, b.right], allowance = 1 * cm, opening = (5 * pct, 15 * pct))
-fluff = filling("fluff")
+fluff = "fluff"
 steps([sew("around"), {steps}])
 "#
         ));
@@ -654,44 +643,12 @@ steps([sew("around"), {steps}])
     };
     let (turn, stuff, close) = (
         "turn(through = 'around')",
-        "stuff(through = 'around', filling = fluff)",
+        "stuff(through = 'around', what = fluff)",
         "close('around')",
     );
     assert_eq!(cushion(&[turn, stuff, close].join(", ")), []);
     assert_eq!(cushion(&[stuff, turn, close].join(", ")), [Code::Stuffing]);
     assert!(cushion(&[turn, close, stuff].join(", ")).contains(&Code::NoWayToTurn));
-}
-
-/// Folded up, a hem lies on the piece itself. The dart through it is as wide as the dart under it.
-#[test]
-fn a_dart_narrows_again_in_the_hem_below_it() {
-    let skirt = design(
-        r#"
-p = panel("p", fabric = canvas,
-    points = {"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 30 * cm), "d": (0 * mm, 30 * cm)},
-    edges = {"hem": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
-    darts = {"x": dart("hem", at = 50 * pct, width = 3 * cm, depth = 8 * cm)})
-f = piece("f", p)
-hem(f.hem, depth = 2 * cm, folds = 2)
-plain([f.right, f.top, f.left])
-steps([sew(f.darts[0]), work(f.hem)])
-"#,
-    );
-    assert_eq!(check(&skirt), []);
-    let patterns = cut_patterns(&skirt);
-    let [first, second] = &patterns[0].dart_hems[..] else {
-        panic!("one line for each leg")
-    };
-    let widths: Vec<f64> = first
-        .iter()
-        .zip(second)
-        .map(|(a, b)| a.distance(*b))
-        .collect();
-    let mouth = widths[0];
-    assert_eq!(widths.len(), 3, "at the edge, and after each fold");
-    // 2 cm above the edge, a dart of 8 cm has a quarter less than its mouth.
-    assert!((widths[1] - 0.75 * mouth).abs() < 0.5, "{widths:?}");
-    assert!((widths[2] - mouth).abs() < 0.5, "{widths:?}");
 }
 
 #[test]
@@ -706,8 +663,8 @@ p = panel("p", fabric = canvas,
 f = piece("f", p)
 "#
         ));
-        let darts = &cut_patterns(&shape)[0].darts;
-        let mut widths: Vec<f64> = darts.iter().map(|[a, _, b]| a.distance(*b)).collect();
+        let darts = &patterns(&shape)[0].marks;
+        let mut widths: Vec<f64> = darts.iter().map(|(_, l)| l[0].distance(l[2])).collect();
         widths.sort_by(f64::total_cmp);
         widths
     };
@@ -743,21 +700,15 @@ require("bottom", f.bottom.length, equals = 20 * cm {})
         "plain([f.bottom, f.right, f.top, f.left])\nrequire('left', f.left.length, equals = 27 * cm)",
     );
     assert_eq!(check(&whole), [], "one step folds both ends");
-    let patterns = cut_patterns(&whole);
-    let [pleat] = &patterns[0].pleats[..] else {
+    let all = patterns(&whole);
+    let [(_, fold), (_, onto)] = &all[0].marks[..] else {
         panic!("one pleat")
     };
     // The upper line is folded and laid onto the lower one.
-    assert!(
-        pleat.fold.iter().all(|p| (p.y - 115.0).abs() < 1e-6),
-        "{pleat:?}"
-    );
-    assert!(
-        pleat.onto.iter().all(|p| (p.y - 85.0).abs() < 1e-6),
-        "{pleat:?}"
-    );
+    assert!(fold.iter().all(|p| (p.y - 115.0).abs() < 1e-6), "{fold:?}");
+    assert!(onto.iter().all(|p| (p.y - 85.0).abs() < 1e-6), "{onto:?}");
     // Folded flat, the allowance runs straight on past a pleat.
-    let widest = patterns[0].cut_line.iter().map(|p| p.x).fold(0.0, f64::max);
+    let widest = all[0].cut_line.iter().map(|p| p.x).fold(0.0, f64::max);
     assert!((widest - 205.0).abs() < 1e-6);
 
     let folded = sheet(
@@ -765,13 +716,6 @@ require("bottom", f.bottom.length, equals = 20 * cm {})
         "plain([f.bottom, f.right_r, f.right_l, f.top])",
     );
     assert_eq!(check(&folded), []);
-    let half = &cut_patterns(&folded)[0];
-    assert!(half.fold.is_some());
-    assert!(
-        half.pleats[0].fold.iter().all(|p| p.x >= 0.0),
-        "{:?}",
-        half.pleats
-    );
 }
 
 /// A seam can start where two edges run on into each other. Nothing shows there, so it is marked.
@@ -789,7 +733,7 @@ seam("high", a.high, b.left.part(0, 2 / 3), allowance = 1 * cm)
 plain([a.bottom, a.top, a.left, b.bottom, b.top, b.right])
 "#,
     );
-    let patterns = cut_patterns(&pair);
+    let patterns = patterns(&pair);
     let heights = |piece: &str| -> Vec<i64> {
         let mut found: Vec<i64> = pattern(&patterns, piece)
             .notches
@@ -841,140 +785,12 @@ steps([sew("center"), stack([back, left, right]), sew("edge")])
     assert_eq!(codes(&quilt), []);
 }
 
-/// Three squares that meet in a corner, and four that meet in a plane.
+/// The pattern has the letter of its seam at each edge, and says where the seam stays open.
 #[test]
-fn seams_stop_where_three_of_them_end() {
-    let squares = |seams: &str| {
-        design(&format!(
-            r#"load("@blocks/shapes.star", "rectangle")
-f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
-a, b, c, d = [piece(n, rectangle(n, f, 10 * cm, 10 * cm)) for n in "abcd".elems()]
-{seams}
-"#
-        ))
-    };
-    let corner = squares(
-        "seam('ab', a.right, b.left, allowance = 1 * cm)
-seam('bc', b.bottom, c.right, allowance = 1 * cm)
-seam('ca', c.top, a.bottom, allowance = 1 * cm)",
-    );
-    // Each seam ends in the corner with one of its ends only.
-    let ends: Vec<(&str, [bool; 2])> = stops(&corner).into_iter().collect();
-    assert_eq!(ends.len(), 3, "{ends:?}");
-    assert!(ends.iter().all(|(_, e)| e[0] != e[1]), "{ends:?}");
-    let patterns = cut_patterns(&corner);
-    let dots = |piece: &str| {
-        let dots = pattern(&patterns, piece).dots.iter();
-        dots.map(|p| (p.x.round(), p.y.round())).collect::<Vec<_>>()
-    };
-    assert_eq!(dots("a"), [(100.0, 0.0)]);
-    assert_eq!(dots("b"), [(0.0, 0.0)]);
-    assert_eq!(dots("c"), [(100.0, 100.0)]);
-    assert_eq!(dots("d"), []);
-
-    let flat = squares(
-        "seam('ab', a.right, b.left, allowance = 1 * cm)
-seam('cd', c.right, d.left, allowance = 1 * cm)
-seam('ac', a.bottom, c.top, allowance = 1 * cm)
-seam('bd', b.bottom, d.top, allowance = 1 * cm)",
-    );
-    let none = stops(&flat);
-    assert_eq!(none.len(), 0, "{none:?}");
-}
-
-/// Far smaller than the distance between points, and still round: on its own, and in a seam.
-#[test]
-fn a_small_circle_has_enough_points_for_whoever_draws_it() {
-    let design = design(
-        r#"
-load("@blocks/shapes.star", "circle")
-eye, lid, base = [piece(n, circle(n, canvas, radius = 4 * mm)) for n in ["eye", "lid", "base"]]
-plain([eye.ne, eye.nw, eye.sw, eye.se])
-seam("rim", [lid.ne, lid.nw, lid.sw, lid.se], [base.ne, base.se, base.sw, base.nw], allowance = 5 * mm)
-"#,
-    );
-    let (rings, seams) = rings(&design, 20.0);
-    for ring in &rings {
-        assert!(
-            ring.points.len() >= 12,
-            "{}: {}",
-            ring.piece,
-            ring.points.len()
-        );
-        let radius = |p: &seamwright_model::Point| p.x_mm.hypot(p.y_mm);
-        assert!(ring.points.iter().all(|p| (radius(p) - 4.0).abs() < 0.05));
-    }
-    assert!(seams["rim"].places.len() >= 12);
-}
-
-/// The first piece is called the outer side, and the second the lining. Each has a tape of its own.
-#[test]
-fn a_mark_of_one_piece_says_so_on_a_shared_pattern() {
-    let design = design(
-        r#"
-shape, tape = rectangle("shape", 30 * cm, 10 * cm), rectangle("tape", 20 * cm, 2 * cm)
-def around(p):
-    return [p.bottom, p.right, p.top, p.left]
-outer, lining, middle = [piece(n, shape) for n in ["outer", "lining", "middle"]]
-hook, loop, label = [piece(n, tape) for n in ["hook", "loop", "label"]]
-plain([e for p in [outer, lining, middle, hook, loop, label] for e in around(p)])
-steps([
-    sew_on(loop, onto = outer, at = (5 * cm, 1 * cm), edges = around(loop)),
-    sew_on(hook, onto = lining, at = (5 * cm, 7 * cm), edges = around(hook)),
-    sew_on(label, onto = middle, at = (5 * cm, 1 * cm), edges = around(label)),
-])
-"#,
-    );
-    let patterns = cut_patterns(&design);
-    let shape = patterns
-        .iter()
-        .find(|p| p.panel == "shape")
-        .expect("a pattern");
-    assert_eq!(shape.pieces, ["lining", "middle", "outer"]);
-    let mut names: Vec<&str> = shape.marks.iter().map(|(name, _)| name.as_str()).collect();
-    names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "hook, on lining only",
-            "label / loop, on middle and outer only"
-        ]
-    );
-}
-
-/// The small arcs at the corners of a large piece lie between two points of the seam.
-#[test]
-fn every_point_in_a_seam_has_a_partner() {
-    let design = design(
-        r#"
-r = 8 * mm
-shape = panel("shape", fabric = canvas,
-    points = {"a": (r, 0 * mm), "b": (90 * cm - r, 0 * mm), "c": (90 * cm, r), "d": (90 * cm, 20 * cm), "e": (0 * mm, 20 * cm), "f": (0 * mm, r)},
-    edges = {"low": line("a", "b"), "round_r": arc("b", "c", radius = r), "right": line("c", "d"),
-             "high": line("d", "e"), "left": line("e", "f"), "round_l": arc("f", "a", radius = r)})
-top, back = piece("top", shape), piece("back", shape, mirrored = True)
-def around(p):
-    return [p.low, p.round_r, p.right, p.high, p.left, p.round_l]
-seam("around", around(top), around(back), allowance = 5 * mm)
-"#,
-    );
-    let (rings, seams) = rings(&design, 20.0);
-    for (i, ring) in rings.iter().enumerate() {
-        let sewn = |point: &usize| {
-            let places = seams["around"].places.iter().flatten();
-            places.into_iter().any(|place| *place == (i, *point))
-        };
-        let free: Vec<usize> = (0..ring.points.len()).filter(|p| !sewn(p)).collect();
-        assert_eq!(free, [] as [usize; 0], "{}", ring.piece);
-    }
-}
-
-/// The pattern says where a seam stays open, and names the edges that a step can name.
-#[test]
-fn a_pattern_shows_its_opening_and_its_edges() {
+fn a_pattern_shows_its_seams_and_its_opening() {
     let source = r#"
 load("@blocks/shapes.star", "rectangle")
-f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
+f = material("f", construction = "woven", usable_width = 1 * m, assumed = "a test")
 shape = rectangle("shape", f, 20 * cm, 10 * cm)
 a, b = piece("a", shape), piece("b", shape, mirrored = True)
 def around(p):
@@ -983,26 +799,85 @@ seam("around", around(a), around(b), allowance = 1 * cm, opening = (4 * cm / (60
 pad = piece("pad", rectangle("pad", f, 20 * cm, 10 * cm))
 finish(around(pad), "raw", allowance = 0 * mm)
 "#;
-    let patterns = cut_patterns(&evaluate("test.star", source).expect("it runs"));
-    let of = |name: &str| {
-        patterns
-            .iter()
-            .find(|p| p.panel == name)
-            .expect("a pattern")
-    };
-    let [opening] = &of("shape").openings[..] else {
-        panic!("{:?}", of("shape").openings);
-    };
-    assert_eq!(opening.names, ["a", "b"]);
+    let patterns = patterns(&evaluate("test.star", source).expect("it runs"));
+    let shape = pattern(&patterns, "a");
+    assert_eq!(shape.cuts[0].turned, ["b"]);
+    let told: Vec<&str> = shape.labels.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(told, ["A", "A", "A", "A", "leave A open"]);
+    let opening = &shape.labels[4];
     assert!(
-        opening.at.distance(kurbo::Point::new(60.0, 0.0)) < 0.01,
+        opening.at.distance(Point::new(60.0, 0.0)) < 0.01,
         "{opening:?}"
     );
     assert!(opening.inward.y > 0.99, "{opening:?}");
-    let names = |name: &str| -> Vec<String> {
-        let edges = of(name).edges.iter();
-        edges.map(|e| e.names[0].clone()).collect()
-    };
-    assert_eq!(names("shape"), ["bottom", "right", "top", "left"]);
-    assert_eq!(names("pad"), [""; 0]);
+    assert_eq!(pattern(&patterns, "pad").labels, []);
+}
+
+/// A pair of slanted pockets on a pair of fronts has one place on the shared pattern. A pocket that is cut the
+/// other way around than its front is mirrored where it lies.
+#[test]
+fn a_patch_lies_the_way_that_it_is_cut() {
+    let design = design(
+        r#"
+front = rectangle("front", 40 * cm, 60 * cm)
+slanted = panel("pocket", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (12 * cm, 0 * cm), "c": (12 * cm, 16 * cm), "d": (0 * cm, 10 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+for side, is_turned in [("left", False), ("right", True)]:
+    below = piece(side, front, mirrored = is_turned)
+    pair, odd = piece(side + "_pair", slanted, mirrored = is_turned), piece(side + "_odd", slanted, mirrored = not is_turned)
+    for p in [below, pair, odd]:
+        plain([p.bottom, p.right, p.top, p.left])
+    steps([sew_on(pair, onto = below, at = (4 * cm, 5 * cm), edges = pair.bottom), sew_on(odd, onto = below, at = (22 * cm, 5 * cm), edges = odd.bottom)])
+"#,
+    );
+    let patterns = patterns(&design);
+    let marks = &pattern(&patterns, "left").marks;
+    let names: Vec<&str> = marks.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["left_pair / right_pair", "left_odd / right_odd"]);
+    let highest = |line: &[Point]| line.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(highest(&marks[0].1), Some(Point::new(160.0, 210.0)));
+    assert_eq!(highest(&marks[1].1), Some(Point::new(220.0, 210.0)));
+}
+
+/// The shell of a bag has a notch in the middle of its base, where the lining stays open.
+#[test]
+fn an_opening_has_a_notch_at_each_end_and_none_between() {
+    let design = design(
+        r#"
+shape = rectangle("shape", 40 * cm, 30 * cm)
+shell_a, shell_b, inner_a, inner_b = [piece(n, shape) for n in ["shell_a", "shell_b", "inner_a", "inner_b"]]
+seam("shell", shell_a.bottom, shell_b.bottom, allowance = 1 * cm)
+seam("inner", inner_a.bottom, inner_b.bottom, allowance = 1 * cm, opening = (30 * pct, 70 * pct))
+for p in [shell_a, shell_b, inner_a, inner_b]:
+    plain([p.right, p.top, p.left])
+"#,
+    );
+    let patterns = patterns(&design);
+    assert_eq!(patterns.len(), 1);
+    // The outer two match the layers up.
+    let notches = notches_at(&patterns[0], -10.0);
+    assert_eq!(notches, ["100", "120", "280", "300"]);
+    let told = patterns[0].labels.iter().map(|l| l.text.as_str());
+    assert!(
+        told.clone().any(|text| text == "leave A open"),
+        "{:?}",
+        told.collect::<Vec<_>>()
+    );
+}
+
+/// Straps with one strip are made in different ways when their ends differ.
+#[test]
+fn straps_that_are_made_differently_have_patterns_of_their_own() {
+    let design = design(
+        r#"
+one = strap("one", fabric = canvas, width = 2 * cm, length = 32 * cm, ends = "closed")
+two = strap("two", fabric = canvas, width = 2 * cm, length = 32 * cm, ends = "closed")
+third = strap("third", fabric = canvas, width = 2 * cm, length = 34 * cm)
+finish([third.start, third.end], "raw")
+"#,
+    );
+    let patterns = patterns(&design);
+    let names: Vec<&str> = patterns.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["one + two", "third"]);
 }

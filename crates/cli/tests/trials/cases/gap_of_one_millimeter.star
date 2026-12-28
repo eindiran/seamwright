@@ -6,4 +6,4 @@ load("parts/cloth.star", "cover", "fleece")
 
 design("cushion")
 cover(fleece(), 20 * cm, 20 * cm, gap = (5 * pct, 5.13 * pct))
-steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = filling("polyester fiberfill")), close("around")])
+steps([sew("around"), turn(through = "around"), stuff(through = "around", what = "polyester fiberfill"), close("around")])

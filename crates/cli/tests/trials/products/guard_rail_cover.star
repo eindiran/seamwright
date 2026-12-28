@@ -1,15 +1,15 @@
 # A padded cover for the top rail of the short guard in front.
 # expect: ok
 # expect: says "3 of 3 requirements met"
-# expect: says "outer: cut 1 from quilting cotton (240 mm across the grain, 1119 mm along it)"
+# expect: says "lining + outer: 2 of quilting cotton, 240 x 1119 mm, lining with the pattern turned over"
 
 load("parts/rail.star", "fabrics", "padding", "straight_cover")
 
-design("guard rail cover", for_age = 2, in_bed = True)
+design("guard rail cover")
 
-clear = measured("guard top rail between its posts", 1111.2 * mm, source = "photo, good to 5 mm")
-high = measured("guard top rail, height", 55.9 * mm, source = "photo, good to 5 mm")
-deep = measured("guard top rail, thickness", 17.8 * mm, source = "photo, 0.6 to 0.8 in")
+clear = 1111.2 * mm
+high = 55.9 * mm
+deep = 17.8 * mm
 play = assumed("play between the posts", 12 * mm, reason = "6 mm at each end, to get the cover on")
 thick = padding()
 

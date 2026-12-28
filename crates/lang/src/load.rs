@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, bail};
-use seamwright_model::Design;
+use seamwright_core::Design;
 use starlark::environment::{FrozenModule, Globals, Module};
 use starlark::eval::{Evaluator, FileLoader};
 
@@ -17,20 +17,11 @@ pub(crate) const LIBRARY: &str = "@blocks/";
 /// The blocks that make a panel and nothing else.
 pub(crate) const SHAPES: &str = "@blocks/shapes.star";
 
-const BUILT_IN: [(&str, &str); 6] = [
+const BUILT_IN: [(&str, &str); 3] = [
     ("bag.star", include_str!("../blocks/bag.star")),
     ("pocket.star", include_str!("../blocks/pocket.star")),
     ("shapes.star", include_str!("../blocks/shapes.star")),
-    ("skirt.star", include_str!("../blocks/skirt.star")),
-    ("top.star", include_str!("../blocks/top.star")),
-    ("toy.star", include_str!("../blocks/toy.star")),
 ];
-
-/// The files of the built-in library, with their contents.
-#[must_use]
-pub fn library() -> &'static [(&'static str, &'static str)] {
-    &BUILT_IN
-}
 
 /// Reads each file once, however often the solver runs the design.
 pub(crate) struct Loader<'a> {
@@ -40,8 +31,6 @@ pub(crate) struct Loader<'a> {
     modules: RefCell<HashMap<String, FrozenModule>>,
     /// The files that are being read, to notice one that loads itself.
     open: RefCell<Vec<String>>,
-    /// The files of the project that were read, with their contents.
-    pub loaded: RefCell<Vec<(PathBuf, String)>>,
 }
 
 impl<'a> Loader<'a> {
@@ -52,7 +41,6 @@ impl<'a> Loader<'a> {
             folder: folder.to_owned(),
             modules: RefCell::default(),
             open: RefCell::default(),
-            loaded: RefCell::default(),
         }
     }
 
@@ -95,7 +83,6 @@ impl<'a> Loader<'a> {
         let source = std::fs::read_to_string(&file)
             .with_context(|| format!("reading {}", file.display()))?;
         let name = file.display().to_string();
-        self.loaded.borrow_mut().push((file, source.clone()));
         Ok((name, source))
     }
 

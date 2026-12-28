@@ -1,19 +1,29 @@
-//! The seamwright command.
+//! The seamwright command. It ends with 0, with 1 for a design with errors, and with 2 when it could not
+//! work.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
+mod booklet;
+mod canvas;
+mod dxf;
+mod mcp;
+mod project;
+mod report;
+mod sheet;
+
+use std::fmt::Display;
+use std::io::{ErrorKind, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
-use seamwright::{
-    Answer, Brief, Checked, DxfFiles, Job, Lists, Made, Page, PaperSize, Shop, Sizes, blocks,
-    built_in, built_in_machine, built_in_machine_names, built_in_names, examples, guide, serve,
-    write,
-};
+use anyhow::{Context, ensure};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use rmcp::schemars::JsonSchema;
+use serde::Deserialize;
 
-/// Sewing CAD for agents. Exit code 0 is success, 1 is a design with errors, and 2 is any other
-/// failure.
+use crate::project::{Project, write};
+use crate::report::Report;
+use crate::sheet::Paper;
+
+/// Parametric CAD for sewing, designed for agents
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -25,127 +35,58 @@ struct Cli {
 struct Input {
     /// The design file
     file: PathBuf,
-    /// Print the whole report as JSON
-    #[arg(long)]
-    json: bool,
-    /// Only these sizes of a design that has several, such as M or S,M,L. All of them otherwise,
-    /// nested in one pattern
+    /// Only these sizes, such as S,M
     #[arg(long, value_delimiter = ',')]
-    sizes: Vec<String>,
-    /// The sewing machine that the steps are rated for: home, industrial, or a file. The command
-    /// `machine` prints one to start from
-    #[arg(long, default_value = "home")]
-    machine: String,
+    size: Vec<String>,
 }
 
-#[derive(Args)]
-struct StyleChoice {
-    /// A built-in style, or a style file. The command `style` shows what one can set
-    #[arg(long, default_value = "studio")]
-    style: String,
+#[derive(Clone, Copy, Default, ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum PaperName {
+    #[default]
+    A4,
+    Letter,
 }
 
-impl Input {
-    /// Checks the design, and prints the report: only the findings when `lists` is `None`.
-    fn check(&self, lists: Option<Lists>) -> anyhow::Result<Checked> {
-        let job = Job {
-            file: self.file.clone(),
-            sizes: self.sizes.clone().into(),
-            machine: self.machine.clone(),
-        };
-        let checked = job.check()?;
-        for line in checked.printed() {
-            eprintln!("{line}");
+impl PaperName {
+    fn paper(self) -> Paper {
+        match self {
+            Self::A4 => Paper::A4,
+            Self::Letter => Paper::LETTER,
         }
-        let report = &checked.report;
-        say(&match lists {
-            _ if self.json => serde_json::to_string_pretty(report)?,
-            Some(lists) => Answer { report, lists }.to_string(),
-            None => Brief(report).to_string(),
-        })?;
-        Ok(checked)
     }
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print how to write a design file
-    Guide {
-        #[arg(value_enum, default_value_t = Page::Design)]
-        page: Page,
-    },
-    /// Print a style with every color, font, and box that it sets, to start a style file from
-    Style {
-        #[arg(default_value = "studio")]
-        name: String,
-    },
-    /// Print a sewing machine's profile, to start a file from
-    Machine {
-        #[arg(default_value = "home")]
-        name: String,
-    },
-    /// List the built-in blocks, or print one file of them
-    Blocks {
-        /// Such as bag or top
-        name: Option<String>,
-    },
-    /// List the example designs, or print one
-    Examples {
-        /// Such as pouch or skirt
-        name: Option<String>,
-    },
-    /// Run a design file and report what is wrong with it
+    /// Compile a design, and report what is wrong with it, what to cut, and how to sew it
     Check {
         #[command(flatten)]
         input: Input,
-        /// When to print the assumptions, the fabric, what to buy, the pieces, and the steps. auto:
-        /// once there are no errors
-        #[arg(long, value_enum, default_value_t, conflicts_with = "json")]
-        lists: Lists,
+        #[arg(long)]
+        json: bool,
     },
-    /// Draw the patterns as a PNG, also when the design has errors
+    /// Draw the patterns of one size as a PNG or an SVG, also when the design has errors
     Render {
         #[command(flatten)]
         input: Input,
-        #[command(flatten)]
-        style: StyleChoice,
-        /// Where to write the picture
+        /// The file to write, which ends in .png or .svg
         #[arg(short, long)]
         output: PathBuf,
-        /// Pixels along the longer side
+        /// The longer side of a PNG
         #[arg(long, default_value_t = 1600, value_parser = clap::value_parser!(u16).range(100..=8000))]
         pixels: u16,
     },
-    /// Write the patterns as SVG, as a PDF for a home printer, and as JSON with the outlines for a script
+    /// Write a PDF with the patterns at true size, and a DXF for each part
     Export {
         #[command(flatten)]
         input: Input,
-        #[command(flatten)]
-        style: StyleChoice,
-        /// The directory to write to
+        /// The folder to write to
         #[arg(short, long, default_value = "out")]
         output: PathBuf,
-        #[arg(long, value_enum, default_value_t = PaperSize::A4)]
-        paper: PaperSize,
-        /// Also write DXF files, in millimeters at true size
-        #[arg(long, value_enum)]
-        dxf: Option<DxfFiles>,
-    },
-    /// Add up what several designs need: one shopping list, and one cutting layout for all of them
-    Shop {
-        /// The design files. Say in each with design(..., make = 2) how many are made
-        #[arg(required = true)]
-        files: Vec<PathBuf>,
-        /// The sizes to make of those that have sizes, such as S,M,L. The base size otherwise
-        #[arg(long, value_delimiter = ',')]
-        sizes: Vec<String>,
-        #[command(flatten)]
-        style: StyleChoice,
-        /// Also write a PDF with the lists and the layout to this directory
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        #[arg(long, value_enum, default_value_t = PaperSize::A4)]
-        paper: PaperSize,
+        #[arg(long, value_enum, default_value_t)]
+        paper: PaperName,
     },
     /// Serve these commands to an agent as MCP tools, over standard input and output
     Mcp,
@@ -162,120 +103,59 @@ fn main() -> ExitCode {
     }
 }
 
-/// Prints a text. A reader that stops early, such as `head`, is no failure.
-fn say(text: &str) -> anyhow::Result<()> {
-    match writeln!(std::io::stdout(), "{text}") {
-        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        other => other.context("printing"),
+/// Prints to a reader that may have stopped to read, such as `head`.
+fn say(text: impl Display) -> anyhow::Result<()> {
+    match write!(std::io::stdout(), "{text}") {
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        done => done.context("printing"),
     }
 }
 
-fn warn(notes: &[String]) {
-    for note in notes {
-        eprintln!("warning: {note}");
-    }
-}
-
-/// True when no design has errors.
-fn shop(
-    files: &[PathBuf],
-    sizes: &[String],
-    style: &str,
-    output: Option<&Path>,
-    paper: PaperSize,
-) -> anyhow::Result<bool> {
-    let mut checked = Vec::new();
-    for file in files {
-        let job = Job {
-            file: file.clone(),
-            sizes: Sizes::Known(sizes.to_vec()),
-            machine: "home".to_owned(),
-        };
-        let one = job.check()?;
-        if !one.report.ok {
-            say(&format!("{}:\n{}", file.display(), Brief(&one.report)))?;
-        }
-        checked.push(one);
-    }
-    let all: Vec<&Checked> = checked.iter().collect();
-    let Some(shop) = Shop::new(&all, sizes)? else {
-        eprintln!("nothing was added up, because a design has errors");
-        return Ok(false);
-    };
-    say(&shop.to_string())?;
-    if let Some(output) = output {
-        let Made { result, notes } = shop.export(style, paper, output)?;
-        warn(&notes);
-        eprintln!("wrote {}", result.display());
-    }
-    Ok(true)
-}
-
-/// True when the design has no errors.
+/// Returns whether the design has no errors.
 fn run(command: Command) -> anyhow::Result<bool> {
     match command {
-        Command::Guide { page } => say(guide(page))?,
-        Command::Style { name } => {
-            let text = built_in(&name).with_context(|| {
-                let known = built_in_names().join(", ");
-                format!("there is no style \"{name}\". The built-in ones are {known}")
-            })?;
-            say(text.trim_end())?;
+        Command::Check { input, json } => {
+            let project = Project::open(&input.file, &input.size)?;
+            let report = Report::new(&project);
+            if json {
+                say(serde_json::to_string_pretty(&report)? + "\n")?;
+            } else {
+                say(&report)?;
+            }
+            Ok(report.ok)
         }
-        Command::Machine { name } => {
-            let text = built_in_machine(&name).with_context(|| {
-                let known = built_in_machine_names().join(" and ");
-                format!("there is no machine \"{name}\". There are {known}")
-            })?;
-            say(text.trim_end())?;
-        }
-        Command::Blocks { name } => say(&blocks(name.as_deref())?)?,
-        Command::Examples { name } => say(&examples(name.as_deref())?)?,
-        Command::Check { input, lists } => return Ok(input.check(Some(lists))?.report.ok),
         Command::Render {
             input,
-            style,
             output,
             pixels,
         } => {
-            let checked = input.check(None)?;
-            if let Some(Made { result, notes }) = checked.render(&style.style, pixels)? {
-                warn(&notes);
-                write(&output, &result)?;
-                eprintln!("wrote {}", output.display());
-            } else {
-                eprintln!("nothing to draw until the errors above are fixed");
-            }
-            return Ok(checked.report.ok);
+            let ending = output.extension().unwrap_or_default().to_ascii_lowercase();
+            let is_svg = ending == "svg";
+            ensure!(
+                is_svg || ending == "png",
+                "the file has to end in .png or .svg"
+            );
+            let project = Project::open(&input.file, &input.size)?;
+            let file = write(output, &project.render(is_svg, pixels)?)?;
+            say(format_args!("wrote {}\n", file.display()))?;
+            Ok(project.is_ok())
         }
         Command::Export {
             input,
-            style,
             output,
             paper,
-            dxf,
         } => {
-            let checked = input.check(None)?;
-            let made = checked.export(&style.style, paper, dxf, &output)?;
-            let Some(Made { result, notes }) = made else {
-                eprintln!("nothing was exported, because the design has errors");
+            let project = Project::open(&input.file, &input.size)?;
+            if !project.is_ok() {
+                say(Report::new(&project))?;
+                eprintln!("nothing was written, because the design has errors");
                 return Ok(false);
-            };
-            warn(&notes);
-            for file in result {
-                eprintln!("wrote {}", file.display());
             }
+            for file in project.export(&output, paper.paper())? {
+                say(format_args!("wrote {}\n", file.display()))?;
+            }
+            Ok(true)
         }
-        Command::Shop {
-            files,
-            sizes,
-            style,
-            output,
-            paper,
-        } => {
-            return shop(&files, &sizes, &style.style, output.as_deref(), paper);
-        }
-        Command::Mcp => serve()?,
+        Command::Mcp => mcp::serve().map(|()| true),
     }
-    Ok(true)
 }

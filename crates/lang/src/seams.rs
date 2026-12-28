@@ -1,18 +1,27 @@
 //! Seams as an author writes them. The model has every seam in the direction of its first layer's
 //! outline, and an author may list it from either end.
 
+#![expect(clippy::too_many_arguments, reason = "authors pass long lists by name")]
+
 use anyhow::{Context, bail};
-use seamwright_kernel::is_felt;
-use seamwright_model::{
-    Caught, Construction, Design, EdgeRun, Face, HeldZip, Layer, Seam, SeamKind,
+use seamwright_core::{
+    Caught, Construction, Design, EdgeName, EdgeRun, Face, Finish, HeldZip, Kind, Layer, Seam,
+    SeamKind,
 };
+use starlark::environment::GlobalsBuilder;
+use starlark::eval::Evaluator;
+use starlark::starlark_module;
 use starlark::values::Value;
+use starlark::values::list_or_tuple::UnpackListOrTuple;
+use starlark::values::none::{NoneOr, NoneType};
+use starlark::values::tuple::UnpackTuple;
 
-use crate::api::{edge_refs, place, wrong};
-use crate::item::{EdgePart, EdgeRef, Item, ItemValue, Place};
+use crate::args::{Pair, allowance, edge_refs, edit, insert, length, place, whole_edges, wrong};
 use crate::number::{Dimension, Number};
+use crate::scope::named;
+use crate::value::{EdgePart, EdgeRef, Item, ItemValue, Place};
 
-pub(crate) fn kind(name: &str) -> anyhow::Result<SeamKind> {
+fn kind(name: &str) -> anyhow::Result<SeamKind> {
     Ok(match name {
         "plain" => SeamKind::Plain,
         "french" => SeamKind::French,
@@ -26,14 +35,13 @@ pub(crate) fn kind(name: &str) -> anyhow::Result<SeamKind> {
 }
 
 /// What a `seam()` call is given.
-pub(crate) struct Written<'v> {
-    pub kind: SeamKind,
-    pub layers: Vec<Value<'v>>,
-    pub allowance_mm: Option<f64>,
-    pub opening: Option<(Value<'v>, Value<'v>)>,
-    pub open_for: Option<String>,
-    pub title: Option<String>,
-    pub caught: Vec<(Value<'v>, Value<'v>)>,
+struct Written<'v> {
+    kind: SeamKind,
+    layers: Vec<Value<'v>>,
+    allowance_mm: Option<f64>,
+    opening: Option<(Value<'v>, Value<'v>)>,
+    open_for: Option<String>,
+    caught: Vec<(Value<'v>, Value<'v>)>,
 }
 
 /// Takes the side of a zip out of the layers of a seam, with the allowance that it is made for.
@@ -76,7 +84,7 @@ fn take_zip(layers: &mut Vec<Value<'_>>) -> anyhow::Result<Option<(HeldZip, f64)
 }
 
 impl Written<'_> {
-    pub fn into_seam(mut self, design: &Design) -> anyhow::Result<Seam> {
+    fn into_seam(mut self, design: &Design) -> anyhow::Result<Seam> {
         let kind = self.kind;
         let zip = take_zip(&mut self.layers)?;
         if zip.is_some() && (kind != SeamKind::Plain || self.opening.is_some()) {
@@ -160,7 +168,6 @@ impl Written<'_> {
             layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
             opening,
             open_for: self.open_for,
-            title: self.title,
             caught,
             zip: zip.map(|z| z.0),
         })
@@ -307,10 +314,7 @@ impl WrittenLayer {
         let is_it = |edge: &EdgeRef| {
             let panel = design.panels.get(&edge.panel)?;
             let material = design.materials.get(&panel.material)?;
-            let is_thick = material
-                .thickness_mm
-                .as_ref()
-                .is_none_or(|t| t.value > LOFTY_MM);
+            let is_thick = material.thickness_mm.is_none_or(|t| t > LOFTY_MM);
             let is_whole =
                 self.edges.iter().map(|e| e.parts.len()).sum::<usize>() == panel.outline.len();
             let has_no_sides = material.construction == Construction::Nonwoven;
@@ -322,7 +326,7 @@ impl WrittenLayer {
     fn is_felt(&self, design: &Design) -> bool {
         let material = |edge: &EdgeRef| Some(&design.panels.get(&edge.panel)?.material);
         let mut materials = self.edges.iter().filter_map(material);
-        materials.any(|name| is_felt(name))
+        materials.any(|name| name.to_lowercase().contains("felt"))
     }
 
     /// How many neighbors in the list share a corner where the seam goes from one to the next.
@@ -382,4 +386,107 @@ fn caught_end(value: Value<'_>, at: Value<'_>, seam_mm: f64) -> anyhow::Result<C
         end: *end,
         at,
     })
+}
+
+fn add_finishes(
+    eval: &Evaluator<'_, '_, '_>,
+    edges: Value<'_>,
+    finish: Finish,
+) -> anyhow::Result<NoneType> {
+    for EdgeName { piece, edge } in whole_edges(edges)? {
+        edit(eval, |design, _| {
+            let finishes = design.pieces.get_mut(&piece).map(|p| &mut p.finishes);
+            let finishes = finishes.with_context(|| format!("there is no piece \"{piece}\""))?;
+            if finishes.insert(edge.clone(), finish).is_some() {
+                bail!(
+                    "{piece}.{edge} already has a finish. An edge has one, wherever no seam covers it: split the edge at a point for two"
+                );
+            }
+            Ok(())
+        })?;
+    }
+    Ok(NoneType)
+}
+
+#[starlark_module]
+pub(crate) fn functions(builder: &mut GlobalsBuilder) {
+    /// One layer of a seam, when it needs more than its edges.
+    fn layer<'v>(
+        edges: Value<'v>,
+        #[starlark(require = named)] face: Option<&str>,
+        #[starlark(require = named)] ease: Option<Value<'v>>,
+        #[starlark(require = named)] allowance: Option<Value<'v>>,
+    ) -> anyhow::Result<ItemValue> {
+        Ok(ItemValue::new(Item::Layer {
+            edges: edge_refs(edges)?,
+            face: match face {
+                None => None,
+                Some("up") => Some(Face::Up),
+                Some("down") => Some(Face::Down),
+                Some(other) => bail!("face is \"{other}\", but has to be up or down"),
+            },
+            ease: ease.map_or(Ok(0.0), |e| Number::expect(e, Dimension::NONE, "ease"))?,
+            allowance_mm: allowance.map(self::allowance).transpose()?,
+        }))
+    }
+
+    fn seam<'v>(
+        name: &str,
+        #[starlark(args)] layers: UnpackTuple<Value<'v>>,
+        #[starlark(require = named)] allowance: Option<Value<'v>>,
+        #[starlark(require = named, default = "plain")] kind: &str,
+        #[starlark(require = named, default = NoneOr::None)] opening: NoneOr<Pair<'v>>,
+        #[starlark(require = named, default = NoneOr::None)] open_for: NoneOr<String>,
+        #[starlark(require = named, default = UnpackListOrTuple::default())]
+        caught: UnpackListOrTuple<Pair<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
+        let written = Written {
+            kind: self::kind(kind)?,
+            layers: layers.items,
+            allowance_mm: allowance.map(self::allowance).transpose()?,
+            opening: opening.into_option(),
+            open_for: open_for.into_option(),
+            caught: caught.items,
+        };
+        let seam = edit(eval, |design, _| written.into_seam(design))
+            .with_context(|| format!("in seam \"{name}\""))?;
+        edit(eval, |design, at| {
+            insert(&mut design.seams, "seam", name, seam)?;
+            design.set_source(Kind::Seam, name, at);
+            Ok(ItemValue::new(Item::Seam(name.to_owned())))
+        })
+    }
+
+    fn hem<'v>(
+        edges: Value<'v>,
+        #[starlark(require = named)] depth: Value<'v>,
+        #[starlark(require = named, default = 2)] folds: u32,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let depth_mm = length(depth, "the depth of a hem")?;
+        if depth_mm <= 0.0 || folds == 0 {
+            bail!("a hem needs a depth of more than 0, and at least one fold");
+        }
+        add_finishes(eval, edges, Finish::Hem { depth_mm, folds })
+    }
+
+    fn finish<'v>(
+        edges: Value<'v>,
+        kind: &str,
+        #[starlark(require = named)] allowance: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let allowance_mm = allowance.map_or(Ok(0.0), self::allowance)?;
+        let finish = match kind {
+            "raw" => Finish::Raw { allowance_mm },
+            "serged" => Finish::Serged { allowance_mm },
+            "bound" => Finish::Bound,
+            other => bail!(
+                "the finish is \"{other}\", but has to be raw, serged, or bound. For a fold, use hem()"
+            ),
+        };
+        add_finishes(eval, edges, finish)
+    }
 }
