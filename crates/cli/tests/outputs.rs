@@ -1650,3 +1650,42 @@ steps([sew("top")])
         assert_ne!(plain.contains(end), turned.contains(end), "{end}: {turned}");
     }
 }
+
+/// The gap for a cord is somewhere else in each size, and is marked in each. The letters on the patterns
+/// have a key.
+#[test]
+fn every_size_has_its_gap_and_every_letter_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sack.star");
+    let source = r#"
+design("sack")
+t = sizes(["S", "L"], base = "S", origin = given_by("test"), height = [20 * cm, 30 * cm])
+cloth = material("cloth", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+side = panel("side", fabric = cloth,
+    points = {"a": (0 * mm, 0 * mm), "b": (18 * cm, 0 * mm), "c": (18 * cm, t.height), "d": (0 * mm, t.height)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+front, back = piece("front", side), piece("back", side)
+gap = 1 - 2 * cm / t.height
+seam("cord side", front.right, back.left, allowance = 1 * cm, opening = (gap, gap + 1.5 * cm / t.height), open_for = "the cord")
+seam("rest", [front.left, front.bottom], [back.right, back.bottom], allowance = 1 * cm)
+hem([front.top, back.top], depth = 2 * cm, folds = 2)
+steps([sew("cord side"), sew("rest"), turn(through = front.top), work([front.top, back.top])])
+"#;
+    std::fs::write(&file, source).unwrap();
+    let out = dir.path().join("out");
+    let paths = [&file, &out].map(|p| p.to_str().unwrap().to_owned());
+    let run = seamwright(&["export", &paths[0], "-o", &paths[1]]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let svg = std::fs::read_to_string(out.join("sack.svg")).unwrap();
+    assert_eq!(svg.matches("aria-label=\"leave open").count(), 2);
+    let pdf = Document::load(out.join("sack-a4.pdf")).unwrap();
+    let lists = pdf.extract_text(&[2]).unwrap().replace('\n', " ");
+    assert!(
+        lists.contains("A cord side (step 1); B rest (step 2)"),
+        "{lists}"
+    );
+}

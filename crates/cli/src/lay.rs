@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Affine, Point, Vec2};
-use seamwright_kernel::{Ring, SeamPoints, rings};
+use seamwright_kernel::{Ring, SeamPoints, fabric_layers, rings};
 use seamwright_model::{Design, Face, Operation};
 
 /// The distance between points along the edges. Curves are smooth in a small picture then.
@@ -401,12 +401,14 @@ impl<'a> Table<'a> {
 
     /// The two sides of a seam opened out, with right sides up. `None` when they do not lie flat.
     pub fn opened(&self, seam: &str) -> Option<Flat> {
-        let last = self.design.seams[seam].layers.len() - 1;
-        let own: BTreeSet<usize> = [0, last]
+        // Batting lies behind the fabric that it is sewn to.
+        let layers = fabric_layers(self.design, &self.design.seams[seam]);
+        let (first, last) = (layers.first()?.0, layers.last()?.0);
+        let own: BTreeSet<usize> = [first, last]
             .into_iter()
             .flat_map(|l| self.layer(seam, l))
             .collect();
-        self.flat(*self.layer(seam, 0).first()?, &own)
+        self.flat(*self.layer(seam, first).first()?, &own)
     }
 }
 

@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use kurbo::{Point, Vec2};
 use seamwright_kernel::rows;
 
+use seamwright_model::Construction;
+
 use crate::cutting;
+use crate::describe::seam_key;
 use crate::drawing::{Anchor, Drawing, LINE, Look, pattern};
 use crate::guide;
 use crate::ink::Sides;
@@ -81,6 +84,13 @@ impl Text<'_> {
                 .text(self.look, Role::Body, at, Anchor::Start, 0.0, &line);
         }
         self.y -= 0.45 * size;
+    }
+
+    /// The pages, and how much of the last one is free.
+    fn finish(mut self) -> (Vec<Drawing>, f64) {
+        let y = self.y;
+        self.turn_page();
+        (self.done, y)
     }
 
     fn section(&mut self, title: &str, items: &[String], is_numbered: bool) {
@@ -293,23 +303,24 @@ pub(crate) fn pages(
         text.section("Cut", &cut, false);
         let fabric = range.list(|s| fabric_list(&[(&s.design, &s.patterns)]));
         text.section("Fabric", &fabric, false);
+        let seams = range.list(|s| seam_key(&s.design));
+        text.section("Seams, by their letters on the patterns", &seams, false);
         let buy = range.list(|s| shopping_list(&[&s.design]));
         text.section("Buy, besides the fabric", &buy, false);
         let assumed = range.list(|s| assumptions(&s.design));
         text.section("Assumed, and not confirmed by anyone", &assumed, false);
-        text.turn_page();
-        text.done
+        text.finish()
     };
     // Slightly smaller letters save a page that would hold only a few lines.
     let (usual, smaller) = (text(1.0), text(0.93));
     let mut pages = vec![first];
-    pages.extend(if smaller.len() < usual.len() {
-        smaller
-    } else {
-        usual
-    });
+    let is_shorter = smaller.0.len() < usual.0.len();
+    let (mut lists, below) = if is_shorter { smaller } else { usual };
     let sides = sides(nests, &[range.base()], colored);
-    pages.extend(cutting::pages(&[range.base()], look, &sides, size));
+    // A page with a few lines has room for the layout.
+    let above = lists.pop().map(|page| (page, below));
+    pages.extend(lists);
+    pages.extend(cutting::pages(&[range.base()], look, &sides, size, above));
     pages.extend(guide::pages(range, look, &sides, handling, size));
     for page in &mut pages {
         (page.width_mm, page.height_mm) = paper.size_mm();
@@ -323,7 +334,13 @@ fn sides(nests: &[Nest], designs: &[&Sized], colored: &Look) -> BTreeMap<String,
     let sides = sides.map(|(name, color)| {
         let mut fabrics = designs.iter().filter_map(|s| s.design.materials.get(&name));
         let own = fabrics.find_map(|m| m.color).filter(|_| color.0.is_some());
-        (name, own.map_or_else(|| Sides::new(color), Sides::of))
+        let mut both = own.map_or_else(|| Sides::new(color), Sides::of);
+        let mut fabrics = designs.iter().filter_map(|s| s.design.materials.get(&name));
+        // Batting and felt are the same on both.
+        if fabrics.all(|m| m.construction == Construction::Nonwoven) {
+            both.wrong = both.right;
+        }
+        (name, both)
     });
     sides.collect()
 }
@@ -350,7 +367,7 @@ pub(crate) fn shared_pages(
     text.turn_page();
     let mut pages = text.done;
     let sides = sides(nests, designs, colored);
-    pages.extend(cutting::pages(designs, look, &sides, size));
+    pages.extend(cutting::pages(designs, look, &sides, size, None));
     for page in &mut pages {
         (page.width_mm, page.height_mm) = paper.size_mm();
     }

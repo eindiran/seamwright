@@ -935,6 +935,25 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
     }
 }
 
+/// What each letter on the patterns stands for, and the step that sews it, in one text.
+pub(crate) fn seam_key(design: &Design) -> Vec<String> {
+    let letters = seam_letters(design);
+    let steps = design.steps.iter().enumerate();
+    let sewn = steps.filter_map(|(i, step)| match &step.operation {
+        Operation::Sew { seam } => {
+            let letter = letters.get(seam)?;
+            Some(format!("{letter} {} (step {})", told(design, seam), i + 1))
+        }
+        _ => None,
+    });
+    let sewn: Vec<String> = sewn.collect();
+    if sewn.is_empty() {
+        Vec::new()
+    } else {
+        vec![sewn.join("; ")]
+    }
+}
+
 /// How the edges are finished that a step works in one go.
 fn finish(design: &Design, i: usize, edges: &[EdgeName]) -> String {
     let name = edges_told(design, edges);

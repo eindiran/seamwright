@@ -712,6 +712,27 @@ impl Sketch<'_> {
     }
 
     /// Where a seam stays open, and for which of the pieces when that is not so for all.
+    /// The gaps of another size, where they are not at the place of the first one's.
+    pub fn more_openings(&mut self, pattern: &CutPattern, first: &CutPattern) {
+        const SAME_MM: f64 = 3.0;
+        if !self.look.style.show.notes {
+            return;
+        }
+        for opening in &pattern.openings {
+            let mut known = first.openings.iter();
+            if known.any(|o| o.at.distance(opening.at) < SAME_MM) {
+                continue;
+            }
+            // The larger sizes reach beyond the space that is kept free inside the smallest one.
+            let text = "leave open";
+            let (size, angle, reach) = self.box_beside(opening.inward, Role::Note, text);
+            let center = opening.at + opening.inward * reach;
+            if !self.room.hides_text(center, size, angle) {
+                self.put(center, size, angle, Role::Note, text);
+            }
+        }
+    }
+
     pub fn openings(&mut self, pattern: &CutPattern) {
         if !self.look.style.show.notes {
             return;
