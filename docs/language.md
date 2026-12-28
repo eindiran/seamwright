@@ -484,9 +484,3 @@ legs, turn one leg right side out, and sew the crotch in one line: `[back_left.c
 `face = "up"`, and fold it around the cord in a `manual()` step before.
 
 **Interfacing.** Cut it as a piece with raw edges, and lay it on with `stack([front, interfacing], note = "fuse it")`.
-
-## What no check knows
-
-- How a fabric drapes, and whether a garment is comfortable. State what matters as a requirement
-- Whether a toy is safe. For a child under three, use no buttons, beads, or other small parts, and no long cords
-- That the fabric shrinks. Tell the user to wash it before cutting
