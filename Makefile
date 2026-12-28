@@ -7,6 +7,7 @@ help:
 	@printf '  help          Show this help\n'
 	@printf '  all           Build all targets\n'
 	@printf '  test          Run the tests\n'
+	@printf '  smoke         Take whole designs through every command, with all films\n'
 	@printf '  lint          Run clippy and cargo audit (read-only)\n'
 	@printf '  types         Check the types in the scripts for Blender\n'
 	@printf '  deny          Check licenses, sources, and advisories\n'
@@ -23,6 +24,10 @@ all:
 .PHONY: test
 test:
 	cargo test --all-features
+
+.PHONY: smoke
+smoke:
+	cargo test -p seamwright --test smoke --test trials -- --include-ignored
 
 .PHONY: lint
 lint:

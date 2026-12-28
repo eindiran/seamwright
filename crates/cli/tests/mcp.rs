@@ -383,3 +383,70 @@ fn blender_stops_with_the_call_and_with_the_client() {
     });
     assert!(!is_running(&pid), "Blender ends with the server");
 }
+
+/// A design with a mistake is checked, mended, and handed over, with the same server all the time. It has to
+/// see each change to the file, and to a file that the design loads.
+#[test]
+fn an_agent_mends_a_design_and_hands_it_over() {
+    let products = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trials/products");
+    let folder = tempfile::tempdir().unwrap();
+    let right = std::fs::read_to_string(products.join("stuff_sack.star")).unwrap();
+    let hem = "hem(body.top, depth = tunnel, folds = 2)\n";
+    assert!(right.contains(hem), "the design has a hem to forget");
+    let sack = folder.path().join("sack.star");
+    std::fs::write(&sack, right.replace(hem, "")).unwrap();
+    let to = folder.path().join("patterns");
+    let (mut client, _) = Client::start(&[]);
+
+    let (guide, _) = client.told("read_guide", &json!({}));
+    assert!(guide.contains("check_design"), "it names the tools");
+    let (said, is_error) = client.told("check_design", &json!({"file": sack}));
+    assert!(
+        !is_error && said.contains("error[unfinished-edge]"),
+        "{said}"
+    );
+    assert!(
+        said.contains("has no finish") && !said.contains("Sew:"),
+        "{said}"
+    );
+    // The shape can be looked at in spite of the error, and is not written.
+    let answer = client.call("render_design", &json!({"file": sack, "pixels": 400}));
+    assert_eq!(answer["result"]["content"][1]["mimeType"], "image/png");
+    let export = json!({"file": sack, "output_dir": to, "dxf": "parts"});
+    let (said, is_error) = client.told("export_design", &export);
+    assert!(is_error && said.contains("unfinished-edge"), "{said}");
+    assert!(!to.exists(), "nothing is written");
+
+    std::fs::write(&sack, right).unwrap();
+    let (said, _) = client.told("check_design", &json!({"file": sack}));
+    assert!(
+        said.contains("every requirement met in 3 of 3 sizes"),
+        "{said}"
+    );
+    assert!(said.contains("Pull drawstring through the hem"), "{said}");
+    let (said, is_error) = client.told("export_design", &export);
+    let files = said.lines().filter_map(|line| line.strip_prefix("wrote "));
+    let files: Vec<&Path> = files.map(Path::new).collect();
+    // The SVG, the PDF, the JSON, the list of parts, and a base and a body in each of three sizes.
+    assert_eq!((is_error, files.len()), (false, 10), "{said}");
+    assert!(files.iter().all(|file| file.is_file()), "{said}");
+
+    // Two covers load their fabrics from one file, where the batting becomes narrower.
+    let parts = folder.path().join("parts");
+    std::fs::create_dir(&parts).unwrap();
+    let shared = std::fs::read_to_string(products.join("parts/rail.star")).unwrap();
+    std::fs::write(parts.join("rail.star"), &shared).unwrap();
+    let covers = ["guard_rail_cover.star", "back_rail_cover.star"].map(|name| {
+        let copy = folder.path().join(name);
+        std::fs::copy(products.join(name), &copy).unwrap();
+        copy
+    });
+    let shop = json!({"files": covers});
+    let (before, _) = client.told("shop_for_designs", &shop);
+    assert!(before.contains("fabric that is 228 cm wide"), "{before}");
+    let narrower = shared.replace("usable_width = 2.28 * m", "usable_width = 1.14 * m");
+    assert_ne!(narrower, shared);
+    std::fs::write(parts.join("rail.star"), narrower).unwrap();
+    let (after, _) = client.told("shop_for_designs", &shop);
+    assert!(after.contains("fabric that is 114 cm wide"), "{after}");
+}
