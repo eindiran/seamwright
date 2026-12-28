@@ -1,11 +1,11 @@
 [package]
 name = "seamwright-core"
-description = "The design as data, its geometry, checks, solver, and cut patterns"
+description = "Part of seamwright: the design as data, its geometry, checks, solver, and cut patterns"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
 
 [dependencies]
 kurbo.workspace = true
