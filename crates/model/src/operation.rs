@@ -139,6 +139,12 @@ pub enum Operation {
         at: Point,
         thread: String,
     },
+    /// Stitch along lines that are marks of a piece, through all that lies on each other there, such as
+    /// between the parts of a pocket.
+    StitchLine {
+        piece: String,
+        marks: Vec<String>,
+    },
     /// Work that the model does not describe. The step's note says what to do.
     Manual,
 }

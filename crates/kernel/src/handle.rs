@@ -234,6 +234,7 @@ impl<'a> Handling<'a, '_> {
             Operation::InsertPad {
                 through, size_mm, ..
             } => self.pad(through, *size_mm).into_iter().collect(),
+            Operation::StitchLine { piece, marks } => self.stitch_line(piece, marks),
             Operation::SewOn {
                 piece,
                 onto,
@@ -1417,6 +1418,23 @@ impl<'a> Handling<'a, '_> {
             return narrow.fold(f64::INFINITY, f64::min);
         }
         narrow.fold(0.0, f64::max)
+    }
+
+    /// A line of stitches on a piece, through what lies below it.
+    fn stitch_line(&self, piece: &str, marks: &[String]) -> Vec<Found> {
+        let lines = self.design.panel_of(piece).map(|p| &p.marks);
+        let lines = marks.iter().filter_map(|m| lines?.get(m)).flatten();
+        let places: Vec<Point> = lines.map(|p| Point::new(p.x_mm, p.y_mm)).collect();
+        let quoted: Vec<String> = marks.iter().map(|m| format!("\"{m}\"")).collect();
+        let named = format!("the line {}", quoted.join(" and "));
+        let mut found = self.onto_tube(&named, piece, &places);
+        let stacks = places.iter().filter_map(|p| self.thickness_at(piece, *p));
+        found.extend(self.thickness(
+            stacks.reduce(Stack::max),
+            &format!("the stitching along {named}"),
+            "use a thinner fabric, or leave the stitches out",
+        ));
+        found
     }
 
     /// The end of a strap, or something else, at a marked place.

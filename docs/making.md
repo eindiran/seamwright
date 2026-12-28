@@ -64,9 +64,10 @@ the fabric, the count, and the size of each. All sizes are written, and `--sizes
 - Shapes are for washed fabric. A warning names each fabric that shrinks
 
 `--dxf garment` writes one file for a garment CAD program, with all sizes. Each piece is a block, and its
-lines are on numbered layers: 1 cut line, 4 notches, 7 grain, 8 marks, 14 sewing line, 15 names. The layers
-follow ASTM D6673, and the file was not checked against that standard or in such a program. It has no
-grading rules, so another program cannot make more sizes from it.
+lines are on numbered layers: 1 cut line, 7 grain, 8 marks and notches, 14 sewing line, 15 names. The base
+size also has its notches as points on layer 4. The layers follow ASTM D6673, and the file was not checked
+against that standard or in such a program. It has no grading rules, so another program cannot make more
+sizes from it.
 
 Both are DXF release 12. Its polylines are read by [Inkscape](https://inkscape.org) and
 [FreeCAD](https://www.freecad.org), and not by [OpenSCAD](https://openscad.org).

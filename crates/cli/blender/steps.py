@@ -1071,6 +1071,24 @@ class Steps(Bodies):
         self.wait(8)
         self.picture()
 
+    def _stitch_line(self, operation: dict) -> None:
+        """
+        Stitch along marked lines of a piece.
+        """
+        self._go_on()
+        work = self.work
+        host = work.number[operation["piece"]]
+        track, runs = work.tracks[self.step]
+        self.enter([work.group(host)])
+        points = work.parts[track].points
+        rider = work.on(host, work.rest[points])
+        rider.points = points
+        self.face(rider.corners.ravel())
+        self.shown.append(track)
+        work.riders.append(rider)
+        self._run(runs, 40)
+        self.wait(8)
+
     def _hemmed(self, part: int) -> dict[tuple[int, int], float]:
         return {(part, i): 0.97 for i in range(len(self.work.parts[part].ring))}
 

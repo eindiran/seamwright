@@ -1264,6 +1264,28 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         Ok(Number::new(value * scale, number.dimension).alloc(eval.heap()))
     }
 
+    /// All edges of a piece, one after the other. `but` leaves out some, and the list starts after them.
+    fn edges<'v>(
+        piece: Value<'v>,
+        #[starlark(require = named)] but: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] backward: bool,
+    ) -> anyhow::Result<Vec<ItemValue>> {
+        let item = ItemValue::of(piece).filter(|i| matches!(&**i, Item::Piece { .. }));
+        let item = ItemValue(item.ok_or_else(|| wrong(piece, "a piece"))?);
+        let left_out = match but {
+            None => Vec::new(),
+            Some(value) => {
+                let name = |value: Value| {
+                    let name = value.unpack_str().map(str::to_owned);
+                    name.ok_or_else(|| wrong(value, "the name of an edge"))
+                };
+                let names = one_or_many(value).into_iter().map(name);
+                names.collect::<anyhow::Result<Vec<_>>>()?
+            }
+        };
+        item.around(&left_out, backward)
+    }
+
     /// The combined length of edges.
     fn total_length<'v>(edges: Value<'v>) -> anyhow::Result<Number> {
         let mut total = 0.0;

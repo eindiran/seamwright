@@ -1689,3 +1689,50 @@ steps([sew("cord side"), sew("rest"), turn(through = front.top), work([front.top
         "{lists}"
     );
 }
+
+/// Stitches along a mark are a step of their own: in the instructions, and rated.
+#[test]
+fn a_marked_line_is_stitched() {
+    let source = |thickness: &str, along: &str| {
+        format!(
+            r#"
+load("@blocks/shapes.star", "rectangle")
+design("apron")
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, thickness = {thickness} * mm, origin = given_by("test"))
+front = piece("front", rectangle("front", canvas, 60 * cm, 70 * cm))
+lines = {{"divider": [(16 * cm, 0 * cm), (16 * cm, 20 * cm)], "dot": (5 * cm, 5 * cm)}}
+pocket = piece("pocket", rectangle("pocket", canvas, 32 * cm, 20 * cm, marks = lines))
+sides = edges(pocket, but = "top")
+hem([front.bottom, front.right, front.top, front.left, pocket.top], depth = 1 * cm, folds = 2)
+hem(sides, depth = 1 * cm, folds = 1)
+steps([work(edges(front)), work(pocket.top), work(sides),
+       sew_on(pocket, onto = front, at = (14 * cm, 30 * cm), edges = sides),
+       stitch(pocket, along = "{along}")])
+"#
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("apron.star");
+    let checked = |thickness: &str, along: &str| {
+        std::fs::write(&file, source(thickness, along)).unwrap();
+        let run = seamwright(&["check", file.to_str().unwrap()]);
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let told = checked("0.6", "divider");
+    assert!(
+        told.contains("5. Stitch along the line \"divider\" of pocket, through all layers."),
+        "{told}"
+    );
+    assert!(!told.contains("cannot-sew"), "{told}");
+    let thick = checked("5", "divider");
+    assert!(
+        thick.contains("the stitching along the line \"divider\""),
+        "{thick}"
+    );
+    assert!(checked("0.6", "dot").contains("the mark \"dot\" of pocket is a point"));
+    let unknown = checked("0.6", "dividr");
+    assert!(
+        unknown.contains("did you mean \"pocket.divider\"?"),
+        "{unknown}"
+    );
+}

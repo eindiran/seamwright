@@ -115,6 +115,7 @@ impl<'a> Figures<'a> {
                 let is_on_line = strap_on_line(self.table.design, operation).is_some();
                 self.attach(what, piece, mark, is_on_line)
             }
+            Operation::StitchLine { piece, marks } => self.stitch_lines(piece, marks),
             Operation::Embroider { piece, at, .. } => {
                 self.dotted(piece, Point::new(at.x_mm, at.y_mm))
             }
@@ -866,6 +867,28 @@ impl<'a> Figures<'a> {
     }
 
     /// A piece with a place on it.
+    /// A piece with stitches along some of its marks.
+    fn stitch_lines(&self, piece: &str, marks: &[String]) -> Option<Vec<Part>> {
+        let number = self.table.number(piece)?;
+        let flat = Flat::from([(number, Affine::IDENTITY)]);
+        let flat = self.in_a_row(&[flat], &[]).pop()?;
+        let way = if self.table.design.pieces[piece].mirrored {
+            -1.0
+        } else {
+            1.0
+        };
+        let known = &self.table.design.panel_of(piece)?.marks;
+        let mut out = Vec::new();
+        self.lay(&flat, None, None, &mut out);
+        for line in marks.iter().filter_map(|mark| known.get(mark)) {
+            let line = line
+                .iter()
+                .map(|p| flat[&number] * Point::new(way * p.x_mm, p.y_mm));
+            out.push(Part::Stitches(line.collect()));
+        }
+        Some(out)
+    }
+
     fn dotted(&self, piece: &str, at: Point) -> Option<Vec<Part>> {
         let number = self.table.number(piece)?;
         let flat = Flat::from([(number, Affine::IDENTITY)]);

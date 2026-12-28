@@ -142,6 +142,8 @@ twice: `stuff(..., volume = width * height * depth)`. A step for a cushion pad o
 also goes on the shopping list: `insert_pad("cushion pad 40 x 40 cm", through = "side", size = (40 * cm, 40 * cm))`.
 Without `size`, the gap is compared with the cover.
 
+The pictures stand a toy on its limbs. When it lies in them, `on_top(left.back)` names its upper edge.
+
 A limb is sewn, turned, and stuffed through its open end. Then a seam of the body catches it between
 two layers, or it is sewn onto the finished body by hand:
 

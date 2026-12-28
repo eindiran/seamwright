@@ -610,6 +610,25 @@ def test_embroidery_stays_on_its_piece() -> None:
     assert 6 * 24 < shown < 7 * 24
 
 
+def test_stitches_run_along_a_marked_line() -> None:
+    """
+    They lie on the cloth where the mark is, from its first point to its last one.
+    """
+    pieces = [_ring([(0.0, 0.0), (90.0, 0.0), (90.0, 60.0), (0.0, 60.0)], "pocket")]
+    pieces[0]["marks"] = {"divider": [{"x_mm": 30.0, "y_mm": 0.0}, {"x_mm": 30.0, "y_mm": 60.0}]}
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": {}, "trims": {}, "bows": {}, "on_top": []}
+    divide = {"type": "stitch_line", "piece": "pocket", "marks": ["divider"]}
+    work = Work({**scene, "steps": [{"operation": divide, "lies": [], "text": "Divide it."}]})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    (line,) = played.frames[-1].lines
+    sewn = work.at[line.points] - work.at[work.parts[0].points[0]]
+    assert np.allclose(sewn[:, 0], 30.0 * MM, atol=0.2 * MM)
+    assert np.allclose(sewn[[0, -1], 1], (0.0, 60.0 * MM), atol=0.2 * MM)
+    assert line.share == 1.0 and not line.is_active
+
+
 def test_a_strap_follows_the_line_that_it_is_stitched_onto() -> None:
     """
     Up along a line, and around the corner of another one. What is too long goes straight on.

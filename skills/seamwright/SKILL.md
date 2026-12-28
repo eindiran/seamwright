@@ -32,7 +32,8 @@ and tell the user.
 
 1. Read the page `design` of `read_guide`, and `trims` for straps, elastic, zips, or stuffing. Read the
    example that is nearest to the product, and look at the list of blocks
-2. Write down what has to be true of the finished product with `require()` before the pieces
+2. Decide what has to be true of the finished product before you draw it. Each such thing is a
+   `require()`, which stands below the pieces that it measures
 3. Write the pieces, the seams, and the steps. Run `check_design`, fix the first error, and run it
    again. The first answer without errors has the instructions: read whether each step can be done.
    After a small change, `lists` set to `never` leaves them out
@@ -46,7 +47,7 @@ and tell the user.
 - `render_design`: compare each outline with what it is meant to be. Look for edges that cross, a
   curve that bulges the wrong way, a left piece that is not mirrored, and marks in the wrong place
 - `film_design`: read `finished.png`, `side.png`, `above.png`, and the picture of every step that joins,
-  turns, closes, or stuffs. Compare them with the instructions. Make the film itself only when the user wants to
+  turns, closes, or stuffs, with the `05-between.png` of a seam that covers something. Compare them with the instructions. Make the film itself only when the user wants to
   watch it
 - The film's cloth is a simple model. A note that a picture may be wrong is about the picture. The
   check and the ratings do not use it

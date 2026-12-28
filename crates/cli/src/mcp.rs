@@ -31,6 +31,12 @@ use crate::{
     examples, guide,
 };
 
+/// The pages of the guide are also for a shell, and name the commands.
+const TOOLS: &str = "\
+The commands of this page are tools here: `seamwright check` is check_design, `render` render_design, \
+`export` export_design, `shop` shop_for_designs, `film` film_design, and `guide` read_guide. \
+read_built_in has what `blocks`, `examples`, `style`, and `machine` print.";
+
 const INSTRUCTIONS: &str = "\
 Sewing CAD. A design is a file in Starlark (Python syntax) that says what the pieces are, how they \
 join, in which order they are sewn, and what has to be true of the finished product. You write the \
@@ -358,11 +364,11 @@ impl Server {
         )
     )]
     fn read_guide(Parameters(GuideRequest { page }): Parameters<GuideRequest>) -> CallToolResult {
-        text(guide(page))
+        text(format!("{TOOLS}\n\n{}", guide(page)))
     }
 
     #[tool(
-        description = "What comes with seamwright: whole designs as examples, blocks of parts to load into a design, styles for the look of the patterns, and sewing machines. Without a name it lists what there is of a kind, and with one it returns the text.",
+        description = "What comes with seamwright: whole designs as examples, blocks of parts to load into a design, styles for the look of the patterns, and sewing machines. `kind` says which of the four, and is required. Without `name` it lists what there is of that kind, and with one it returns the text.",
         annotations(
             title = "Read what is built in",
             read_only_hint = true,
@@ -528,7 +534,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Show how a design without errors is sewn: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way, and 05-between.png shows what the seam of step 5 covers), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
+        description = "Show how a design without errors is sewn, in `output_dir`, which is required: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way, and 05-between.png shows what the seam of step 5 covers), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
         annotations(
             title = "Show the steps",
             read_only_hint = false,

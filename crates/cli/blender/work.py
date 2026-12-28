@@ -119,9 +119,13 @@ class Work:
         for name, bow in scene["bows"].items():
             self._bow(name, bow)
         self.motifs: dict[int, int] = {}
+        # The part of a line that a step stitches along, and its points in order.
+        self.tracks: dict[int, tuple[int, list[Indices]]] = {}
         for i, step in enumerate(scene.get("steps", [])):
             if step["operation"]["type"] == "embroider":
                 self._motif(i, step)
+            elif step["operation"]["type"] == "stitch_line":
+                self._track(i, step["operation"])
         self.number = {p.name: i for i, p in enumerate(self.parts) if not p.kind}
         self.ribbon = {p.name: i for i, p in enumerate(self.parts) if p.kind in ("ribbon", "bow")}
         self.strip = {p.name: i for i, p in enumerate(self.parts) if p.kind == "strip"}
@@ -258,6 +262,39 @@ class Work:
         points = place + np.concatenate([[(0.0, 0.0)], rim])
         self._add(f"motif {step}", data["operation"]["thread"], points, faces).kind = "motif"
         self.motifs[step] = len(self.parts) - 1
+
+    def _track(self, step: int, operation: dict) -> None:
+        """
+        A hairline of cloth along some marks of a piece. The needle follows its points.
+        """
+        host = next(i for i, p in enumerate(self._pieces) if p.name == operation["piece"])
+        size = float(np.linalg.norm(np.ptp(self._rest[host], axis=0)))
+        points: list[Points] = []
+        faces: list[Indices] = []
+        runs = []
+        for mark in operation["marks"]:
+            corners = self.scene["pieces"][host]["marks"][mark]
+            line = np.array([(p["x_mm"], p["y_mm"]) for p in corners]) * MM
+            along = np.append(0.0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1)))
+            count = max(2, math.ceil(along[-1] / (0.02 * size)) + 1)
+            at = np.linspace(0, along[-1], count)
+            path = np.column_stack([np.interp(at, along, line[:, i]) for i in range(2)])
+            way = np.gradient(path, axis=0)
+            way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
+            aside = 0.05 * MM * np.column_stack([-way[:, 1], way[:, 0]])
+            first = sum(len(p) for p in points)
+            here = first + np.arange(count)
+            points += [path, path + aside]
+            a, b = here[:-1], here[1:]
+            faces += [
+                np.column_stack([a, b, b + count]),
+                np.column_stack([a, b + count, a + count]),
+            ]
+            runs.append(here)
+        fabric = self.parts[host].fabric
+        part = self._add(f"line {step}", fabric, np.concatenate(points), np.concatenate(faces))
+        part.kind = "track"
+        self.tracks[step] = (len(self.parts) - 1, [part.points[run] for run in runs])
 
     def on(self, host: int, places: Points) -> "Rider":
         """

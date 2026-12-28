@@ -658,6 +658,39 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         Ok(ItemValue::step(operation, note))
     }
 
+    /// Stitches along marks of a piece that are lines, through all layers.
+    fn stitch<'v>(
+        piece: Value<'v>,
+        #[starlark(require = named)] along: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let piece = piece_name(piece)?;
+        let name = |value: Value| {
+            let name = value.unpack_str().map(str::to_owned);
+            name.ok_or_else(|| wrong(value, "the name of a mark"))
+        };
+        let marks = one_or_many(along).into_iter().map(name);
+        let marks: Vec<String> = marks.collect::<anyhow::Result<_>>()?;
+        edit(eval, |design, _| {
+            let panel = design.pieces.get(&piece);
+            let panel = panel.and_then(|p| design.panels.get(&p.panel));
+            for mark in &marks {
+                let line = panel.and_then(|p| p.marks.get(mark));
+                if line.is_some_and(|line| line.len() < 2) {
+                    bail!(
+                        "the mark \"{mark}\" of {piece} is a point, and stitch() goes along a line: marks = {{\"{mark}\": [(x, y), (x, y)]}}"
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        Ok(ItemValue::step(
+            Operation::StitchLine { piece, marks },
+            note,
+        ))
+    }
+
     /// Lays pieces on each other, the first at the bottom, and bastes or quilts them together.
     /// `bare_for` names what batting that is smaller than the work leaves free on purpose.
     fn stack<'v>(

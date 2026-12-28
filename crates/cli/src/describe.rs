@@ -919,6 +919,14 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             format!("Topstitch {}", target(design, letters, on))
         }
         Operation::Fuse { piece, onto } => format!("Fuse {piece} to the wrong side of {onto}"),
+        Operation::StitchLine { piece, marks } => {
+            let line = if marks.len() == 1 { "line" } else { "lines" };
+            let names: Vec<String> = marks.iter().map(|m| format!("\"{m}\"")).collect();
+            format!(
+                "Stitch along the {line} {} of {piece}, through all layers",
+                listed(&names)
+            )
+        }
         Operation::Embroider {
             what,
             piece,
