@@ -136,9 +136,9 @@ enum Command {
         /// The design files. Say in each with design(..., make = 2) how many are made
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// The size of those that have sizes. The base size otherwise
-        #[arg(long)]
-        size: Option<String>,
+        /// The sizes to make of those that have sizes, such as S,M,L. The base size otherwise
+        #[arg(long, value_delimiter = ',')]
+        sizes: Vec<String>,
         #[command(flatten)]
         style: StyleChoice,
         /// Also write a PDF with the lists and the layout to this directory
@@ -197,7 +197,7 @@ fn warn(notes: &[String]) {
 /// True when no design has errors.
 fn shop(
     files: &[PathBuf],
-    size: Option<&String>,
+    sizes: &[String],
     style: &str,
     output: Option<&Path>,
     paper: PaperSize,
@@ -206,7 +206,7 @@ fn shop(
     for file in files {
         let job = Job {
             file: file.clone(),
-            sizes: Sizes::One(size.cloned()),
+            sizes: Sizes::Known(sizes.to_vec()),
             machine: "home".to_owned(),
         };
         let one = job.check()?;
@@ -216,7 +216,7 @@ fn shop(
         checked.push(one);
     }
     let all: Vec<&Checked> = checked.iter().collect();
-    let Some(shop) = Shop::new(&all)? else {
+    let Some(shop) = Shop::new(&all, sizes)? else {
         eprintln!("nothing was added up, because a design has errors");
         return Ok(false);
     };
@@ -286,18 +286,12 @@ fn run(command: Command) -> anyhow::Result<bool> {
         }
         Command::Shop {
             files,
-            size,
+            sizes,
             style,
             output,
             paper,
         } => {
-            return shop(
-                &files,
-                size.as_ref(),
-                &style.style,
-                output.as_deref(),
-                paper,
-            );
+            return shop(&files, &sizes, &style.style, output.as_deref(), paper);
         }
         Command::Film {
             input,

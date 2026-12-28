@@ -55,7 +55,7 @@ a picture of each step, `finished.png`, and `steps.mp4`, and for work that stand
 ## Cut by a service, or drawn on in another program
 
 `seamwright export design.star -o out --dxf parts` writes a DXF for each shape to cut, and `parts.csv` with
-the fabric, the count, and the size of each. `--sizes M` takes one size.
+the fabric, the count, and the size of each. All sizes are written, and `--sizes M` takes one.
 
 - A file has one closed outline and nothing else, in millimeters at true size, with the allowance. No piece
   is halved on a fold, and what is cut turned over has a file of its own. Notches are left out

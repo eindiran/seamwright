@@ -882,10 +882,15 @@ fn outline_like(line: &[Point], other: &[Point]) -> Option<bool> {
         line.iter().map(|p| Point::new(x(p), p.y - low.y)).collect()
     };
     let known = from_corner(line, false);
+    let count = known.len();
     [false, true].into_iter().find(|is_turned| {
-        let mine = from_corner(other, *is_turned);
-        let is_known = |p: &Point| known.iter().any(|q| p.distance(*q) < SAME_PLACE_MM);
-        mine.iter().all(is_known)
+        let mut mine = from_corner(other, *is_turned);
+        if *is_turned {
+            mine.reverse();
+        }
+        // The same points in another order are another shape.
+        let is_same = |i: usize, j: usize| known[i].distance(mine[j % count]) < SAME_PLACE_MM;
+        (0..count).any(|start| (0..count).all(|i| is_same(i, start + i)))
     })
 }
 

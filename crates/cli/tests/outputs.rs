@@ -1294,12 +1294,12 @@ fn a_cutting_service_gets_one_whole_outline_in_each_file() {
         }
         widths.insert(fields[0].to_owned(), (reach(10), fields[3].to_owned()));
     }
-    let (front, count) = &widths["front-twill-cut-1.dxf"];
-    let (back, _) = &widths["back-twill-cut-1.dxf"];
+    let (front, count) = &widths["skirt-38-front-twill-cut-1.dxf"];
+    let (back, _) = &widths["skirt-38-back-twill-cut-1.dxf"];
     assert!(*front > 1.8 * back, "{front} and {back}");
     assert_eq!(count, "1");
     assert!(
-        widths.contains_key("back-turned-over-twill-cut-1.dxf"),
+        widths.contains_key("skirt-38-back-turned-over-twill-cut-1.dxf"),
         "{list}"
     );
     assert!(!said.contains("washed"), "{said}");
@@ -1345,7 +1345,7 @@ steps([work([mat.bottom, mat.right, mat.top, mat.left])])
         })
         .collect();
     names.sort();
-    assert_eq!(names, ["mat-linen-cut-3.dxf", "parts.csv"]);
+    assert_eq!(names, ["mat-mat-linen-cut-3.dxf", "parts.csv"]);
 }
 
 /// One block for each piece in each size, with its lines on their layers.
@@ -1385,4 +1385,104 @@ fn a_garment_program_gets_all_sizes_in_layers() {
             .all(|n| n.iter().any(|(code, _)| *code == 50))
     );
     assert!(count("LINE", "8") > 5 * notches.len());
+}
+
+/// A service gets the files without their folder, so all sizes have names of their own. Two shapes with the
+/// same corners in another order are both cut.
+#[test]
+fn every_shape_and_size_has_its_own_file() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let export = |name: &str, source: &str| -> (Vec<String>, String) {
+        let file = dir.path().join(format!("{name}.star"));
+        std::fs::write(&file, source).expect("a writable directory");
+        let paths = [&file, &dir.path().join(name)].map(|p| p.to_str().unwrap().to_owned());
+        let out = seamwright(&["export", &paths[0], "-o", &paths[1], "--dxf", "parts"]);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        let folder = dir.path().join(name).join(format!("{name}-parts"));
+        let files = std::fs::read_dir(&folder).expect("the parts");
+        let mut files: Vec<String> = files
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter(|f| f != "parts.csv")
+            .collect();
+        files.sort();
+        let list = std::fs::read_to_string(folder.join("parts.csv")).expect("the list");
+        (files, list)
+    };
+    let sizes = r#"
+load("@blocks/shapes.star", "rectangle")
+design("bag")
+t = sizes(["S", "S+", "S++"], base = "S", origin = given_by("test"), width = [10 * cm, 12 * cm, 14 * cm])
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 1 * mm, origin = given_by("test"))
+p = piece("bag", rectangle("bag", felt, t.width, 20 * cm))
+finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
+"#;
+    let (files, list) = export("bag", sizes);
+    let names = ["bag-s-bag", "bag-splus-bag", "bag-splusplus-bag"];
+    assert_eq!(files, names.map(|n| format!("{n}-felt-cut-1.dxf")));
+    assert_eq!(list.lines().count(), 4, "{list}");
+    let flags = r#"
+design("flags")
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 1 * mm, origin = given_by("test"))
+corners = {"a": (0 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 20 * cm), "d": (0 * cm, 20 * cm), "m": (10 * cm, 10 * cm)}
+def flag(name, order):
+    names = ["e%d" % i for i in range(len(order))]
+    p = piece(name, panel(name, fabric = felt, points = corners,
+        edges = {n: line(order[i], order[(i + 1) % len(order)]) for i, n in enumerate(names)}))
+    finish([p.edge(n) for n in names], "raw", allowance = 0 * mm)
+flag("top", ["a", "b", "c", "m", "d"])
+flag("right", ["a", "b", "m", "c", "d"])
+"#;
+    let (files, list) = export("flags", flags);
+    // One is the other one turned by a quarter, which is another shape on the grain.
+    assert_eq!(files.len(), 2, "{list}");
+}
+
+/// Each size is bought and cut. Without a choice, the answer says which ones are not in it.
+#[test]
+fn the_sizes_of_a_kit_are_added_up() {
+    let skirt = "examples/skirt.star";
+    let shop = |more: &[&str]| {
+        let out = seamwright(&[&["shop", skirt, "examples/pouch.star"], more].concat());
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        (
+            out.status.success(),
+            said + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (is_ok, one) = shop(&[]);
+    assert!(is_ok, "{one}");
+    assert!(
+        one.contains("skirt, size 38. Not counted: size 34, 36, 40, 42, 44"),
+        "{one}"
+    );
+    let (is_ok, three) = shop(&["--sizes", "34,38,44"]);
+    assert!(is_ok, "{three}");
+    assert!(
+        three.contains("skirt, size 44. Not counted: size 36, 40, 42"),
+        "{three}"
+    );
+    for size in ["34", "38", "44"] {
+        assert!(
+            three.contains(&format!("skirt {size}, front: cut 1")),
+            "{size}: {three}"
+        );
+    }
+    let twill = |said: &str| -> f64 {
+        let line = said
+            .lines()
+            .find(|l| l.contains("twill: "))
+            .expect("the twill");
+        let amount = line
+            .split("twill: ")
+            .nth(1)
+            .and_then(|l| l.split(' ').next());
+        amount.expect("an amount").parse().expect("a number")
+    };
+    assert!(twill(&three) > 1.8 * twill(&one), "{three}\n{one}");
+    let (is_ok, unknown) = shop(&["--sizes", "38,XXL"]);
+    assert!(
+        !is_ok && unknown.contains("none of these designs has a size \"XXL\""),
+        "{unknown}"
+    );
 }

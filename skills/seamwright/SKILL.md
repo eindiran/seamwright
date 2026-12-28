@@ -60,7 +60,7 @@ Write the patterns with `export_design`, and give the user:
   the first page shows whether the printer kept the scale
 - Every assumption of the report
 - The fabric and the things to buy. For several products, such as the covers of one bed, take them from
-  `shop_for_designs`, whose pieces share the fabric
+  `shop_for_designs`, whose pieces share the fabric. `sizes` says which sizes are made
 - The steps that are difficult, with the reason
 - For a cutting service, `dxf = "parts"`: a file for each shape, and `parts.csv` with how many of each. Pass
   on the warning about fabric that shrinks

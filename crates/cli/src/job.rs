@@ -36,8 +36,9 @@ pub enum Sizes {
     All,
     /// A design without sizes has none of these.
     These(Vec<String>),
-    /// One size, or the base size. A design without sizes is taken as it is.
-    One(Option<String>),
+    /// Those of these that the design has, or its base size when none are named. A design without sizes
+    /// is taken as it is.
+    Known(Vec<String>),
 }
 
 impl From<Vec<String>> for Sizes {
@@ -168,8 +169,14 @@ impl Job {
         let wanted: Vec<usize> = match &self.sizes {
             Sizes::All => (0..table.names.len()).collect(),
             Sizes::These(sizes) => sizes.iter().map(place).collect::<anyhow::Result<_>>()?,
-            Sizes::One(Some(size)) => vec![place(size)?],
-            Sizes::One(None) => vec![table.base],
+            Sizes::Known(sizes) if sizes.is_empty() => vec![table.base],
+            Sizes::Known(sizes) => {
+                let known: Vec<usize> = sizes.iter().filter_map(|s| place(s).ok()).collect();
+                if known.is_empty() {
+                    place(&sizes[0])?;
+                }
+                known
+            }
         };
         let mut runs = evaluate_sizes(&name, &source, &base, &wanted);
         if wanted.contains(&table.base) {
@@ -401,22 +408,30 @@ fn write_parts(range: &SizeRange, folder: &Path) -> anyhow::Result<Vec<PathBuf>>
     let mut list = "file,size,fabric,count,width_mm,height_mm,pieces\n".to_owned();
     let mut files = Vec::new();
     let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
-    for sized in &range.sizes {
+    let design = file_stem(&range.base().design.name);
+    // A service gets single files, so a name says all, and is there once in the whole export.
+    let mut names = BTreeSet::new();
+    let sizes = size_stems(&range.names());
+    for (sized, size_stem) in range.sizes.iter().zip(sizes) {
         let size = sized.size.as_ref().map(|(name, _)| name.as_str());
-        let mut names = BTreeSet::new();
         for part in cut_parts(&sized.design) {
+            let words = [
+                &design,
+                &size_stem,
+                &file_stem(&part.name),
+                &file_stem(&part.material),
+            ];
+            let words = words.into_iter().filter(|w| !w.is_empty());
             let stem = format!(
-                "{}-{}-cut-{}",
-                file_stem(&part.name),
-                file_stem(&part.material),
+                "{}-cut-{}",
+                words.cloned().collect::<Vec<_>>().join("-"),
                 part.count
             );
             let mut name = format!("{stem}.dxf");
+            let mut number = 2;
             while !names.insert(name.clone()) {
-                name = format!("{stem}-{}.dxf", names.len());
-            }
-            if let Some(size) = size.filter(|_| range.sizes.len() > 1) {
-                name = format!("{}/{name}", file_stem(size));
+                name = format!("{stem}-{number}.dxf");
+                number += 1;
             }
             let file = folder.join(&name);
             write(&file, dxf::part(&part).as_bytes())?;
@@ -438,6 +453,26 @@ fn write_parts(range: &SizeRange, folder: &Path) -> anyhow::Result<Vec<PathBuf>>
     write(&index, list.as_bytes())?;
     files.insert(0, index);
     Ok(files)
+}
+
+/// The names of sizes as parts of file names, each another one. Empty for a design without sizes.
+fn size_stems(names: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let plain = name.replace('+', "plus");
+        let is_known = plain.chars().any(|c| c.is_ascii_alphanumeric());
+        let stem = match name {
+            &"" => String::new(),
+            _ if is_known => file_stem(&plain),
+            _ => format!("size-{}", i + 1),
+        };
+        out.push(if !stem.is_empty() && out.contains(&stem) {
+            format!("{stem}-{}", i + 1)
+        } else {
+            stem
+        });
+    }
+    out
 }
 
 /// The outlines are for fabric that was washed, and a cutting service does not wash it.

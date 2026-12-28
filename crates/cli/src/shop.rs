@@ -17,15 +17,16 @@ use crate::{Checked, Look, Made, Nest, PaperSize, Sized, write};
 /// The file that [`Shop::export`] writes.
 const FILE: &str = "cutting-layout";
 
-/// Designs without errors, each in one size.
+/// Designs without errors, in one size or several.
 pub struct Shop<'a> {
     designs: Vec<&'a Sized>,
     nests: Vec<Nest>,
 }
 
 impl<'a> Shop<'a> {
-    /// Takes the base size of a design that was checked in several. `None` when one has errors.
-    pub fn new(checked: &[&'a Checked]) -> anyhow::Result<Option<Self>> {
+    /// Takes each design in all sizes that it was checked in, of which `sizes` were asked for. `None` when
+    /// one has errors.
+    pub fn new(checked: &[&'a Checked], sizes: &[String]) -> anyhow::Result<Option<Self>> {
         let ranges: Option<Vec<_>> = checked.iter().map(|c| c.right()).collect();
         let Some(ranges) = ranges else {
             return Ok(None);
@@ -34,7 +35,14 @@ impl<'a> Shop<'a> {
         for range in &ranges {
             nests.extend(range.nests()?);
         }
-        let designs: Vec<&Sized> = ranges.iter().map(|r| r.base()).collect();
+        let designs: Vec<&Sized> = ranges.iter().flat_map(|r| &r.sizes).collect();
+        let is_known = |size: &&String| {
+            let mut names = designs.iter().filter_map(|s| s.size.as_ref());
+            names.any(|(name, _)| name.eq_ignore_ascii_case(size.trim()))
+        };
+        if let Some(unknown) = sizes.iter().find(|s| !is_known(s)) {
+            bail!("none of these designs has a size \"{unknown}\"");
+        }
         agree(&designs)?;
         Ok(Some(Self { designs, nests }))
     }
@@ -45,14 +53,28 @@ impl<'a> Shop<'a> {
 
     /// Each list with its title.
     fn lists(&self) -> Vec<(&'static str, Vec<String>)> {
-        let named = self.designs.iter().map(|s| {
+        // What is left out is said at the last size of a design that is counted.
+        let left_out = |i: usize| {
+            let table = self.designs[i].design.sizes.as_ref()?;
+            let name = &self.designs[i].design.name;
+            if self.designs[i + 1..].iter().any(|s| s.design.name == *name) {
+                return None;
+            }
+            let of_it = self.designs.iter().filter(|s| s.design.name == *name);
+            let counted: Vec<&String> = of_it.filter_map(|s| Some(&s.size.as_ref()?.0)).collect();
+            let missing = table.names.iter().filter(|n| !counted.contains(n));
+            let missing: Vec<&str> = missing.map(String::as_str).collect();
+            (!missing.is_empty()).then(|| format!(". Not counted: size {}", missing.join(", ")))
+        };
+        let named = self.designs.iter().enumerate().map(|(i, s)| {
             let count = match s.design.make {
                 1 => String::new(),
                 n => format!("{n} x "),
             };
             let size = s.size.as_ref();
             let size = size.map_or(String::new(), |(name, _)| format!(", size {name}"));
-            format!("{count}{}{size}", s.design.name)
+            let left_out = left_out(i).unwrap_or_default();
+            format!("{count}{}{size}{left_out}", s.design.name)
         });
         let patterns: Vec<_> = self
             .designs
@@ -61,7 +83,9 @@ impl<'a> Shop<'a> {
             .collect();
         let cut = self.designs.iter().flat_map(|s| {
             let lines = cutting_list(&s.patterns).into_iter();
-            lines.map(|line| format!("{}, {line}", s.design.name))
+            let size = s.size.as_ref();
+            let size = size.map_or(String::new(), |(name, _)| format!(" {name}"));
+            lines.map(move |line| format!("{}{size}, {line}", s.design.name))
         });
         vec![
             ("For all of these together", named.collect()),

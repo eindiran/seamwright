@@ -177,8 +177,9 @@ design_request!(FilmRequest {
 struct ShopRequest {
     /// Absolute paths of the design files. design(..., make = 2) in a file says how many are made.
     files: Vec<PathBuf>,
-    /// The size of those that have sizes. The base size otherwise.
-    size: Option<String>,
+    /// The sizes to make of those that have sizes, such as S, M, and L. The base size otherwise.
+    #[serde(default)]
+    sizes: Vec<String>,
     /// Absolute path of a directory to write a PDF with the lists and the cutting layout to.
     output_dir: Option<PathBuf>,
     /// studio, mono, blueprint, or the absolute path of a style file.
@@ -505,14 +506,14 @@ impl Server {
             }
             let mut checked = Vec::new();
             for file in &request.files {
-                let one = check(file, Sizes::One(request.size.clone()), "home", &memory)?;
+                let one = check(file, Sizes::Known(request.sizes.clone()), "home", &memory)?;
                 if !one.report.ok {
                     return Ok(has_errors(&one, file));
                 }
                 checked.push(one);
             }
             let all: Vec<&Checked> = checked.iter().map(|c| &**c).collect();
-            let shop = Shop::new(&all)?.context("a design has errors")?;
+            let shop = Shop::new(&all, &request.sizes)?.context("a design has errors")?;
             let mut said = shop.to_string();
             if let Some(output) = &request.output_dir {
                 let Made { result, notes } = shop.export(&request.style, request.paper, output)?;
