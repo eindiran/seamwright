@@ -988,3 +988,55 @@ steps([sew("shell"), sew("lining"), turn(through = s[0].top), insert(s[0], into 
         Code::StepOrder,
     );
 }
+
+/// Two layers of batting go along in the seam around a mitt and in the one at its wrist, where a single edge
+/// says nothing about their side. Felt is the cloth where batting pads it.
+#[test]
+fn batting_lies_like_the_cloth_that_it_pads() {
+    let mitt = r#"
+batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 2 * mm, origin = given_by("test"))
+def shape(name, fabric):
+    return panel(name, fabric = fabric,
+        points = {"a": (0 * cm, 0 * cm), "b": (17 * cm, 0 * cm), "c": (22 * cm, 20 * cm), "d": (3 * cm, 24 * cm)},
+        edges = {"wrist": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "outer": line("d", "a")})
+cloth, lining, pad = shape("cloth", canvas), shape("lining", canvas), shape("pad", batting)
+palm, back = piece("palm", cloth), piece("back", cloth, mirrored = True)
+lp, lb = piece("lining_palm", lining, mirrored = True), piece("lining_back", lining)
+pads = [piece("pad_%d" % i, pad) for i in (1, 2)]
+def around(p):
+    return [p.side, p.top, p.outer]
+seam("around", around(pads[1]), around(pads[0]), around(palm), around(back), allowance = 1 * cm)
+seam("lining", around(lp), around(lb), allowance = 1 * cm, opening = (40 * pct, 60 * pct))
+seam("wrist_palm", pads[1].wrist, pads[0].wrist, palm.wrist, lp.wrist, allowance = 1 * cm)
+seam("wrist_back", back.wrist, lb.wrist, allowance = 1 * cm)
+steps([sew("wrist_palm"), sew("wrist_back"), sew("around"), sew("lining"), turn(through = "lining"), close("lining"), insert(lp, into = palm)])
+"#;
+    assert_eq!(found(mitt), []);
+    let felt = mitt.replace("shape(\"cloth\", canvas)", "shape(\"cloth\", felt)");
+    assert_eq!(found(&felt), [], "batting on felt");
+    let wrong = mitt.replace(
+        "pads[0].wrist, palm",
+        "layer(pads[0].wrist, face = \"down\"), palm",
+    );
+    assert!(found(&wrong).contains(&Code::CornersApart));
+}
+
+/// Two right sides up in one seam bring a wrong side out where it opens.
+#[test]
+fn a_seam_with_all_layers_one_way_up() {
+    let cover = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(front), around(back), allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+    let list = "around(back), allowance";
+    mistake(
+        cover,
+        list,
+        "layer(around(back)[::-1], face = \"up\"), allowance",
+        Code::Stacking,
+    );
+}

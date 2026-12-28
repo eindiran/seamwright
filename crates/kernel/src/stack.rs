@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 
 use kurbo::{Rect, Vec2};
 use seamwright_model::{
-    Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam,
+    Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam, SeamKind,
 };
 
 use crate::order::Work;
 use crate::outline::{sewing_line, signed_area};
+use crate::toy::is_felt;
 
 /// A layer of a stack.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,13 +33,28 @@ pub fn is_batting(design: &Design, piece: &str) -> bool {
     if !is_filling(design, piece) {
         return false;
     }
-    let is_fabric = |l: &&Layer| l.runs.iter().all(|r| !is_filling(design, &r.piece));
-    let joins = |s: &&Seam| s.layers.iter().filter(is_fabric).count() >= 2;
-    let layers = design.seams.values().filter(joins).flat_map(|s| &s.layers);
+    let layers = design.seams.values().flat_map(|s| padding_of(design, s));
     let own = layers.flat_map(|l| &l.runs).filter(|r| r.piece == piece);
     let held: BTreeSet<&str> = own.map(|r| r.edge.as_str()).collect();
     let panel = design.panel_of(piece);
     panel.is_some_and(|p| p.outline.iter().all(|edge| held.contains(edge.as_str())))
+}
+
+/// The layers of a seam that only pad the others. Felt pads two layers of cloth, and is the cloth
+/// where batting pads it.
+fn padding_of<'a>(design: &Design, seam: &'a Seam) -> Vec<&'a Layer> {
+    let pads = |without_felt: bool| -> Option<Vec<&Layer>> {
+        let is_pad = |l: &&Layer| {
+            l.runs.iter().all(|r| {
+                let material = design.panel_of(&r.piece).map(|p| &p.material);
+                let is_felt = material.is_some_and(|m| is_felt(m));
+                is_filling(design, &r.piece) && !(without_felt && is_felt)
+            })
+        };
+        let pads: Vec<&Layer> = seam.layers.iter().filter(is_pad).collect();
+        (pads.len() + 2 <= seam.layers.len()).then_some(pads)
+    };
+    pads(false).or_else(|| pads(true)).unwrap_or_default()
 }
 
 /// The layers of a seam that have a right side, with their places in it. All of them when batting
@@ -53,6 +69,34 @@ pub fn fabric_layers<'a>(design: &Design, seam: &'a Seam) -> Vec<(usize, &'a Lay
     } else {
         fabrics
     }
+}
+
+/// A seam whose layers all lie the same way up. Where it opens, a wrong side comes beside a right one.
+pub(crate) fn all_one_way(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    let is_flat = matches!(
+        seam.kind,
+        SeamKind::Plain | SeamKind::French | SeamKind::FlatFelled
+    );
+    if !is_flat || seam.zip.is_some() {
+        return None;
+    }
+    let fabrics = fabric_layers(design, seam);
+    let (_, first) = fabrics.first()?;
+    if !fabrics.iter().all(|(_, l)| l.face == first.face) {
+        return None;
+    }
+    let pieces: Vec<String> = fabrics
+        .iter()
+        .map(|(_, l)| format!("\"{}\"", l.runs[0].piece))
+        .collect();
+    let side = if first.face == Face::Up { "up" } else { "down" };
+    let message = format!(
+        "all layers of seam \"{name}\" lie with their right side {side}: {}. When it is opened, one of them shows its wrong side",
+        pieces.join(" and ")
+    );
+    Some(Diagnostic::warning(Code::Stacking, message).with_help(
+        "leave face = out for right sides together. For one layer on top of the other, kind = \"lapped\"",
+    ))
 }
 
 /// Batting that a seam holds between two right sides, which ends up outside.

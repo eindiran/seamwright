@@ -384,6 +384,7 @@ impl<'a> Work<'a> {
         found.extend(self.lies_inside_out(name, seam));
         found.extend(check_seam(self, name, seam));
         found.extend(stack::check_seam(self.design, name, seam));
+        found.extend(stack::all_one_way(self.design, name, seam));
         // A stuffed limb that is caught between two layers is held at its flat end.
         if holding(self.design, seam)
             .iter()

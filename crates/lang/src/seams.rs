@@ -2,6 +2,7 @@
 //! outline, and an author may list it from either end.
 
 use anyhow::{Context, bail};
+use seamwright_kernel::is_felt;
 use seamwright_model::{
     Caught, Construction, Design, EdgeRun, Face, HeldZip, Layer, Seam, SeamKind,
 };
@@ -169,9 +170,17 @@ impl Written<'_> {
 /// Batting has no right side. So the first fabric lies right side up and the next ones down, wherever
 /// batting is in the list, and batting lies as its edges are listed.
 fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamKind) {
-    let is_padding: Vec<bool> = layers.iter().map(|l| l.is_padding(design)).collect();
-    let fabrics = is_padding.iter().filter(|is| !**is).count();
-    if fabrics < 2 || fabrics == layers.len() {
+    let padding = |felt_pads: bool| -> Option<Vec<bool>> {
+        let is_pad = |l: &WrittenLayer| l.is_padding(design) && (felt_pads || !l.is_felt(design));
+        let is_padding: Vec<bool> = layers.iter().map(is_pad).collect();
+        (is_padding.iter().filter(|is| !**is).count() >= 2).then_some(is_padding)
+    };
+    // Felt pads two layers of cloth, and is the cloth where batting pads it.
+    let Some(is_padding) = padding(true).or_else(|| padding(false)) else {
+        return;
+    };
+    let fabrics: Vec<usize> = (0..layers.len()).filter(|i| !is_padding[*i]).collect();
+    if fabrics.len() == layers.len() {
         return;
     }
     let mut is_first = true;
@@ -181,6 +190,7 @@ fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamK
         }
         is_first = false;
     }
+    let [below, above] = [fabrics[0], fabrics[fabrics.len() - 1]].map(|i| layers[i].face);
     let joined = |backward| -> usize {
         let own = layers.iter().enumerate().zip(&is_padding);
         let own = own.filter(|(_, is)| !**is);
@@ -200,7 +210,8 @@ fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamK
             layer.face = face;
             layer.joined(design, i, kind, is_backward)
         };
-        let usual = if i == 0 { Face::Up } else { Face::Down };
+        // Without an order of edges to go by, it lies like the fabric that it pads.
+        let usual = if i < fabrics[0] { below } else { above };
         let (up, down) = (as_listed(Face::Up), as_listed(Face::Down));
         layer.face = match up.cmp(&down) {
             std::cmp::Ordering::Greater => Face::Up,
@@ -306,6 +317,12 @@ impl WrittenLayer {
             Some(has_no_sides && (is_whole || (is_thick && !panel.material.contains("felt"))))
         };
         self.edges.iter().all(|e| is_it(e).unwrap_or(false))
+    }
+
+    fn is_felt(&self, design: &Design) -> bool {
+        let material = |edge: &EdgeRef| Some(&design.panels.get(&edge.panel)?.material);
+        let mut materials = self.edges.iter().filter_map(material);
+        materials.any(|name| is_felt(name))
     }
 
     /// How many neighbors in the list share a corner where the seam goes from one to the next.

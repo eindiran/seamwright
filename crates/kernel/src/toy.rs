@@ -121,6 +121,12 @@ fn has_small_parts(what: &str, is_length: bool) -> bool {
     !is_length && !is_soft && !has_word(what, &PADDING)
 }
 
+/// Whether a material is called felt, which is cloth as often as it is padding.
+#[must_use]
+pub fn is_felt(material: &str) -> bool {
+    has_word(material, &["felt"])
+}
+
 /// Whether stuffing is of small pieces. "sand-colored fiberfill" is not.
 #[must_use]
 pub fn is_grainy(what: &str) -> bool {
