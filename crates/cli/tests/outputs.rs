@@ -108,7 +108,11 @@ fn the_pdf_is_at_true_size_on_both_papers() {
             .zip(cuts)
             .filter_map(|(p, cut)| Some((p, cut?)))
             .collect();
-        assert_eq!(tiles.len(), 4, "two patterns, each on two {paper} pages");
+        assert_eq!(
+            tiles.len(),
+            2,
+            "one pattern for both fabrics, on two {paper} pages"
+        );
         // The pattern moves left by one step from a page to its neighbor, and the crosses stay.
         for pair in tiles.chunks(2) {
             let (left, right) = (pair[0].1[0], pair[1].1[0]);
@@ -276,10 +280,11 @@ fn the_pouchs_notches_are_symmetric() {
             patterns.last_mut().unwrap().1.push(points(line)[1]);
         }
     }
-    // The lining has two marks at its opening instead of one in the middle of the base.
+    // The lining has two marks at its opening instead of one in the middle of the base. The first pattern is
+    // for both, and has all three.
     assert_eq!(
         patterns.iter().map(|p| p.1.len()).collect::<Vec<_>>(),
-        [5, 4]
+        [6, 4]
     );
     for (center, notches) in &patterns {
         for (x, y) in notches {
@@ -1131,7 +1136,8 @@ fn the_pdf_rates_the_steps_and_says_what_comes_out() {
     assert!(before.contains("finished length: 210 mm"), "{before}");
     let layout = text(3);
     let cut = layout.contains("canvas: 10 cm of a width of 145 cm");
-    assert!(cut && layout.matches("outside").count() == 2, "{layout}");
+    let named = ["back", "front", "lining_back", "lining_front"];
+    assert!(cut && named.iter().all(|n| layout.contains(n)), "{layout}");
     let guide = text(4) + &text(5);
     let after = |start: &str| guide.split_once(start).expect(start).1;
     assert!(after("Sew seam C (around)").contains("Take care: 5.6 mm of fabric"));
@@ -1170,7 +1176,7 @@ steps([sew("around"), turn(through = "around"), insert_pad("cushion pad 40 x 40 
     );
 }
 
-/// A lining that was drawn a second time prints as many pages again.
+/// A lining that was drawn a second time needs no pages of its own.
 #[test]
 fn a_second_panel_of_one_outline_is_named() {
     let mat = r#"
@@ -1186,12 +1192,12 @@ steps([sew("around"), turn(through = "around"), close("around")])
     let text = check_rectangles(mat);
     for part in [
         "lining: cut 1 from canvas, with the pattern turned over (",
-        "outer. Its outline is that of lining. With one panel for both, the PDF has fewer pages",
+        "outer. It has the same shape as lining: use that pattern",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
     let other = mat.replace("shape(\"lining\")", "shape(\"lining\", high = 13 * cm)");
-    assert!(!check_rectangles(&other).contains("Its outline is that of"));
+    assert!(!check_rectangles(&other).contains("It has the same shape as"));
 }
 
 /// A script finds each pattern by its name in the SVG, and its lines in the JSON.

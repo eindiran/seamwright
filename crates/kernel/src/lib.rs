@@ -28,7 +28,7 @@ mod trims;
 
 pub use check::check;
 pub use cut::{
-    CutPart, CutPattern, EdgeLabel, EdgePlace, LabelKind, Notch, cut_parts, cut_patterns,
+    CutPart, CutPattern, EdgeLabel, EdgePlace, LabelKind, Notch, Twin, cut_parts, cut_patterns,
     seam_letters, whole_patterns,
 };
 pub use draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfold};

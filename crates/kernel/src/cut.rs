@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kurbo::{Point, Vec2};
 use seamwright_model::{Design, Finish, Operation, Panel, Piece, Seam};
 
-use crate::halve::halved;
+use crate::halve::{halved, joined_at_fold};
 use crate::mouth::{Mouth, PleatLines, other_end, pleats};
 use crate::outline::{EdgeShape, Side, corner_angles, offset, outward, sewing_line};
 use crate::path::{Leg, Path, SAME_PLACE_MM, paths};
@@ -56,6 +56,17 @@ pub struct EdgePlace {
     pub inward: Vec2,
     /// The pieces of an opening, or the edge.
     pub names: Vec<String>,
+    /// The seams of an opening.
+    pub letters: Vec<String>,
+}
+
+/// Pieces of another panel, mostly in another fabric, that are cut by the pattern of the first one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Twin {
+    pub material: String,
+    pub pieces: Vec<String>,
+    /// Those of `pieces` that are cut with the pattern turned over.
+    pub mirrored: Vec<String>,
 }
 
 /// One shape to print. Pieces of a panel share it when their cut lines and notches agree.
@@ -63,9 +74,11 @@ pub struct EdgePlace {
 pub struct CutPattern {
     /// What to call it: its piece, or its panel when several pieces share it.
     pub title: String,
-    /// An earlier pattern with the same cut line, marks, and letters, such as the one for the
-    /// fabric that this batting goes under.
+    /// An earlier pattern with the same cut line, such as the one for the fabric that this batting goes
+    /// under. It shows what belongs to this one as well.
     pub same_as: Option<String>,
+    /// The later patterns that this one is used for as well.
+    pub twins: Vec<Twin>,
     /// An earlier pattern of another panel with the same cut line, and whether it is turned over. One
     /// panel would do for both.
     pub outline_of: Option<(String, bool)>,
@@ -112,6 +125,17 @@ pub struct CutPattern {
 }
 
 impl CutPattern {
+    /// All pieces that are cut by it, in the order of the texts of its labels.
+    #[must_use]
+    pub fn all_pieces(&self) -> Vec<&str> {
+        let twins = self.twins.iter().flat_map(|t| &t.pieces);
+        self.pieces
+            .iter()
+            .chain(twins)
+            .map(String::as_str)
+            .collect()
+    }
+
     /// The width and height of the cut line.
     #[must_use]
     pub fn size_mm(&self) -> (f64, f64) {
@@ -541,9 +565,9 @@ fn labels(
     out
 }
 
-fn openings(design: &Design, piece: &str) -> Vec<EdgePlace> {
+fn openings(design: &Design, letters: &BTreeMap<String, String>, piece: &str) -> Vec<EdgePlace> {
     let mut out = Vec::new();
-    for seam in design.seams.values() {
+    for (name, seam) in &design.seams {
         let Some((from, to)) = seam.opening else {
             continue;
         };
@@ -557,6 +581,7 @@ fn openings(design: &Design, piece: &str) -> Vec<EdgePlace> {
                 at,
                 inward: -outward(direction),
                 names: vec![piece.to_owned()],
+                letters: letters.get(name).cloned().into_iter().collect(),
             });
         }
     }
@@ -586,6 +611,7 @@ fn edge_names_on(design: &Design, piece: &str, panel: &Panel) -> Vec<EdgePlace> 
             at,
             inward: -outward(direction),
             names: vec![name.clone()],
+            letters: Vec::new(),
         })
     });
     named.collect()
@@ -657,6 +683,7 @@ fn whole_piece(
     CutPattern {
         title: String::new(),
         same_as: None,
+        twins: Vec::new(),
         outline_of: None,
         panel: piece.panel.clone(),
         material: panel.material.clone(),
@@ -672,7 +699,7 @@ fn whole_piece(
         own_notches: Vec::new(),
         dots: dots(design, name),
         labels: labels(design, letters, name, panel),
-        openings: openings(design, name),
+        openings: openings(design, letters, name),
         edges: if design.is_strap(name) {
             Vec::new()
         } else {
@@ -715,7 +742,10 @@ pub fn whole_patterns(design: &Design) -> Vec<CutPattern> {
             out.push(whole);
         }
     }
-    let titles: Vec<String> = out.iter().map(|p| title(p, &out)).collect();
+    let titles: Vec<String> = {
+        let all: Vec<&CutPattern> = out.iter().collect();
+        all.iter().map(|p| title(p, &all)).collect()
+    };
     for (pattern, title) in out.iter_mut().zip(titles) {
         pattern.title = title;
     }
@@ -726,74 +756,158 @@ pub fn whole_patterns(design: &Design) -> Vec<CutPattern> {
 /// The design must have no structure errors.
 #[must_use]
 pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
+    let mut groups = grouped(design);
+    // One in another fabric needs no pages of its own.
+    for i in 1..groups.len() {
+        let (earlier, later) = groups.split_at_mut(i);
+        let mine = &mut later[0];
+        let is_twin = |known: &&mut Group| {
+            let p = &known.pattern;
+            !p.is_strip && p.same_as.is_none() && have_one_outline(p, &mine.pattern)
+        };
+        if mine.pattern.is_strip {
+            continue;
+        }
+        if let Some(known) = earlier.iter_mut().find(is_twin) {
+            mine.pattern.same_as = Some(known.pattern.title.clone());
+            known.pattern.twins.push(Twin {
+                material: mine.pattern.material.clone(),
+                pieces: mine.pattern.pieces.clone(),
+                mirrored: mine.pattern.mirrored.clone(),
+            });
+            known.add(mine.clone());
+        }
+    }
+    let mut out: Vec<CutPattern> = groups.into_iter().map(Group::into_pattern).collect();
+    name_twins(&mut out);
+    out
+}
+
+/// The patterns with one for each panel and what is on its own pieces, also when another panel has the same
+/// outline.
+pub(crate) fn own_patterns(design: &Design) -> Vec<CutPattern> {
+    let groups = grouped(design).into_iter();
+    groups.map(Group::into_pattern).collect()
+}
+
+/// The pieces of each panel that are cut alike.
+fn grouped(design: &Design) -> Vec<Group> {
     let letters = seam_letters(design);
-    let mut out: Vec<CutPattern> = Vec::new();
-    // The marks of each pattern.
-    let mut marked: Vec<Vec<Mark>> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
     for (name, piece) in &design.pieces {
         let Some(panel) = design.panels.get(&piece.panel) else {
             continue;
         };
         let whole = whole_piece(design, &letters, name, piece, panel);
-        let pattern = halved(&whole, panel).unwrap_or(whole);
+        let pattern = halved(&whole, panel).unwrap_or_else(|| joined_at_fold(whole, panel));
         let is_trim = |p: &CutPattern| p.pieces.iter().all(|n| design.is_strap(n));
-        let same = |p: &CutPattern| {
+        let same = |known: &&mut Group| {
+            let p = &known.pattern;
             // Straps have a panel each, and are often made in pairs.
             let is_pair = p.material == pattern.material && is_trim(p) && is_trim(&pattern);
-            let is_left_and_right =
-                p.pieces.len() == 1 && p.mirrored.len() != pattern.mirrored.len();
-            (p.panel == pattern.panel || is_pair)
-                && close(&p.cut_line, &pattern.cut_line)
-                && (is_left_and_right
-                    || close(&outer_ends(&p.notches), &outer_ends(&pattern.notches)))
-                && close(&places(&p.labels), &places(&pattern.labels))
+            (p.panel == pattern.panel || is_pair) && have_one_outline(p, &pattern)
         };
-        let mine = pattern.marks.iter().map(|(mark, line)| Mark {
+        let new = Group::new(pattern.clone(), notches(design, name, &letters));
+        if let Some(known) = groups.iter_mut().find(same) {
+            known.pattern.pieces.extend(pattern.pieces);
+            known.pattern.mirrored.extend(pattern.mirrored);
+            known.add(new);
+        } else {
+            groups.push(new);
+        }
+    }
+    let titles: Vec<String> = {
+        let all: Vec<&CutPattern> = groups.iter().map(|g| &g.pattern).collect();
+        all.iter().map(|p| title(p, &all)).collect()
+    };
+    for (group, title) in groups.iter_mut().zip(titles) {
+        group.pattern.title = title;
+        group.pattern.is_strip |= is_measured(&group.pattern);
+    }
+    groups
+}
+
+/// True for two patterns that are cut alike, and whose seams divide the edges at the same places.
+fn have_one_outline(a: &CutPattern, b: &CutPattern) -> bool {
+    a.fold.is_some() == b.fold.is_some()
+        && close(&a.cut_line, &b.cut_line)
+        && close(&places(&a.labels), &places(&b.labels))
+}
+
+/// Pieces that share a pattern.
+#[derive(Clone)]
+struct Group {
+    pattern: CutPattern,
+    marks: Vec<Mark>,
+    /// The notches of each piece, with the letter of the seam that each belongs to.
+    notches: Vec<Vec<(String, Notch)>>,
+}
+
+impl Group {
+    fn new(pattern: CutPattern, notches: Vec<(String, Notch)>) -> Self {
+        let name = &pattern.pieces[0];
+        let marks = pattern.marks.iter().map(|(mark, line)| Mark {
             line: line.clone(),
             on: vec![(name.clone(), mark.clone())],
         });
-        let mine: Vec<Mark> = mine.collect();
-        if let Some((i, shared)) = out.iter_mut().enumerate().find(|(_, p)| same(p)) {
-            let letters_of = |piece: &str| notches(design, piece, &letters);
-            share(shared, pattern, &letters_of);
-            for mark in mine {
-                match marked[i].iter_mut().find(|m| close(&m.line, &mark.line)) {
-                    Some(known) => known.on.extend(mark.on),
-                    None => marked[i].push(mark),
-                }
-            }
-        } else {
-            out.push(pattern);
-            marked.push(mine);
+        // The half on a fold has only some of them.
+        let is_here = |(_, notch): &(String, Notch)| {
+            let mut own = pattern.notches.iter();
+            own.any(|n| n.outer.distance(notch.outer) < SAME_PLACE_MM)
+        };
+        Self {
+            marks: marks.collect(),
+            notches: vec![notches.into_iter().filter(is_here).collect()],
+            pattern,
         }
     }
-    for (pattern, marks) in out.iter_mut().zip(marked) {
-        let named = marks.into_iter().map(|m| (m.name(&pattern.pieces), m.line));
-        pattern.marks = named.collect();
-        pattern.is_strip |= is_measured(pattern);
+
+    /// Adds what the pieces of another group have.
+    fn add(&mut self, other: Self) {
+        for mark in other.marks {
+            match self.marks.iter_mut().find(|m| close(&m.line, &mark.line)) {
+                Some(known) => known.on.extend(mark.on),
+                None => self.marks.push(mark),
+            }
+        }
+        self.notches.extend(other.notches);
+        share(&mut self.pattern, other.pattern);
     }
-    let titles: Vec<String> = out.iter().map(|p| title(p, &out)).collect();
-    for (pattern, title) in out.iter_mut().zip(titles) {
-        pattern.title = title;
+
+    fn into_pattern(mut self) -> CutPattern {
+        let is_same = |a: &Notch, b: &Notch| a.outer.distance(b.outer) < SAME_PLACE_MM;
+        let mut own: Vec<(Vec<String>, Notch)> = Vec::new();
+        let count = self.notches.len();
+        let mut common = Vec::new();
+        for (i, notches) in self.notches.iter().enumerate() {
+            for (letter, notch) in notches {
+                let has = |of: &&Vec<(String, Notch)>| of.iter().any(|(_, n)| is_same(n, notch));
+                if self.notches.iter().filter(has).count() == count {
+                    if i == 0 {
+                        common.push(*notch);
+                    }
+                    continue;
+                }
+                match own.iter_mut().find(|(_, n)| is_same(n, notch)) {
+                    Some((letters, _)) if letters.contains(letter) => {}
+                    Some((letters, _)) => letters.push(letter.clone()),
+                    None => own.push((vec![letter.clone()], *notch)),
+                }
+            }
+        }
+        let names = self.pattern.all_pieces();
+        let marks = self.marks.iter().map(|m| (m.name(&names), m.line.clone()));
+        self.pattern.marks = marks.collect();
+        self.pattern.notches = common;
+        let own = own.into_iter().map(|(letters, n)| (letters.join(" / "), n));
+        self.pattern.own_notches = own.collect();
+        self.pattern
     }
-    name_twins(&mut out);
-    out
 }
 
-/// Names the earlier pattern whose pages do for a later one as well, or could.
+/// Names the earlier pattern with the same outline, where one panel would do for both.
 fn name_twins(out: &mut [CutPattern]) {
     for i in 1..out.len() {
-        let is_same = |p: &&CutPattern| {
-            p.fold.is_some() == out[i].fold.is_some()
-                && !out[i].is_strip
-                && close(&p.cut_line, &out[i].cut_line)
-                && close(&outer_ends(&p.notches), &outer_ends(&out[i].notches))
-                && p.own_notches.is_empty()
-                && out[i].own_notches.is_empty()
-                && p.marks == out[i].marks
-                && letters_on(p) == letters_on(&out[i])
-        };
-        out[i].same_as = out[..i].iter().find(is_same).map(|p| p.title.clone());
         let is_drawn =
             |p: &&CutPattern| !p.is_strip && p.same_as.is_none() && p.panel != out[i].panel;
         let like = |p: &CutPattern| {
@@ -918,6 +1032,7 @@ fn is_measured(pattern: &CutPattern) -> bool {
 }
 
 /// A mark or a patch on a pattern, with each piece that has it and what it is called there.
+#[derive(Clone)]
 struct Mark {
     line: Vec<Point>,
     on: Vec<(String, String)>,
@@ -925,7 +1040,7 @@ struct Mark {
 
 impl Mark {
     /// Each side of a toy has an eye in the same place. A patch can be on some of the pieces only.
-    fn name(&self, pieces: &[String]) -> String {
+    fn name(&self, pieces: &[&str]) -> String {
         let mut names: Vec<&str> = Vec::new();
         for (_, name) in &self.on {
             if !names.contains(&name.as_str()) {
@@ -933,8 +1048,8 @@ impl Mark {
             }
         }
         let names = names.join(" / ");
-        let has = |piece: &&String| self.on.iter().any(|(on, _)| on == *piece);
-        let with: Vec<&str> = pieces.iter().filter(has).map(String::as_str).collect();
+        let has = |piece: &&str| self.on.iter().any(|(on, _)| on == piece);
+        let with: Vec<&str> = pieces.iter().copied().filter(has).collect();
         if with.len() == pieces.len() {
             names
         } else {
@@ -943,13 +1058,8 @@ impl Mark {
     }
 }
 
-/// Adds the pieces of a pattern to an earlier one with the same cut line. `notches_of` has the notches of
-/// a piece, with the letter of the seam that each belongs to.
-fn share(
-    shared: &mut CutPattern,
-    pattern: CutPattern,
-    notches_of: &dyn Fn(&str) -> Vec<(String, Notch)>,
-) {
+/// Adds what is on a pattern to an earlier one with the same cut line, but for its notches and marks.
+fn share(shared: &mut CutPattern, pattern: CutPattern) {
     for dot in pattern.dots {
         if shared
             .dots
@@ -959,31 +1069,18 @@ fn share(
             shared.dots.push(dot);
         }
     }
-    let has = |notches: &[Notch], notch: &Notch| {
-        let mut all = notches.iter();
-        all.any(|n| n.outer.distance(notch.outer) < SAME_PLACE_MM)
-    };
-    let (first, other) = (&shared.notches, &pattern.notches);
-    if first.len() != other.len() || first.iter().any(|n| !has(other, n)) {
-        let alone = |piece: &str, others: &[Notch]| {
-            let mut all = notches_of(piece);
-            all.retain(|(_, notch)| !has(others, notch));
-            all
-        };
-        let mut alone_there = alone(&shared.pieces[0], other);
-        alone_there.extend(alone(&pattern.pieces[0], first));
-        shared.own_notches = alone_there;
-        shared.notches.retain(|notch| has(other, notch));
-    }
-    shared.pieces.extend(pattern.pieces);
-    shared.mirrored.extend(pattern.mirrored);
     for (all, mine) in shared.labels.iter_mut().zip(pattern.labels) {
         all.texts.extend(mine.texts);
     }
     for mine in pattern.openings {
         let mut known = shared.openings.iter_mut();
         match known.find(|o| o.at.distance(mine.at) < SAME_PLACE_MM) {
-            Some(known) => known.names.extend(mine.names),
+            Some(known) => {
+                known.names.extend(mine.names);
+                let new = |letter: &String| !known.letters.contains(letter);
+                let new: Vec<String> = mine.letters.into_iter().filter(new).collect();
+                known.letters.extend(new);
+            }
             None => shared.openings.push(mine),
         }
     }
@@ -995,19 +1092,19 @@ fn share(
             close(&other.line, &mine.line) || close(&other.line, &backward)
         };
         match shared.caught.iter_mut().find(is_there) {
-            Some(strap) if strap.name.split(" / ").any(|name| name == mine.name) => {}
-            Some(strap) => strap.name = format!("{} / {}", strap.name, mine.name),
+            Some(strap) => {
+                for name in mine.name.split(" / ") {
+                    if !strap.name.split(" / ").any(|known| known == name) {
+                        strap.name = format!("{} / {name}", strap.name);
+                    }
+                }
+            }
             None => shared.caught.push(mine),
         }
     }
 }
 
-fn letters_on(pattern: &CutPattern) -> Vec<&Vec<String>> {
-    let seams = pattern.labels.iter().filter(|l| l.kind == LabelKind::Seam);
-    seams.map(|l| &l.texts).collect()
-}
-
-fn title(pattern: &CutPattern, all: &[CutPattern]) -> String {
+fn title(pattern: &CutPattern, all: &[&CutPattern]) -> String {
     match &pattern.pieces[..] {
         [only] => only.clone(),
         _ if all.iter().filter(|p| p.panel == pattern.panel).count() == 1 => pattern.panel.clone(),

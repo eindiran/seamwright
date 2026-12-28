@@ -74,8 +74,15 @@ pub(crate) fn pages(
         let one_way = designs.iter().find_map(material).is_some_and(|m| m.one_way);
         let names = |piece: &Lain| {
             let own = designs[piece.design];
-            let title = &own.patterns[piece.pattern].title;
-            let has_it = |s: &&&Sized| s.patterns.iter().any(|p| p.title == *title);
+            let pattern = &own.patterns[piece.pattern];
+            let is_turned = |name: &&String| pattern.mirrored.contains(name);
+            let mut names = pattern.pieces.iter();
+            let alike = |n: &&String| is_turned(n) == piece.is_turned_over;
+            let alike: Vec<&String> = names.by_ref().filter(alike).collect();
+            let title = alike
+                .get(piece.copy % alike.len().max(1))
+                .map_or(&pattern.title, |name| *name);
+            let has_it = |s: &&&Sized| s.design.pieces.contains_key(title);
             if designs.iter().filter(has_it).count() > 1 {
                 format!("{title}, {}", own.design.name)
             } else {

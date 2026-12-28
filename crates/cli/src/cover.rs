@@ -227,6 +227,7 @@ fn overview(range: &SizeRange, nests: &[Nest], look: &Look, plans: &[Plan], area
     style.show.marks = false;
     style.show.grain = false;
     style.show.sizes = false;
+    style.show.edges = false;
     style.title.lines = vec![TitleLine::Name];
     style.text.title = style.text.body.clone();
     style.boxes.title.padding *= 0.5;

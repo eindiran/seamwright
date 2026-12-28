@@ -90,6 +90,9 @@ pub struct Lain {
     /// The place of its pattern in the list of patterns of that design.
     pub pattern: usize,
     pub is_turned_over: bool,
+    /// Which of the pieces of its pattern that are cut this way it is, from 0, in one product after the
+    /// other.
+    pub copy: usize,
     /// Its cut line, unfolded. The fabric starts at (0, 0), x runs across it, and y along it.
     pub cut_line: Vec<Point>,
 }
@@ -129,7 +132,7 @@ pub fn fabric_layouts(designs: &[(&Design, &[CutPattern])]) -> Vec<FabricLayout>
                 continue;
             }
             let shape = Shape::new(pattern, is_turned_over);
-            let pieces = std::iter::repeat_n((d, i, is_turned_over), count * pattern.make);
+            let pieces = (0..count * pattern.make).map(|copy| (d, i, is_turned_over, copy));
             let all = shapes.entry(&pattern.material).or_default();
             // Strips on the bias lie close together also when each has a pattern of its own.
             match all.iter_mut().find(|known| known.is_alike(&shape)) {
@@ -163,11 +166,12 @@ pub fn fabric_layouts(designs: &[(&Design, &[CutPattern])]) -> Vec<FabricLayout>
         for ((shape, inside, size), corner) in boxes.iter().zip(&rows.corners) {
             let low = Vec2::new(corner.x, length - corner.y - size.y);
             let mut by = low;
-            for (design, pattern, is_turned_over) in *inside {
+            for (design, pattern, is_turned_over, copy) in *inside {
                 pieces.push(Lain {
                     design: *design,
                     pattern: *pattern,
                     is_turned_over: *is_turned_over,
+                    copy: *copy,
                     cut_line: shape.cut_line.iter().map(|p| *p + by).collect(),
                 });
                 by.x += shape.next_mm + GAP_MM;
@@ -184,8 +188,8 @@ pub fn fabric_layouts(designs: &[(&Design, &[CutPattern])]) -> Vec<FabricLayout>
     shapes.into_iter().filter_map(layout).collect()
 }
 
-/// The design and the pattern of a piece, and whether it is turned over.
-type Cut = (usize, usize, bool);
+/// The design and the pattern of a piece, whether it is turned over, and which copy it is.
+type Cut = (usize, usize, bool, usize);
 
 /// Pieces with the same outline that lie the same way.
 struct Shape {

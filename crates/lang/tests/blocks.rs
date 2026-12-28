@@ -408,9 +408,13 @@ def pocket(name, x):
     assert!(pair.fold.is_some());
     let names: Vec<&str> = pair.marks.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["right_pocket / left_pocket"]);
-    for one in ["pocket(\"right\", 6 * cm)", "pocket(\"middle\", -6 * cm)"] {
+    // One in the middle is cut in two by the fold, and one at the side needs the whole pattern.
+    for (one, is_halved) in [
+        ("pocket(\"right\", 6 * cm)", false),
+        ("pocket(\"middle\", -6 * cm)", true),
+    ] {
         let one = front(one);
-        assert!(one.fold.is_none());
+        assert_eq!(one.fold.is_some(), is_halved);
         assert_eq!(one.marks.len(), 1);
     }
 }

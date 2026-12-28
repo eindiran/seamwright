@@ -8,7 +8,9 @@ use seamwright_model::{
     Relation, Requirement, SeamKind,
 };
 
-use crate::cut::{Cover, CutPattern, bounds, cut_patterns, edge_covers, patches, used_materials};
+use crate::cut::{
+    Cover, CutPattern, bounds, cut_patterns, edge_covers, own_patterns, patches, used_materials,
+};
 use crate::meet;
 use crate::nap::upside_down;
 use crate::order;
@@ -46,7 +48,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(edge_cover(design));
     found.extend(trims::check(design));
     found.extend(narrow_pieces(design));
-    found.extend(marks_outside(design, &patterns));
+    found.extend(marks_outside(design, &own_patterns(design)));
     found.extend(allowances(design, &patterns));
     found.extend(upside_down(design));
     found.extend(fabric_width(design, &patterns));

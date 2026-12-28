@@ -1,9 +1,10 @@
 //! Printing one half of a piece that is cut on a fold.
 
-use kurbo::Point;
+use kurbo::{Line, ParamCurveNearest, Point};
 use seamwright_model::Panel;
 
 use crate::cut::{CutPattern, EdgeLabel, EdgePlace, outer_ends};
+use crate::outline::EdgeShape;
 use crate::path::SAME_PLACE_MM;
 use crate::trims::StrapLines;
 
@@ -32,26 +33,10 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
         return None;
     }
     let labels = labels_here(whole, axis, side)?;
-    // What is sewn on is not mirrored by itself. A pair of pockets is one on the half, and anything
-    // else needs the whole pattern.
     let (own_marks, patches) = whole
         .marks
         .split_at(panel.marks.len().min(whole.marks.len()));
-    let mut pairs: Vec<(String, Vec<Point>)> = Vec::new();
-    for (name, line) in patches
-        .iter()
-        .filter(|(_, line)| line.iter().all(|p| is_here(*p)))
-    {
-        let is_image = |(_, other): &&(String, Vec<Point>)| {
-            line.iter()
-                .all(|p| other.iter().any(|q| is_alike(image(*p), *q)))
-        };
-        let (other, _) = patches.iter().find(is_image)?;
-        pairs.push((format!("{name} / {other}"), line.clone()));
-    }
-    if 2 * pairs.len() != patches.len() {
-        return None;
-    }
+    let pairs = patches_here(patches, axis, side)?;
     // A mark and its image were given two names, which end in the side.
     let single = |(name, mark): &(String, Vec<Point>)| {
         let is_crossing = mark.iter().all(|p| (p.x - axis).abs() < SAME_PLACE_MM);
@@ -107,6 +92,84 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
         labels,
         ..whole.clone()
     })
+}
+
+/// What is sewn onto one side. It is not mirrored by itself: a pair of pockets is one on the half, one in the
+/// middle is cut in two by the fold like the piece, and anything else needs the whole pattern.
+fn patches_here(
+    patches: &[(String, Vec<Point>)],
+    axis: f64,
+    side: f64,
+) -> Option<Vec<(String, Vec<Point>)>> {
+    let image = |p: Point| Point::new(2.0 * axis - p.x, p.y);
+    let is_image_of = |line: &[Point], other: &[Point]| {
+        let near = |p: &Point| {
+            let mut points = other.iter();
+            points.any(|q| image(*p).distance(*q) < SAME_PLACE_MM / 2.0)
+        };
+        line.iter().all(near)
+    };
+    let (middle, others): (Vec<_>, Vec<_>) = patches
+        .iter()
+        .partition(|(_, line)| line.len() > 2 && is_image_of(line, line));
+    let mut out = Vec::new();
+    for (name, line) in &middle {
+        let half = half_of(&line[..line.len() - 1], axis, side)?;
+        out.push((name.clone(), half));
+    }
+    let is_here = |p: &Point| (p.x - axis) * side > -SAME_PLACE_MM;
+    let here = others.iter().filter(|(_, line)| line.iter().all(is_here));
+    for (name, line) in here {
+        let (other, _) = others.iter().find(|(_, o)| is_image_of(line, o))?;
+        out.push((format!("{name} / {other}"), line.clone()));
+    }
+    (2 * (out.len() - middle.len()) == others.len()).then_some(out)
+}
+
+/// A whole pattern of a panel that was drawn as a half. An edge across the fold is one edge, and has its
+/// letter and its name once.
+pub(crate) fn joined_at_fold(mut whole: CutPattern, panel: &Panel) -> CutPattern {
+    let Some(axis) = panel.fold_x_mm else {
+        return whole;
+    };
+    let image = |p: Point| Point::new(2.0 * axis - p.x, p.y);
+    let is_image = |a: Point, b: Point| a.distance(image(b)) < SAME_PLACE_MM / 2.0;
+    for (name, parts) in &panel.chains {
+        let [first, last] = &parts[..] else { continue };
+        let touches = |edge: &String| {
+            let edge = panel.edges.get(edge);
+            let ends = edge.into_iter().flat_map(|e| [&e.from, &e.to]);
+            let mut ends = ends.filter_map(|p| panel.points.get(p));
+            ends.any(|p| (p.x_mm - axis).abs() < SAME_PLACE_MM)
+        };
+        if !touches(first) || !touches(last) {
+            continue;
+        }
+        let place = |edge: &String| whole.edges.iter().position(|e| e.names[0] == *edge);
+        if let (Some(a), Some(b)) = (place(first), place(last)) {
+            name.clone_into(&mut whole.edges[a].names[0]);
+            whole.edges.remove(b);
+        }
+        let on = |label: &EdgeLabel, edge: &String| {
+            let shape = panel.edges.get(edge).and_then(|e| EdgeShape::new(panel, e));
+            shape.is_some_and(|s| {
+                let mut sides = s.points.windows(2);
+                sides.any(|w| {
+                    Line::new(w[0], w[1]).nearest(label.at, 1e-3).distance_sq < SAME_PLACE_MM
+                })
+            })
+        };
+        let twice = whole.labels.iter().position(|label| {
+            let mut others = whole.labels.iter();
+            on(label, last)
+                && others
+                    .any(|o| on(o, first) && o.texts == label.texts && is_image(o.at, label.at))
+        });
+        if let Some(i) = twice {
+            whole.labels.remove(i);
+        }
+    }
+    whole
 }
 
 /// The labels on one side, with the texts of both where they differ. `None` when the sides have other
