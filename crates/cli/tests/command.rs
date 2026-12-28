@@ -125,7 +125,11 @@ fn every_design_goes_through_every_command() {
             let fits = |f: &&PathBuf| f.extension().is_some_and(|e| e == ending);
             files.iter().filter(fits).cloned().collect::<Vec<_>>()
         };
-        if with("pdf").len() != listed.len() || with("dxf").is_empty() {
+        let (shop, home): (Vec<PathBuf>, Vec<PathBuf>) = with("pdf")
+            .into_iter()
+            .partition(|f| plain(f).ends_with("-print-shop.pdf"));
+        let is_whole = [&shop, &home, &with("svg")].map(Vec::len) == [listed.len(); 3];
+        if !is_whole || with("dxf").is_empty() {
             wrong.push(format!("export: {files:?} {}", text(&out.stderr)));
         }
         for file in with("dxf") {
@@ -133,7 +137,7 @@ fn every_design_goes_through_every_command() {
                 wrong.push(format!("{} has no outline", file.display()));
             }
         }
-        for file in with("pdf") {
+        for file in home {
             let pdf = Document::load(&file).expect("a PDF");
             let pages: Vec<u32> = pdf.get_pages().into_keys().collect();
             let words = pdf
@@ -203,6 +207,45 @@ fn everything_is_written_at_true_size() {
     );
 }
 
+/// The side of an A0 sheet is 841 mm, and 821 mm of it are printed.
+#[test]
+fn a_print_shop_gets_large_sheets() {
+    let sheets = |wide: u32, high: u32| {
+        let (folder, file) = written(&format!(
+            "f = material(\"f\", construction = \"woven\")\np = piece(\"p\", panel(\"p\", fabric = f, points = {{\"a\": (0 * mm, 0 * mm), \"b\": ({wide} * mm, 0 * mm), \"c\": (500 * mm, {high} * mm)}}, edges = {{\"low\": line(\"a\", \"b\"), \"right\": line(\"b\", \"c\"), \"left\": line(\"c\", \"a\")}}))\nfinish(edges(p), \"raw\")\nsteps([manual(\"Cut it out\")])\n"
+        ));
+        let out = seamwright(&["export", &file, "-o", plain(folder.path())]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let pdf = Document::load(folder.path().join("design-print-shop.pdf")).expect("a PDF");
+        let svg = std::fs::read_to_string(folder.path().join("design-print-shop.svg"));
+        let count = pdf.get_pages().len();
+        let page = pdf.get_pages()[&1];
+        let media = pdf.get_dictionary(page).and_then(|p| p.get(b"MediaBox"));
+        let media = media.and_then(|b| b.as_array()).expect("its size");
+        let side = |i: usize| f64::from(media[i].as_float().expect("a number")) / POINTS_PER_MM;
+        assert!((side(2) - 841.0).abs() < 0.1 && (side(3) - 1189.0).abs() < 0.1);
+        (count, paths(&pdf, 1), svg.expect("the drawing"))
+    };
+    let has = |all: &[(f64, f64)], wanted: (f64, f64)| {
+        let is_it = |p: &(f64, f64)| (p.0 - wanted.0).abs() < 0.1 && (p.1 - wanted.1).abs() < 0.1;
+        all.iter().any(is_it)
+    };
+    let (count, drawn, _) = sheets(700, 300);
+    assert!(
+        count == 1 && has(&drawn, (700.0, 300.0)) && has(&drawn, (100.0, 100.0)),
+        "{drawn:?}"
+    );
+    // Too wide for the sheet, so it lies on its side. With margins, the square is beside it.
+    let (count, drawn, svg) = sheets(1000, 300);
+    assert!(count == 1 && has(&drawn, (300.0, 1000.0)), "{drawn:?}");
+    assert!(
+        svg.contains("width=\"429mm\" height=\"1021mm\" viewBox=\"0 0 429 1021\""),
+        "{svg}"
+    );
+    // It fits neither way, and goes on over the next sheets.
+    assert!(sheets(1000, 1500).0 > 1);
+}
+
 /// 0 for a good design, 1 for one with errors, and 2 when the command could not work.
 #[test]
 fn the_exit_code_says_how_it_went() {
@@ -241,7 +284,8 @@ fn a_size_can_be_asked_for() {
     let to = plain(folder.path());
     let out = seamwright(&["export", plain(&skirt), "-o", to, "--size", "36,44"]);
     let said = text(&out.stdout);
-    assert_eq!(said.matches(".pdf\n").count(), 2, "{said}");
+    assert_eq!(said.matches("-print-shop.pdf\n").count(), 2, "{said}");
+    assert_eq!(said.matches(".pdf\n").count(), 4, "{said}");
     assert!(folder.path().join("skirt-36.pdf").exists());
     assert!(
         folder
@@ -268,8 +312,8 @@ fn a_size_keeps_its_files() {
     };
     let both = export(&["--size", "8,8+"]);
     let second = export(&["--size", "8+"]);
-    assert_eq!((both.len(), second.len()), (6, 3), "{both:?} {second:?}");
-    assert_eq!(both[3..], second[..]);
+    assert_eq!((both.len(), second.len()), (12, 6), "{both:?} {second:?}");
+    assert_eq!(both[6..], second[..]);
     assert!(
         export(&[])
             .iter()

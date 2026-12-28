@@ -105,7 +105,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Write a PDF with the patterns at true size and the steps to sew them, and a DXF for each part, for every size of a design without errors.",
+        description = "Write a PDF with the steps and the patterns at true size, the patterns on large sheets for a print shop as a PDF and an SVG, and a DXF for each part, for every size of a design without errors.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

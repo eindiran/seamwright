@@ -166,8 +166,8 @@ fn an_agent_mends_a_design_and_hands_it_over() {
     let (said, is_error) = client.told("export_design", &export);
     let files = said.lines().filter_map(|line| line.strip_prefix("wrote "));
     let files: Vec<&Path> = files.map(Path::new).collect();
-    // The PDF, and a base and a body.
-    assert_eq!((is_error, files.len()), (false, 3), "{said}");
+    // The PDF, two files for a print shop, and a base and a body.
+    assert_eq!((is_error, files.len()), (false, 5), "{said}");
     assert!(files.iter().all(|file| file.is_file()), "{said}");
 }
 

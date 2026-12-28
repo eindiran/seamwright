@@ -78,7 +78,7 @@ enum Command {
         #[arg(long, default_value_t = 1600, value_parser = clap::value_parser!(u16).range(100..=8000))]
         pixels: u16,
     },
-    /// Write a PDF with the patterns at true size, and a DXF for each part
+    /// Write a PDF with the patterns at true size, large sheets for a print shop, and a DXF for each part
     Export {
         #[command(flatten)]
         input: Input,

@@ -7,9 +7,9 @@ use anyhow::{Context, ensure};
 use seamwright_core::{Design, Diagnostic, Severity, check, parts, patterns};
 use seamwright_lang::{Run, compile};
 
-use crate::booklet::booklet;
+use crate::booklet::{booklet, for_shop};
 use crate::dxf::dxf;
-use crate::sheet::{Paper, Sheet};
+use crate::sheet::{Medium, Paper, Sheet};
 
 /// A design in one of its sizes, with what the checks found.
 pub struct Version {
@@ -99,7 +99,7 @@ impl Project {
             !design.pieces.is_empty(),
             "the design has no pieces to draw"
         );
-        let sheet = Sheet::new(design, &patterns(design), Paper::A4, true);
+        let sheet = Sheet::new(design, &patterns(design), Paper::A4, Medium::Screen);
         if is_svg {
             Ok(sheet.canvas.svg().into_bytes())
         } else {
@@ -107,7 +107,8 @@ impl Project {
         }
     }
 
-    /// Writes a PDF for each size, and beside it a folder with a DXF for each part. Returns what was written.
+    /// Writes for each size a PDF, the patterns for a print shop, and a folder with a DXF for each part.
+    /// Returns what was written.
     pub fn export(&self, folder: &Path, paper: Paper) -> anyhow::Result<Vec<String>> {
         ensure!(
             self.is_ok(),
@@ -122,6 +123,17 @@ impl Project {
             let (count, contents) = booklet(design, &title(design), paper)?;
             let pdf = write(pdf, &contents)?;
             files.push(format!("wrote {}\n  {count} pages", pdf.display()));
+            let shop = |ending: &str| folder.join(format!("{}-print-shop.{ending}", version.file));
+            if let Some((count, contents, svg)) = for_shop(design, &title(design))? {
+                let pdf = write(shop("pdf"), &contents)?;
+                let sheets = if count == 1 { "sheet" } else { "sheets" };
+                files.push(format!(
+                    "wrote {}\n  {count} {sheets} of 841 x 1189 mm (A0)",
+                    pdf.display()
+                ));
+                let svg = write(shop("svg"), svg.as_bytes())?;
+                files.push(format!("wrote {}", svg.display()));
+            }
             let own = folder.join(format!("{}-dxf", version.file));
             forget_parts(&own)?;
             let mut taken = BTreeSet::new();
