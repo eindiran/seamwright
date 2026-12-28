@@ -1,11 +1,14 @@
 //! What the command and the MCP server both do with a design file.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail, ensure};
 use clap::ValueEnum;
+use kurbo::Point;
 use rmcp::schemars::JsonSchema;
+use seamwright_kernel::cut_parts;
 use seamwright_lang::{Evaluated, evaluate_fully, evaluate_sizes};
 use seamwright_model::{Design, Machine};
 use serde::Deserialize;
@@ -13,9 +16,12 @@ use serde::Deserialize;
 use crate::film::{FINISHED, MOVIE, VIEWS};
 use crate::outlines::Outlines;
 use crate::{
-    Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, load_machine, pdf, picture, png,
+    Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, dxf, load_machine, pdf, picture, png,
     sheet, svg,
 };
+
+/// What a file says it was written by.
+const PROGRAM: &str = concat!("seamwright;", env!("CARGO_PKG_VERSION"));
 
 /// What a design file prints is for its author to read, so a long text is cut to this.
 const MOST_LINES: usize = 50;
@@ -81,6 +87,19 @@ pub enum PaperSize {
     #[default]
     A4,
     Letter,
+}
+
+/// Which DXF files an export writes besides the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+pub enum DxfFiles {
+    /// A file for each shape to cut, with nothing in it but its outline, for a cutting service, and
+    /// parts.csv with the fabric and the count of each
+    Parts,
+    /// One file with all pieces and sizes in layers, for a garment CAD program. The layers follow ASTM
+    /// D6673, and the file was not checked against that standard
+    Garment,
 }
 
 impl PaperSize {
@@ -251,13 +270,14 @@ impl Checked {
         &self,
         style: &str,
         paper: PaperSize,
+        dxf: Option<DxfFiles>,
         output: &Path,
     ) -> anyhow::Result<Option<Made<Vec<PathBuf>>>> {
         let Some(range) = self.right() else {
             return Ok(None);
         };
         let nests = range.nests()?;
-        let (look, notes) = load_look(style, &nests, &[&range.base().design])?;
+        let (look, mut notes) = load_look(style, &nests, &[&range.base().design])?;
         std::fs::create_dir_all(output).with_context(|| format!("making {}", output.display()))?;
         let mut stem = file_stem(&range.base().design.name);
         if self.has_some_sizes {
@@ -276,7 +296,19 @@ impl Checked {
         )?;
         let numbers = output.join(format!("{stem}.json"));
         write(&numbers, &serde_json::to_vec(&Outlines::new(range))?)?;
-        let result = vec![drawing, print, numbers];
+        let mut result = vec![drawing, print, numbers];
+        match dxf {
+            Some(DxfFiles::Parts) => {
+                result.extend(write_parts(range, &output.join(format!("{stem}-parts")))?);
+                notes.extend(shrinking(&range.base().design));
+            }
+            Some(DxfFiles::Garment) => {
+                let file = output.join(format!("{stem}-garment.dxf"));
+                write(&file, dxf::garment(range, PROGRAM).as_bytes())?;
+                result.push(file);
+            }
+            None => {}
+        }
         Ok(Some(Made { result, notes }))
     }
 
@@ -349,6 +381,80 @@ fn file_stem(name: &str) -> String {
     } else {
         stem
     }
+}
+
+/// Writes the outline of each shape to cut, and a list of them. Returns the files, the list first.
+fn write_parts(range: &SizeRange, folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let index = folder.join("parts.csv");
+    // The parts of an earlier export are not to be cut by mistake.
+    for old in std::fs::read_to_string(&index).unwrap_or_default().lines() {
+        if let Some((name, _)) = old.strip_prefix('"').and_then(|row| row.split_once('"')) {
+            let old = Path::new(name);
+            let mut parts = old.components();
+            let is_inside = parts.all(|c| matches!(c, Component::Normal(_)));
+            let is_own = is_inside && old.extension().is_some_and(|e| e == "dxf");
+            if is_own {
+                let _ = std::fs::remove_file(folder.join(name)); // It may be gone already.
+            }
+        }
+    }
+    let mut list = "file,size,fabric,count,width_mm,height_mm,pieces\n".to_owned();
+    let mut files = Vec::new();
+    let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+    for sized in &range.sizes {
+        let size = sized.size.as_ref().map(|(name, _)| name.as_str());
+        let mut names = BTreeSet::new();
+        for part in cut_parts(&sized.design) {
+            let stem = format!(
+                "{}-{}-cut-{}",
+                file_stem(&part.name),
+                file_stem(&part.material),
+                part.count
+            );
+            let mut name = format!("{stem}.dxf");
+            while !names.insert(name.clone()) {
+                name = format!("{stem}-{}.dxf", names.len());
+            }
+            if let Some(size) = size.filter(|_| range.sizes.len() > 1) {
+                name = format!("{}/{name}", file_stem(size));
+            }
+            let file = folder.join(&name);
+            write(&file, dxf::part(&part).as_bytes())?;
+            files.push(file);
+            let reach = |of: fn(&Point) -> f64| part.outline.iter().map(of).fold(0.0, f64::max);
+            let row = [
+                quoted(&name),
+                quoted(size.unwrap_or_default()),
+                quoted(&part.material),
+                part.count.to_string(),
+                format!("{:.1}", reach(|p| p.x)),
+                format!("{:.1}", reach(|p| p.y)),
+                quoted(&part.pieces.join(" ")),
+            ];
+            list.push_str(&row.join(","));
+            list.push('\n');
+        }
+    }
+    write(&index, list.as_bytes())?;
+    files.insert(0, index);
+    Ok(files)
+}
+
+/// The outlines are for fabric that was washed, and a cutting service does not wash it.
+fn shrinking(design: &Design) -> Vec<String> {
+    let used: BTreeSet<String> = cut_parts(design).into_iter().map(|p| p.material).collect();
+    let note = |name: String| {
+        let shrinkage = design.materials.get(&name)?.shrinkage.as_ref()?.value;
+        let percent = |v: f64| (100.0 * v).round();
+        (shrinkage.warp.max(shrinkage.weft) >= 0.005).then(|| {
+            format!(
+                "the parts are for washed fabric, and {name} shrinks by {} percent along and {} percent across. What is cut from fabric that was not washed gets smaller in the first wash",
+                percent(shrinkage.warp),
+                percent(shrinkage.weft)
+            )
+        })
+    };
+    used.into_iter().filter_map(note).collect()
 }
 
 /// Writes a file, and makes its folder when it does not exist.

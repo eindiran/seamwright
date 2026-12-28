@@ -25,7 +25,10 @@ mod toy;
 mod trims;
 
 pub use check::check;
-pub use cut::{CutPattern, EdgeLabel, EdgePlace, LabelKind, Notch, cut_patterns, seam_letters};
+pub use cut::{
+    CutPart, CutPattern, EdgeLabel, EdgePlace, LabelKind, Notch, cut_parts, cut_patterns,
+    seam_letters, whole_patterns,
+};
 pub use draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfold};
 pub use grade::check_sizes;
 pub use handle::obstacles;

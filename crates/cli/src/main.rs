@@ -7,8 +7,9 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use seamwright::{
-    Answer, Brief, Checked, Film, Job, Lists, Made, Page, PaperSize, Shop, Sizes, blocks, built_in,
-    built_in_machine, built_in_machine_names, built_in_names, examples, guide, serve, write,
+    Answer, Brief, Checked, DxfFiles, Film, Job, Lists, Made, Page, PaperSize, Shop, Sizes, blocks,
+    built_in, built_in_machine, built_in_machine_names, built_in_names, examples, guide, serve,
+    write,
 };
 
 /// Sewing CAD for agents. Exit code 0 is success, 1 is a design with errors, and 2 is any other
@@ -126,6 +127,9 @@ enum Command {
         output: PathBuf,
         #[arg(long, value_enum, default_value_t = PaperSize::A4)]
         paper: PaperSize,
+        /// Also write DXF files, in millimeters at true size
+        #[arg(long, value_enum)]
+        dxf: Option<DxfFiles>,
     },
     /// Add up what several designs need: one shopping list, and one cutting layout for all of them
     Shop {
@@ -267,9 +271,11 @@ fn run(command: Command) -> anyhow::Result<bool> {
             style,
             output,
             paper,
+            dxf,
         } => {
             let checked = input.check(None)?;
-            let Some(Made { result, notes }) = checked.export(&style.style, paper, &output)? else {
+            let made = checked.export(&style.style, paper, dxf, &output)?;
+            let Some(Made { result, notes }) = made else {
                 eprintln!("nothing was exported, because the design has errors");
                 return Ok(false);
             };

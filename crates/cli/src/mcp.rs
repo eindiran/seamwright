@@ -26,9 +26,9 @@ use tokio::sync::Mutex;
 
 use crate::job::write;
 use crate::{
-    Answer, Brief, Checked, Film, Job, Lists, Made, Memory, Page, PaperSize, Progress, Shop, Sizes,
-    Watch, blocks, built_in, built_in_machine, built_in_machine_names, built_in_names, examples,
-    guide,
+    Answer, Brief, Checked, DxfFiles, Film, Job, Lists, Made, Memory, Page, PaperSize, Progress,
+    Shop, Sizes, Watch, blocks, built_in, built_in_machine, built_in_machine_names, built_in_names,
+    examples, guide,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -154,6 +154,9 @@ design_request!(ExportRequest {
     /// The paper of the PDF.
     #[serde(default)]
     paper: PaperSize,
+    /// Also write DXF files, in millimeters at true size: parts for a cutting service, garment for a
+    /// garment CAD program.
+    dxf: Option<DxfFiles>,
     /// Also write a picture of the patterns, as a PNG.
     #[serde(default)]
     picture: bool,
@@ -453,7 +456,12 @@ impl Server {
             absolute(&request.output_dir)?;
             known_or_absolute(&request.style, &built_in_names())?;
             let checked = request.check(&memory)?;
-            let made = checked.export(&request.style, request.paper, &request.output_dir)?;
+            let made = checked.export(
+                &request.style,
+                request.paper,
+                request.dxf,
+                &request.output_dir,
+            )?;
             let Some(Made { result, notes }) = made else {
                 return Ok(has_errors(&checked, &request.file));
             };
