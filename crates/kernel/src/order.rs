@@ -288,8 +288,8 @@ impl<'a> Work<'a> {
                 Vec::new()
             }
             Operation::Turn { through } => self.turn(through),
-            Operation::Stack { pieces } => {
-                let found = stack::check(self, self.design, pieces);
+            Operation::Stack { pieces, bare_for } => {
+                let found = stack::check(self, self.design, pieces, bare_for.is_some());
                 self.layered
                     .push(pieces.iter().map(String::as_str).collect());
                 self.tie(pieces.iter().map(String::as_str));

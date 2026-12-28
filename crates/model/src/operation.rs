@@ -95,6 +95,9 @@ pub enum Operation {
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {
         pieces: Vec<String>,
+        /// What stays without batting, such as a flap, where the batting is smaller than the work.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bare_for: Option<String>,
     },
     /// Put finished work into other work, such as a lining into its shell.
     Insert {

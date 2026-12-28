@@ -304,7 +304,7 @@ impl Design {
                 .piece_error(piece)
                 .or_else(|| self.piece_error(onto))
                 .or_else(|| self.edge_errors(edges)),
-            Operation::Stack { pieces } => pieces.iter().find_map(|p| self.piece_error(p)),
+            Operation::Stack { pieces, .. } => pieces.iter().find_map(|p| self.piece_error(p)),
             Operation::Insert { piece, into } => {
                 self.piece_error(piece).or_else(|| self.piece_error(into))
             }

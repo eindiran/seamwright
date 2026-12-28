@@ -193,11 +193,12 @@ steps([
 ```
 
 `stack()` lists the lowest layer first. Batting that no seam holds has the finished size, and goes
-against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`. `at` is
-where (0, 0) of the patch's panel lies on the other panel as it is drawn, or the name of a mark there. A
-seam comes after the seams that it crosses. A limb, collar, or flap between two other layers is not
-turned with them: `turn()` it before that seam. Everything has to end as one thing. `design("cover",
-make = 2)` is for two of it, and `seamwright shop a.star b.star` adds up what several products need.
+against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`. Where
+it is smaller on purpose, `bare_for = "the flap"` says what stays free. `at` is where (0, 0) of the
+patch's panel lies on the other panel as it is drawn, or the name of a mark there. A seam comes after the
+seams that it crosses. A limb, collar, or flap between two other layers is not turned with them:
+`turn()` it before that seam. Everything has to end as one thing. `design("cover", make = 2)` is for two
+of it, and `seamwright shop a.star b.star` adds up what several products need.
 
 ## Requirements
 

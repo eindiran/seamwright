@@ -233,7 +233,7 @@ impl<'a> Handling<'a, '_> {
 
     /// Layers that are quilted together. Basting by hand goes through anything.
     fn quilt(&self, operation: &'a Operation, note: Option<&str>) -> Option<Found> {
-        let Operation::Stack { pieces } = operation else {
+        let Operation::Stack { pieces, .. } = operation else {
             return None;
         };
         if !note?.to_lowercase().contains("quilt") {
@@ -1246,9 +1246,9 @@ impl<'a> Handling<'a, '_> {
     /// Quilted or basted to other layers, so that nothing is between them.
     fn is_stacked(&self, piece: &str) -> bool {
         let steps = self.design.steps.iter().map(|s| &s.operation);
-        steps
-            .into_iter()
-            .any(|o| matches!(o, Operation::Stack { pieces } if pieces.iter().any(|p| p == piece)))
+        steps.into_iter().any(
+            |o| matches!(o, Operation::Stack { pieces, .. } if pieces.iter().any(|p| p == piece)),
+        )
     }
 
     /// The seam among these that is sewn after the others.

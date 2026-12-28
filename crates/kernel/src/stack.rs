@@ -86,7 +86,7 @@ pub fn stack_layers(design: &Design, step: usize) -> Vec<StackLayer<'_>> {
         _ => None,
     });
     match design.steps.get(step).map(|s| &s.operation) {
-        Some(Operation::Stack { pieces }) => {
+        Some(Operation::Stack { pieces, .. }) => {
             let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
             layers(design, &pieces, &sewn.collect())
         }
@@ -212,8 +212,52 @@ fn place(design: &Design, piece: &str, onto: &str) -> Vec2 {
     }
 }
 
-/// What is wrong with a stack at this point of the work.
-pub(crate) fn check(work: &Work, design: &Design, pieces: &[String]) -> Vec<Diagnostic> {
+/// How far the loose layers of a stack stay behind the piece that they lie on, on its left, right,
+/// lower, and upper side as it is drawn.
+#[must_use]
+pub fn left_bare<'a>(design: &Design, stack: &[StackLayer<'a>]) -> Vec<(&'a str, [f64; 4])> {
+    let mut covered: Vec<(&str, Rect)> = Vec::new();
+    for layer in stack {
+        let Some((host, at)) = layer.on else { continue };
+        let Some(own) = bounds(design, layer.piece).map(|r| r + at) else {
+            continue;
+        };
+        match covered.iter_mut().find(|(piece, _)| *piece == host) {
+            Some((_, all)) => *all = all.union(own),
+            None => covered.push((host, own)),
+        }
+    }
+    let gaps = covered.into_iter().filter_map(|(host, own)| {
+        let all = bounds(design, host)?;
+        let sides = [
+            own.x0 - all.x0,
+            all.x1 - own.x1,
+            own.y0 - all.y0,
+            all.y1 - own.y1,
+        ];
+        Some((host, sides.map(|gap| gap.max(0.0))))
+    });
+    gaps.collect()
+}
+
+/// The sides from [`left_bare`] in words, for those where more is bare than nobody would notice.
+#[must_use]
+pub fn bare_sides(gaps: [f64; 4]) -> Vec<(&'static str, f64)> {
+    /// Batting is often cut a little smaller, so that it does not bulge in the corners.
+    const SHORT_MM: f64 = 12.0;
+    let names = ["left", "right", "bottom", "top"];
+    let sides = names.into_iter().zip(gaps);
+    sides.filter(|(_, gap)| *gap > SHORT_MM).collect()
+}
+
+/// What is wrong with a stack at this point of the work. `is_bare` is for batting that is smaller than
+/// the work on purpose.
+pub(crate) fn check(
+    work: &Work,
+    design: &Design,
+    pieces: &[String],
+    is_bare: bool,
+) -> Vec<Diagnostic> {
     let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
     let layers = layers(design, &pieces, &work.sewn);
     let mut found = Vec::new();
@@ -248,7 +292,36 @@ pub(crate) fn check(work: &Work, design: &Design, pieces: &[String]) -> Vec<Diag
         }
         found.extend(size(work, design, layer.piece, host));
     }
+    if found.is_empty() && !is_bare {
+        found.extend(too_short(work, design, &layers));
+    }
     found
+}
+
+/// Batting that does not reach the edges of the work.
+fn too_short(work: &Work, design: &Design, layers: &[StackLayer]) -> Vec<Diagnostic> {
+    let is_alone = |host: &&str| work.beside(host).len() < 2;
+    let gaps = left_bare(design, layers).into_iter();
+    let gaps = gaps.filter(|(host, _)| is_alone(host));
+    let told = gaps.filter_map(|(host, gaps)| {
+        let sides = bare_sides(gaps);
+        let names = sides.iter().map(|(side, mm)| format!("{mm:.0} mm at the {side}"));
+        let names: Vec<String> = names.collect();
+        let laid = layers.iter().filter(|l| l.on.is_some_and(|(h, _)| h == host));
+        let laid: Vec<String> = laid.map(|l| format!("\"{}\"", l.piece)).collect();
+        let verb = if laid.len() == 1 { "leaves" } else { "leave" };
+        (!sides.is_empty()).then(|| {
+            let message = format!(
+                "{} {verb} {} of \"{host}\" bare",
+                laid.join(" and "),
+                names.join(" and ")
+            );
+            Diagnostic::warning(Code::Stacking, message).with_help(
+                "make the batting as large as the finished work. Where a part stays without it, say which: stack([...], bare_for = \"the flap\")",
+            )
+        })
+    });
+    told.collect()
 }
 
 /// A loose layer that is larger than what it lies on, or that covers hardly any of it.
@@ -275,7 +348,7 @@ fn size(work: &Work, design: &Design, piece: &str, host: &str) -> Option<Diagnos
     let is_over = if beside.len() > 1 {
         area(piece) > whole * (1.0 + SMALL) + room * (wide + high)
     } else {
-        !fits(wide, high) && !fits(high, wide)
+        !fits(wide, high)
     };
     if is_over {
         let message = format!(
@@ -283,7 +356,11 @@ fn size(work: &Work, design: &Design, piece: &str, host: &str) -> Option<Diagnos
             sizes(own),
             sizes(below)
         );
-        let help = "make both alike. A layer that no seam holds is cut to the finished size, or is made a layer of the seam";
+        let help = if beside.len() < 2 && fits(high, wide) {
+            "turn the panel by 90 degrees: a layer lies as its panel is drawn"
+        } else {
+            "make both alike. A layer that no seam holds is cut to the finished size, or is made a layer of the seam"
+        };
         return Some(Diagnostic::warning(Code::Stacking, message).with_help(help));
     }
     let share = area(piece) / whole.max(1e-9);

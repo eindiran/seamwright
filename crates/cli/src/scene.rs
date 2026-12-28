@@ -87,7 +87,7 @@ fn is_filling(design: &Design, piece: &str) -> bool {
         return false;
     }
     let is_laid_in = design.steps.iter().any(|step| match &step.operation {
-        Operation::Stack { pieces } => pieces.iter().any(|p| p == piece),
+        Operation::Stack { pieces, .. } => pieces.iter().any(|p| p == piece),
         Operation::Fuse { piece: fused, .. } => fused == piece,
         _ => false,
     });

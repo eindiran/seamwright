@@ -625,8 +625,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     }
 
     /// Lays pieces on each other, the first at the bottom, and bastes or quilts them together.
+    /// `bare_for` names what batting that is smaller than the work leaves free on purpose.
     fn stack<'v>(
         pieces: UnpackListOrTuple<Value<'v>>,
+        #[starlark(require = named)] bare_for: Option<String>,
         #[starlark(require = named)] note: Option<String>,
     ) -> anyhow::Result<ItemValue> {
         let names = pieces.items.into_iter().map(piece_name);
@@ -634,7 +636,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         if pieces.len() < 2 {
             bail!("stack() needs at least two pieces");
         }
-        Ok(ItemValue::step(Operation::Stack { pieces }, note))
+        Ok(ItemValue::step(Operation::Stack { pieces, bare_for }, note))
     }
 
     /// Puts finished work into other work, by one piece of each: a lining into its shell, or a

@@ -798,6 +798,22 @@ steps([stack([pad, top]), sew("around"), turn(through = "around"), close("around
     assert_eq!(found(&larger), [Code::Stacking]);
     let tiny = mat.replace("40 * cm", "4 * cm");
     assert_eq!(found(&tiny), [Code::Stacking]);
+    // Batting is cut to the size of the work, or the step says what stays without it.
+    let short = mat.replacen("(40 * cm", "(34 * cm", 2);
+    assert_eq!(found(&short), [Code::Stacking]);
+    let on_purpose = short.replace(
+        "stack([pad, top])",
+        "stack([pad, top], bare_for = \"the flap\")",
+    );
+    assert_eq!(found(&on_purpose), []);
+    let slightly = mat.replacen("(40 * cm", "(39 * cm", 2);
+    assert_eq!(found(&slightly), []);
+    let wide = mat.replacen("(40 * cm", "(50 * cm", 2);
+    let turned = wide.replace(
+        "(40 * cm, 40 * cm), \"d\": (0 * mm, 40 * cm)",
+        "(40 * cm, 50 * cm), \"d\": (0 * mm, 50 * cm)",
+    );
+    assert_eq!(found(&turned), [Code::Stacking]);
     // The other way is to catch it in the seam, between the two halves of the pair or under them.
     let caught = mat.replace("finish(around(pad), \"raw\", allowance = 0 * mm)\n", "");
     let caught = caught.replace("stack([pad, top]), ", "");
