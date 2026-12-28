@@ -1,13 +1,14 @@
 //! The PDF: how to print it, what to cut, how to sew it, and the patterns over as many pages as they take.
 
 use seamwright_core::{
-    Design, EdgeShape, Operation, Point, Vec2, cut_list, instructions, patterns, worked_lines,
+    Design, EdgeShape, Operation, Pattern, Point, Vec2, cut_list, instructions, patterns,
+    worked_lines,
 };
 
 use crate::canvas::{
     Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, pdf, shortened, text_width, wrapped,
 };
-use crate::sheet::{MARGIN, OVERLAP, Paper, Sheet, colors};
+use crate::sheet::{MARGIN, Medium, OVERLAP, Paper, SQUARE, Sheet, colors, square_at};
 
 const THIN: Line = Line {
     color: GRAY,
@@ -24,12 +25,40 @@ const LEADING: f64 = 4.8;
 /// The width of the drawing beside a step.
 const PICTURE: f64 = 56.0;
 
+/// The patterns that are not cut in an easier way.
+fn printed(design: &Design) -> Vec<Pattern> {
+    let mut all = patterns(design);
+    all.retain(|p| p.instead.is_none() && !p.is_strip);
+    all
+}
+
+/// The patterns for a print shop: a PDF of large sheets, how many there are, and all of them as one SVG.
+/// `None` when there is nothing to print.
+pub fn for_shop(design: &Design, title: &str) -> anyhow::Result<Option<(usize, Vec<u8>, String)>> {
+    let printed = printed(design);
+    if printed.is_empty() {
+        return Ok(None);
+    }
+    let sheet = Sheet::new(design, &printed, Paper::A0, Medium::Shop);
+    let sheets = sheet.pages().into_iter();
+    let sheets = sheets.map(|(name, corner)| tile(&sheet, &format!("sheet {name}"), corner, title));
+    let sheets: Vec<Canvas> = sheets.collect();
+    let size = Vec2::new(sheet.canvas.width, sheet.canvas.height).ceil();
+    let mut whole = Canvas::new(size.x + 2.0 * MARGIN, size.y + 2.0 * MARGIN);
+    let corner = Point::new(MARGIN, MARGIN);
+    whole.place(&sheet.canvas, Point::ZERO, size, corner, 1.0);
+    footer(&mut whole, title);
+    Ok(Some((sheets.len(), pdf(&sheets)?, whole.svg())))
+}
+
 /// The PDF, and how many pages it has.
 pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<(usize, Vec<u8>)> {
-    let mut printed = patterns(design);
-    printed.retain(|p| p.instead.is_none());
+    let printed = printed(design);
     let mut pages = Pages::new(title, paper);
-    front(&mut pages, &Sheet::new(design, &printed, paper, true));
+    front(
+        &mut pages,
+        &Sheet::new(design, &printed, paper, Medium::Screen),
+    );
     if !design.assumptions.is_empty() {
         pages.heading("Assumed");
         for text in &design.assumptions {
@@ -47,7 +76,7 @@ pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<(us
     }
     let mut all = pages.done;
     all.push(pages.page);
-    let sheet = Sheet::new(design, &printed, paper, false);
+    let sheet = Sheet::new(design, &printed, paper, Medium::Pages);
     for (name, corner) in sheet.pages() {
         all.push(tile(&sheet, &name, corner, title));
     }
@@ -132,7 +161,6 @@ impl<'a> Pages<'a> {
 
 /// How to print and join the pages, with all patterns at a small scale.
 fn front(pages: &mut Pages, sheet: &Sheet) {
-    const SQUARE: f64 = 100.0;
     pages.need(0.0);
     let mut top = 2.0 * MARGIN;
     for line in wrapped(pages.title, 8.0, pages.paper.area().x) {
@@ -141,18 +169,7 @@ fn front(pages: &mut Pages, sheet: &Sheet) {
         top += 10.0;
     }
     top += 5.0;
-    let corners = [(0.0, 0.0), (SQUARE, 0.0), (SQUARE, SQUARE), (0.0, SQUARE)];
-    let square = corners.map(|(x, y)| Point::new(MARGIN + x, top + y));
-    let line = Line {
-        color: INK,
-        width: 0.4,
-        dash: "",
-    };
-    pages.page.line(&square, true, line);
-    let middle = square[0] + Vec2::new(SQUARE, SQUARE) / 2.0;
-    pages
-        .page
-        .title("100 x 100 mm", middle, 5.0, Anchor::Middle);
+    square_at(&mut pages.page, Point::new(MARGIN, top));
     let beside = MARGIN + SQUARE + 8.0;
     let notes = [
         "Print at 100 percent, and measure this square.",

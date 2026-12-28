@@ -51,6 +51,11 @@ impl Paper {
         width: 215.9,
         height: 279.4,
     };
+    /// What print shops take. It fits on a roll that is 36 inches wide, and on a sheet of 36 x 48 inches.
+    pub const A0: Self = Self {
+        width: 841.0,
+        height: 1189.0,
+    };
 
     /// What is printed on a page.
     pub fn area(self) -> Vec2 {
@@ -63,38 +68,82 @@ impl Paper {
     }
 }
 
+/// What a sheet is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    /// It has the colors of the fabrics, and text that is still legible when all of it is shown at once.
+    Screen,
+    /// It is printed at home, on pages that are taped together.
+    Pages,
+    /// It is printed by a shop. A piece that is too wide lies on its side, and there is a square to measure.
+    Shop,
+}
+
+/// The side of the square that shows whether a printer kept the scale.
+pub const SQUARE: f64 = 100.0;
+
+/// A pattern on a sheet, or the square to measure.
+struct Item<'a> {
+    pattern: Option<&'a Pattern>,
+    size: Vec2,
+    is_on_side: bool,
+}
+
 pub struct Sheet {
     pub canvas: Canvas,
     pub paper: Paper,
 }
 
 impl Sheet {
-    /// A sheet for a screen has the colors of the fabrics, and text that is still legible when all of it is
-    /// shown at once.
-    pub fn new(design: &Design, all: &[Pattern], paper: Paper, is_for_screen: bool) -> Self {
+    pub fn new(design: &Design, all: &[Pattern], paper: Paper, medium: Medium) -> Self {
         /// The name of a small piece is wider than the piece.
         const NARROWEST: f64 = 80.0;
-        let shapes = all.iter().filter(|p| !p.is_strip);
-        let mut drawn: Vec<(&Pattern, Vec2)> =
-            shapes.map(|p| (p, Vec2::from(p.size_mm()))).collect();
-        drawn.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
-        let widest = drawn.iter().map(|(_, size)| size.x).fold(0.0, f64::max);
-        let sizes: Vec<Vec2> = drawn.iter().map(|(_, size)| *size).collect();
+        let area = paper.area();
+        let item = |pattern| {
+            let size = Vec2::from(Pattern::size_mm(pattern));
+            let is_on_side = medium == Medium::Shop && size.x > area.x && size.y <= area.x;
+            Item {
+                pattern: Some(pattern),
+                size: if is_on_side {
+                    Vec2::new(size.y, size.x)
+                } else {
+                    size
+                },
+                is_on_side,
+            }
+        };
+        let square = (medium == Medium::Shop).then_some(Item {
+            pattern: None,
+            size: Vec2::new(SQUARE, SQUARE),
+            is_on_side: false,
+        });
+        let shapes = all.iter().filter(|p| !p.is_strip).map(item);
+        let mut drawn: Vec<Item> = shapes.chain(square).collect();
+        drawn.sort_by(|a, b| b.size.y.total_cmp(&a.size.y));
+        let widest = drawn.iter().map(|item| item.size.x).fold(0.0, f64::max);
+        let sizes: Vec<Vec2> = drawn.iter().map(|item| item.size).collect();
         let fewest = (widest / paper.step().x).ceil().max(1.0);
-        let layouts = (0..8).map(|more| lay_out(&sizes, paper, fewest + f64::from(more)));
+        // A roll is as long as it has to be, and no wider than one sheet.
+        let most = if medium == Medium::Shop { 1 } else { 8 };
+        let layouts = (0..most).map(|more| lay_out(&sizes, paper, fewest + f64::from(more)));
         let layout = layouts.min_by(|a, b| a.cost(paper).total_cmp(&b.cost(paper)));
-        let layout = layout.expect("there are eight");
+        let layout = layout.expect("there is one");
         let colors = colors(design);
         let mut canvas = Canvas::new(layout.width.max(NARROWEST), layout.height);
         let longest = layout.width.max(layout.height);
-        let zoom = if is_for_screen {
+        let zoom = if medium == Medium::Screen {
             (longest / 400.0).max(1.0)
         } else {
             1.0
         };
-        for ((pattern, _), corner) in drawn.iter().zip(&layout.corners) {
-            let fill = is_for_screen.then(|| colors[pattern.cuts[0].material.as_str()].as_str());
-            draw(&mut canvas, pattern, *corner, fill, zoom);
+        for (item, corner) in drawn.iter().zip(&layout.corners) {
+            let Some(pattern) = item.pattern else {
+                square_at(&mut canvas, *corner);
+                continue;
+            };
+            let color = &colors[pattern.cuts[0].material.as_str()];
+            let fill = (medium == Medium::Screen).then_some(color.as_str());
+            draw(&mut canvas, pattern, *corner, item.is_on_side, fill, zoom);
         }
         Self { canvas, paper }
     }
@@ -152,11 +201,11 @@ fn lay_out(sizes: &[Vec2], paper: Paper, columns: f64) -> Layout {
     let (step, area) = (paper.step(), paper.area());
     let on_page = |at: f64, length: f64, step: f64, area: f64| {
         let page = (at / step).floor();
-        if length <= area && at + length > page * step + area {
-            (page + 1.0) * step
-        } else {
-            at
+        if length > area || at + length <= page * step + area {
+            return at;
         }
+        // Where there is room, clear of the strip that the page before has as well.
+        (page + 1.0) * step + (area - length).min(OVERLAP + 1.0)
     };
     let width = columns * step.x + OVERLAP;
     let (mut x, mut y, mut high, mut used) = (0.0, 0.0, 0.0_f64, 0.0_f64);
@@ -197,12 +246,40 @@ pub fn colors(design: &Design) -> BTreeMap<&str, String> {
         .collect()
 }
 
-/// `zoom` enlarges the text.
-fn draw(canvas: &mut Canvas, pattern: &Pattern, corner: Point, fill: Option<&str>, zoom: f64) {
+/// Draws the square that shows whether a printer kept the scale.
+pub fn square_at(canvas: &mut Canvas, corner: Point) {
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    let square = corners.map(|(x, y)| corner + SQUARE * Vec2::new(x, y));
+    canvas.line(&square, true, CUT);
+    let middle = corner + Vec2::new(SQUARE, SQUARE) / 2.0;
+    canvas.title("100 x 100 mm", middle, 5.0, Anchor::Middle);
+}
+
+/// `zoom` enlarges the text, which is upright also on a pattern that lies on its side.
+fn draw(
+    canvas: &mut Canvas,
+    pattern: &Pattern,
+    corner: Point,
+    is_on_side: bool,
+    fill: Option<&str>,
+    zoom: f64,
+) {
     let small = 2.6 * zoom;
     let (low, high) = corners(&pattern.cut_line);
-    let (left, top) = (low.x, high.y);
-    let place = |p: &Point| Point::new(corner.x + p.x - left, corner.y + top - p.y);
+    let turned = |v: Vec2| {
+        if is_on_side {
+            Vec2::new(v.y, v.x)
+        } else {
+            Vec2::new(v.x, -v.y)
+        }
+    };
+    // The corner of the pattern that comes to the upper left.
+    let first = if is_on_side {
+        low
+    } else {
+        Point::new(low.x, high.y)
+    };
+    let place = |p: &Point| corner + turned(*p - first);
     let placed = |line: &[Point]| line.iter().map(place).collect::<Vec<Point>>();
     let sewing = placed(&pattern.sewing_line);
     if let Some(fill) = fill {
@@ -219,7 +296,7 @@ fn draw(canvas: &mut Canvas, pattern: &Pattern, corner: Point, fill: Option<&str
     for notch in &pattern.notches {
         canvas.line(&[place(&notch.outer), place(&notch.inner)], false, CUT);
     }
-    let inward = |label: &Label| Vec2::new(label.inward.x, -label.inward.y);
+    let inward = |label: &Label| turned(label.inward);
     // A circle stays at its edge, and the texts keep clear of it.
     let is_circle = |label: &&Label| label.is_letter() && label.text.len() <= 3;
     let mut texts = Texts {
@@ -260,7 +337,8 @@ fn draw(canvas: &mut Canvas, pattern: &Pattern, corner: Point, fill: Option<&str
         let side = |ends: &[Point]| PathSeg::Line(kurbo::Line::new(ends[0], ends[1]));
         line.windows(2).map(side).collect::<Vec<_>>()
     };
-    name(texts, pattern, &sewing, marks.flat_map(sides), zoom);
+    let grain = turned(Vec2::new(0.0, -1.0));
+    name(texts, pattern, &sewing, marks.flat_map(sides), grain, zoom);
 }
 
 /// The texts on a pattern, which keep clear of each other.
@@ -301,6 +379,7 @@ fn name(
     pattern: &Pattern,
     sewing: &[Point],
     marks: impl Iterator<Item = PathSeg>,
+    grain: Vec2,
     zoom: f64,
 ) {
     /// Of the pieces of one fabric.
@@ -389,18 +468,19 @@ fn name(
     }
     // The grain, below the text or above it.
     let (long, wing) = ((2.0 * clear).clamp(6.0, 40.0), 1.2 * zoom);
-    let below = first + rows * size * 1.4 + 2.0;
-    let above = first - size - 2.0 - long;
-    let has_room = |from: &f64| {
-        room(Point::new(at.x, *from)) > wing && room(Point::new(at.x, from + long)) > wing
-    };
-    let Some(start) = [below, above].into_iter().find(has_room) else {
+    let half = grain * long / 2.0;
+    let aside = half.y.abs() + 2.0;
+    let below = first + rows * size * 1.4 + aside;
+    let above = first - size - aside;
+    let has_room = |middle: &Point| room(*middle - half).min(room(*middle + half)) > wing;
+    let mut places = [below, above].map(|y| Point::new(at.x, y)).into_iter();
+    let Some(middle) = places.find(has_room) else {
         return;
     };
-    let (top, end) = (Point::new(at.x, start), Point::new(at.x, start + long));
-    canvas.line(&[top, end], false, GRAIN);
-    for (tip, way) in [(top, 2.0 * wing), (end, -2.0 * wing)] {
-        let wings = [tip + Vec2::new(-wing, way), tip, tip + Vec2::new(wing, way)];
-        canvas.line(&wings, false, GRAIN);
+    canvas.line(&[middle - half, middle + half], false, GRAIN);
+    let across = Vec2::new(grain.y, grain.x) * wing;
+    for (tip, back) in [(middle - half, grain), (middle + half, -grain)] {
+        let back = tip + back * 2.0 * wing;
+        canvas.line(&[back - across, tip, back + across], false, GRAIN);
     }
 }
