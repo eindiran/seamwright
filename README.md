@@ -5,6 +5,8 @@
 Parametric CAD for sewing, designed for agents. Write short programs in [Starlark](https://starlark-lang.org/)-based DSL: seamwright
 checks and compiles them, then outputs patterns to print and `.dxf` files to cut.
 
+**WARNING**: seamwright is still an early WIP, pre-1.0. Expect significant and breaking changes as it progresses.
+
 ## Example
 
 ```python
