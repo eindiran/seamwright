@@ -747,14 +747,30 @@ steps([manual("Fill the toy")])
     assert!(found("in_bed = True").is_err());
 }
 
+/// Two short ties make one long loop when they are tied.
+#[test]
+fn ties_count_together() {
+    let bib = r#"
+design("bib", for_age = 1)
+front, back = piece("front", square), piece("back", square)
+a, b = [strap(n, fabric = canvas, width = 1 * cm, length = 14 * cm, ends = ("open", "square")) for n in ["a", "b"]]
+def around(p, names):
+    return [p.edge(n) for n in names]
+seam("around", around(front, ["top", "left", "bottom", "right"]), around(back, ["top", "right", "bottom", "left"]),
+     allowance = 1 * cm, opening = (55 * pct, 65 * pct), caught = [(a.start, 5 * cm), (b.start, 35 * cm)])
+steps(a.steps + b.steps + [sew("around"), turn(through = "around"), close("around")])
+"#;
+    mistake(bib, "14 * cm", "16 * cm", Code::ToySafety);
+}
+
 /// The bed of a baby has nothing soft in it.
 #[test]
 fn padding_is_not_for_the_bed_of_a_baby() {
-    let found = |age: &str| {
+    let found = |age: &str, material: &str| {
         let cover = format!(
             r#"
 design("cover", for_age = {age}, in_bed = True)
-batting = material("batting", construction = "nonwoven", usable_width = 100 * cm, thickness = 3 * mm, origin = given_by("test"))
+batting = material({material}, usable_width = 100 * cm, origin = given_by("test"))
 pad = piece("pad", panel("pad", fabric = batting,
     points = {{"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (0 * mm, 40 * cm)}},
     edges = {{"ab": line("a", "b"), "bc": line("b", "c"), "ca": line("c", "a")}}))
@@ -765,8 +781,21 @@ finish([pad.ab, pad.bc, pad.ca], "raw", allowance = 0 * mm)
         codes.retain(|code| *code == Code::ToySafety);
         codes
     };
-    assert_eq!(found("0.5"), [Code::ToySafety]);
-    assert_eq!(found("2"), []);
+    let batting = r#""filling", construction = "nonwoven", thickness = 3 * mm"#;
+    assert_eq!(found("0.5", batting), [Code::ToySafety]);
+    assert_eq!(found("2", batting), []);
+    for padded in [
+        r#""filling", construction = "nonwoven""#,
+        r#""quilted wadding", construction = "knit""#,
+    ] {
+        assert_eq!(found("0.5", padded), [Code::ToySafety], "{padded}");
+    }
+    for thin in [
+        r#""wool felt", construction = "nonwoven""#,
+        r#""cotton", construction = "woven""#,
+    ] {
+        assert_eq!(found("0.5", thin), [], "{thin}");
+    }
 }
 
 /// Batting of the finished size goes under the wrong side of a cover before the cover is closed.
