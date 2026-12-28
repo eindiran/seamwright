@@ -7,7 +7,7 @@ Fabric:
   2. cotton: 25 cm of fabric that is 110 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
 Cut:
   1. lining: cut 2 from cotton (300 mm across the grain, 200 mm along it): lining_back, lining_front
-  2. shell: cut 2 from canvas (300 mm across the grain, 200 mm along it): shell_back, shell_front
+  2. shell: cut 2 from canvas (300 mm across the grain, 200 mm along it): shell_back, shell_front. Its outline is that of lining
 Sew:
   1. Sew seam A (shell_base): shell_front.base to shell_back.base, right sides together, 10 mm allowance.
   2. Sew seam B (shell_right): shell_front.right to shell_back.left, right sides together, 10 mm allowance.
