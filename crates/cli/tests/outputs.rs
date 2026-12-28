@@ -328,15 +328,14 @@ steps([sew("ruffle"), sew("band")])
 "#,
     );
     assert!(
-        text.contains("Gather 900 mm of ruffle.top to 600 mm."),
+        text.contains("Gather 900 mm of the top edge of ruffle to 600 mm."),
         "{text}"
     );
     assert!(
-        text.contains("lay skirt.top under band.bottom, right sides up, overlapping by 20 mm"),
+        text.contains("lay the top edge of skirt under the bottom edge of band, right sides up, overlapping by 20 mm"),
         "{text}"
     );
-    let gap =
-        "Leave it open between the notches at 120 mm and 240 mm from the right end of skirt.top.";
+    let gap = "Leave it open between the notches at 120 mm and 240 mm from the right end of the top edge of skirt.";
     assert!(text.contains(gap), "{text}");
 }
 
@@ -584,7 +583,10 @@ steps(loop.steps + [sew("edge"), sew("back"), turn(through = skirt.top), work([s
     );
     assert!(text.contains("wrong sides together"), "{text}");
     assert!(text.contains("with its middle 30 mm from the "), "{text}");
-    assert!(text.contains(" end of backing.top and the rest"), "{text}");
+    let on = "Catch both ends of loop, folded in half as a loop, on outer, with its middle";
+    assert!(text.contains(on), "{text}");
+    let end = " end of the top edge of backing and the rest of it lying inward. Once bound, fold it outward";
+    assert!(text.contains(end), "{text}");
     assert!(
         text.contains("Step 7 pulls band through it, through a gap of 4 cm"),
         "{text}"
@@ -946,8 +948,9 @@ fn instructions_say_how_the_layers_lie() {
         "{}",
         line("(top)")
     );
-    assert!(!line("(top)").contains("back_upper.top, right sides together"));
-    assert!(line("(right_middle)").contains("back_lower.left (0 to 42 percent) (right side down)"));
+    assert!(!line("(top)").contains("back_upper, right sides together"));
+    let lower = "the left edge of back_lower (0 to 42 percent) (right side down)";
+    assert!(line("(right_middle)").contains(lower));
 }
 
 /// The solver runs a file many times. Only the last run prints, with the values it settled on.
@@ -1018,7 +1021,7 @@ fn a_zip_is_bought_and_its_place_is_told() {
         let line = text.lines().find(|l| l.contains(name));
         line.unwrap_or_else(|| panic!("{name}: {text}")).to_owned()
     };
-    let layers = "front.top (right side up), then closure.left (right side down), then lining_front.top (right side down), 7 mm allowance";
+    let layers = "the top edge of front (right side up), then closure.left (right side down), then the top edge of lining_front (right side down), 7 mm allowance";
     assert!(line("Sew seam A (zip_front)").contains(layers), "{text}");
     assert!(
         line("(around)").contains("At both ends it crosses closure"),
@@ -1583,4 +1586,61 @@ steps([sew("shell"), sew("lining"), sew("rim"), turn(through = "lining"), close(
         said.contains(&put) && !said.contains("together. Sew"),
         "{said}"
     );
+}
+
+/// Instructions are read by a person, who does not know the names in the file by heart.
+#[test]
+fn steps_read_like_instructions() {
+    let text = check_rectangles(
+        r#"
+front, back = rectangle("front", 40 * cm, 40 * cm), rectangle("back", 40 * cm, 40 * cm)
+pocket = rectangle("pocket", 12 * cm, 14 * cm)
+hem(pocket.top, depth = 2 * cm, folds = 2)
+sewn = [pocket.left, pocket.bottom, pocket.right]
+hem(sewn, depth = 1 * cm, folds = 1)
+seam("side", front.right, back.left, allowance = 1 * cm, opening = (0.955, 0.995), open_for = "the cord")
+finish([front.left, front.bottom, back.right, back.bottom], "bound", allowance = 0 * mm)
+hem([front.top, back.top], depth = 2 * cm, folds = 2)
+steps([work(pocket.top), work(sewn), sew_on(pocket, onto = front, at = (4 * cm, 4 * cm), edges = sewn), sew("side"),
+       work([front.left, front.bottom, back.right, back.bottom]), work([front.top, back.top])])
+"#,
+    );
+    for part in [
+        "Hem the top edge of pocket: fold 20 mm to the wrong side twice, and stitch.",
+        // The pocket is stitched down when it is sewn on.
+        "Fold 10 mm to the wrong side once at the left, bottom, and right edges of pocket, and press. Step 3 stitches it down.",
+        "Bind the left and bottom edges of front and the right and bottom edges of back in one go: 1600 mm of binding",
+        "Hem the top edges of front and back: fold",
+        // The cord goes in below the hem, and the hem is 40 mm of cloth.
+        ", which is 42 mm and 58 mm from the cut edge",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+/// On its right side, the left end of a mirrored piece is on the right of its panel. Batting is not what the
+/// ends are named by.
+#[test]
+fn ends_are_named_as_they_are_seen() {
+    let text = |mirrored: &str| {
+        check_rectangles(&format!(
+            r#"
+shape = panel("shape", fabric = canvas, points = {{"a": (0 * mm, 0 * mm), "b": (30 * cm, 0 * mm), "c": (30 * cm, 20 * cm), "d": (0 * mm, 20 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
+front, back = piece("front", shape, mirrored = {mirrored}), rectangle("back", 30 * cm, 20 * cm)
+seam("top", front.top, back.top, allowance = 1 * cm, opening = (10 * pct, 30 * pct))
+finish([front.left, front.bottom, front.right, back.left, back.bottom, back.right], "raw", allowance = 5 * mm)
+steps([sew("top")])
+"#
+        ))
+    };
+    let (plain, turned) = (text("False"), text("True"));
+    let ends = [
+        "left end of the top edge of front",
+        "right end of the top edge of front",
+    ];
+    assert!(ends.iter().any(|e| plain.contains(e)), "{plain}");
+    for end in ends {
+        assert_ne!(plain.contains(end), turned.contains(end), "{end}: {turned}");
+    }
 }

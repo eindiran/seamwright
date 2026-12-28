@@ -1330,7 +1330,11 @@ class Steps(Bodies):
             if kind == "bound":
                 for run in runs:
                     self.bands.setdefault(int(work.owner[run[0]]), []).append((run, 0.0, "binding"))
-            if kind != "raw":
+            if kind == "hem" and work.scene["steps"][self.step].get("is_pressed"):
+                # It is stitched when its patch is sewn on.
+                self.snap()
+                self.picture()
+            elif kind != "raw":
                 self._run(runs, 30, inset=0.85 * depth if kind == "hem" else 0.003)
         for group in turned:
             self.go(group, self.laid(group)[0], 18)

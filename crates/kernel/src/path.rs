@@ -3,7 +3,9 @@
 
 use seamwright_model::{Design, EdgeName, EdgeRun, Seam};
 
+use crate::cut::edge_covers;
 use crate::outline::EdgeShape;
+use crate::stack::fabric_layers;
 
 /// Two places on a seam closer than this are one place.
 pub(crate) const SAME_PLACE_MM: f64 = 1.0;
@@ -114,8 +116,8 @@ pub fn layer_lengths(design: &Design, seam: &Seam) -> Vec<LayerLength> {
     paths.iter().enumerate().skip(1).map(length).collect()
 }
 
-/// An end of a seam, as one sees it on the first layer's pattern.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An end of a seam, as one sees it on the first layer when its right side is up.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SeamEnd {
     /// The edge that the seam starts or stops on.
     pub edge: String,
@@ -123,6 +125,8 @@ pub struct SeamEnd {
     pub side: &'static str,
     /// False when the seam starts or stops along the edge.
     pub is_at_corner: bool,
+    /// What is cut beyond this end of the edge: the allowance or the hem of the next one.
+    pub beyond_mm: f64,
 }
 
 /// An end of a leg, by the edge as its author named it.
@@ -158,7 +162,10 @@ fn end_of(design: &Design, leg: &Leg, fraction: f64) -> SeamEnd {
     });
     let far = leg.shape.at(if at < 0.5 { 1.0 } else { 0.0 }).0;
     let (name, there) = whole.unwrap_or((&run.edge, far));
-    let away = there - here;
+    let mut away = there - here;
+    if design.pieces.get(&run.piece).is_some_and(|p| p.mirrored) {
+        away.x = -away.x;
+    }
     SeamEnd {
         edge: format!("{}.{name}", run.piece),
         side: match (away.x.abs() > away.y.abs(), away.x > 0.0, away.y > 0.0) {
@@ -168,14 +175,35 @@ fn end_of(design: &Design, leg: &Leg, fraction: f64) -> SeamEnd {
             (false, _, false) => "upper",
         },
         is_at_corner: !leg.shape.is_inside(at, SAME_PLACE_MM),
+        beyond_mm: beyond_mm(design, run, at >= 0.5).unwrap_or_default(),
     }
+}
+
+/// The layer whose edges are named: the first one that is no batting.
+fn seen_layer(design: &Design, seam: &Seam) -> Option<usize> {
+    fabric_layers(design, seam).first().map(|(i, _)| *i)
+}
+
+/// How wide the allowance of the edge is that comes after an edge, or before it.
+fn beyond_mm(design: &Design, run: &EdgeRun, is_after: bool) -> Option<f64> {
+    let outline = &design.panel_of(&run.piece)?.outline;
+    let at = outline.iter().position(|e| *e == run.edge)?;
+    let step = if is_after { 1 } else { outline.len() - 1 };
+    let next = &outline[(at + step) % outline.len()];
+    let covers = edge_covers(design, &run.piece, next);
+    let cover = if is_after {
+        covers.first()
+    } else {
+        covers.last()
+    };
+    Some(cover?.2.width_mm())
 }
 
 /// The two ends of a seam, its start first.
 #[must_use]
 pub fn seam_ends(design: &Design, seam: &Seam) -> Option<[SeamEnd; 2]> {
     let paths = paths(design, seam);
-    let path = paths.first()?;
+    let path = &paths[seen_layer(design, seam)?];
     let (first, last) = (path.legs.first()?, path.legs.last()?);
     Some([end_of(design, first, 0.0), end_of(design, last, 1.0)])
 }
@@ -185,7 +213,7 @@ pub fn seam_ends(design: &Design, seam: &Seam) -> Option<[SeamEnd; 2]> {
 #[must_use]
 pub fn edge_around(design: &Design, seam: &Seam, place: f64) -> Option<([f64; 2], [SeamEnd; 2])> {
     let paths = paths(design, seam);
-    let legs = &paths.first()?.legs;
+    let legs = &paths[seen_layer(design, seam)?].legs;
     let is_one_edge = |a: &Leg, b: &Leg| {
         let chains = design.panel_of(&a.run.piece).map(|p| &p.chains);
         let mut chains = chains.into_iter().flatten();

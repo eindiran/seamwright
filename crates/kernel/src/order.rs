@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use seamwright_model::{
-    Attached, Bow, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Kind, Layer, Made, Operation,
-    Seam, SeamKind, Target, Trim,
+    Attached, Bow, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer, Made,
+    Operation, Seam, SeamKind, Target, Trim,
 };
 
 use crate::check::open_length;
@@ -40,6 +40,25 @@ pub fn worked_on(design: &Design, step: usize) -> Vec<&str> {
         _ => Vec::new(),
     };
     joined.into_iter().filter(|p| !design.is_strap(p)).collect()
+}
+
+/// The step that stitches a hem down when the patch that it belongs to is sewn on. Until then, the hem is
+/// only pressed.
+#[must_use]
+pub fn stitched_down(design: &Design, step: usize) -> Option<usize> {
+    let Operation::Finish { edges } = &design.steps.get(step)?.operation else {
+        return None;
+    };
+    let is_hem = |e: &EdgeName| {
+        let finish = design.pieces[&e.piece].finishes.get(&e.edge);
+        matches!(finish, Some(Finish::Hem { .. }))
+    };
+    let later = design.steps.iter().enumerate().skip(step + 1);
+    let mut later = later.filter(|(_, s)| match &s.operation {
+        Operation::SewOn { edges: sewn, .. } => edges.iter().all(|e| is_hem(e) && sewn.contains(e)),
+        _ => false,
+    });
+    later.next().map(|(i, _)| i)
 }
 
 /// A piece at the way into the work.

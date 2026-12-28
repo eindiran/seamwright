@@ -17,7 +17,7 @@ def patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * 
     hem(sewn, depth = turn_in, folds = 1)
     return struct(pocket = pocket, steps = [
         work(pocket.top),
-        work(sewn, note = "press only, the stitches come later"),
+        work(sewn),
         sew_on(pocket, onto = onto, at = at, edges = sewn, note = "sew a small triangle at both ends of the mouth"),
     ])
 

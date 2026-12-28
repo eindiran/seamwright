@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Affine, Point, Rect, Vec2};
-use seamwright_kernel::{PleatLines, pleats, seam_letters, stack_layers, strap_on_line};
+use seamwright_kernel::{
+    PleatLines, pleats, seam_letters, stack_layers, stitched_down, strap_on_line,
+};
 use seamwright_model::{
     Attached, Design, EdgeName, Face, Finish, Operation, Seam, SeamKind, Target,
 };
@@ -84,7 +86,9 @@ impl<'a> Figures<'a> {
                 target: Target::Seam { seam },
             } => self.beside_seam(seam, false),
             Operation::Zip { seam, .. } => self.beside_seam(seam, true),
-            Operation::Finish { edges } => self.finish(edges),
+            Operation::Finish { edges } => {
+                self.finish(edges, stitched_down(self.table.design, step).is_none())
+            }
             Operation::SewOn { piece, onto, .. } => self.sew_on(operation, piece, onto),
             Operation::Turn { through } => self.through(through, Some(1.0), false),
             Operation::Stuff { through, .. } | Operation::InsertPad { through, .. } => {
@@ -630,7 +634,8 @@ impl<'a> Figures<'a> {
     }
 
     /// Edges with a hem or another finish, from the wrong side.
-    fn finish(&self, edges: &[EdgeName]) -> Option<Vec<Part>> {
+    /// `is_stitched` is false for a hem that is only pressed by now.
+    fn finish(&self, edges: &[EdgeName], is_stitched: bool) -> Option<Vec<Part>> {
         let parts = |edge: &EdgeName| self.table.edge_parts(&edge.piece, &edge.edge);
         let folded: Vec<(usize, usize)> = edges.iter().flat_map(parts).collect();
         let pieces: BTreeSet<usize> = folded.iter().map(|p| p.0).collect();
@@ -681,7 +686,9 @@ impl<'a> Figures<'a> {
                     points,
                     color: self.color(number, true),
                 });
-                out.push(Part::Stitches(shifted(&line, -1.0, 0.86 * depth_mm)));
+                if is_stitched {
+                    out.push(Part::Stitches(shifted(&line, -1.0, 0.86 * depth_mm)));
+                }
             } else {
                 out.push(Part::Edge(line));
             }

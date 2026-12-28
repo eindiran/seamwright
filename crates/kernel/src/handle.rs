@@ -17,7 +17,7 @@ use crate::check::open_length;
 use crate::cut::SMOOTH_DEG;
 use crate::hem::{self, stretch_along};
 use crate::meet::{Groups, ends_of, joined_by, joints};
-use crate::order::Work;
+use crate::order::{Work, stitched_down};
 use crate::outline::{EdgeShape, corner_angles, distance_to, outward, sewing_line, signed_area};
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
 use crate::spread::{Outlines, Side, Spread};
@@ -38,7 +38,11 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
             work: &work,
             outlines: &outlines,
         };
-        let mut found = handling.of(&step.operation);
+        // A hem that is only pressed is rated when it is stitched down.
+        let mut found = match stitched_down(design, i) {
+            Some(_) => Vec::new(),
+            None => handling.of(&step.operation),
+        };
         found.extend(handling.quilt(&step.operation, step.note.as_deref()));
         out.extend(found.into_iter().map(|(ease, reason, instead)| Obstacle {
             step: i,
