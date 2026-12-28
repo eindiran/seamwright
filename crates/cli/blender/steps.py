@@ -54,6 +54,8 @@ class Steps(Bodies):
         self.missed: list[tuple[int, str]] = []
         # A lining that waits to be pushed into its shell, and all that hangs together.
         self.waiting: tuple[list[int], list[int]] | None = None
+        # Work that lies in other work, with that.
+        self._nested: list[set[int]] = []
         # The pieces that this step puts into others.
         self._going_in: list[int] = []
 
@@ -98,7 +100,45 @@ class Steps(Bodies):
         if body:
             self.step = FINISHED
             self.show(body)
+        self._side_by_side()
         self.go_around(96)
+
+    def _side_by_side(self) -> None:
+        """
+        Show all that the design makes, such as both mitts of a pair.
+        """
+        work = self.work
+        inside = self.fillings()
+        groups: list[list[int]] = []
+        for part in range(len(work.scene["pieces"])):
+            is_seen = not work.parts[part].kind and part not in inside
+            if is_seen and not any(part in group for group in groups):
+                whole = set(work.group(part))
+                for nested in self._nested:
+                    whole |= nested if nested & whole else set()
+                groups.append(sorted(whole))
+        # A piece that no step touches was never on the table.
+        done = {part for frame in self.frames for part in frame.shown}
+        groups = [group for group in groups if set(group) <= done | inside]
+        if len(groups) < 2:
+            return
+        self.step = FINISHED
+        room = 0.15 * max(work.size(group) for group in groups)
+        right = 0.0
+        for group in groups:
+            body = self.body_of(group[0])
+            if body and body.here:
+                self.shown = body.whole()
+                self.show(body, frames=1)
+            points = work.points_of(group)
+            low, high = work.at[points].min(axis=0), work.at[points].max(axis=0)
+            floor = low[2] if self.stand < 0.5 else (low[2] + high[2]) / 2
+            level = low[1] if self.stand > 0.5 else (low[1] + high[1]) / 2
+            work.at[points] += (right - low[0], -level, -floor)
+            right += float(high[0] - low[0]) + room
+        self.shown = [part for group in groups for part in group if part not in inside]
+        # The camera needs some time to get there.
+        self.wait(30)
 
     def _attempt(self, act: Callable[[], None]) -> str | None:
         """
@@ -1158,6 +1198,7 @@ class Steps(Bodies):
             self.enter([inner])
             self._tuck(self._going_in, inner)
             return
+        self._nested.append({*outer, *inner})
         self.enter([outer, inner])
         for group in (outer, inner):
             if not set(group) & self.solid:

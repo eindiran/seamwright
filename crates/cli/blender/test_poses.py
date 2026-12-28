@@ -422,6 +422,77 @@ def test_an_envelope_has_two_backs_over_each_other() -> None:
         assert (upper > lower) == is_out, (upper, lower)
 
 
+def test_a_lining_lies_in_its_shell_and_a_pair_side_by_side() -> None:
+    """
+    Two bags with a pocket at one side, of which only the outline tells where the lining has to go.
+    """
+    outline = [(x, 0.0) for x in range(0, 60, 10)] + [(60.0, y) for y in range(0, 40, 10)]
+    outline += [(x, 40.0) for x in range(60, 90, 10)] + [(90.0, y) for y in range(40, 70, 10)]
+    outline += [(x, 70.0) for x in range(90, 60, -10)] + [(60.0, y) for y in range(70, 100, 10)]
+    outline += [(x, 100.0) for x in range(60, 0, -10)] + [(0.0, y) for y in range(100, 0, -10)]
+    ring = [(float(x), float(y)) for x, y in outline]
+    turned = [(-x, y) for x, y in ring[:1] + ring[:0:-1]]
+    count = len(ring)
+    pieces, seams, operations = [], {}, []
+    faces = [{"face": "up"}, {"face": "down"}]
+    for side in ("left", "right"):
+        first = len(pieces)
+        for kind, fabric in (("shell", "canvas"), ("lining", "cotton")):
+            shapes = (ring, turned) if kind == "shell" else (turned, ring)
+            for half, shape in zip(("front", "back"), shapes, strict=True):
+                pieces.append(_ring(shape, f"{side}_{kind}_{half}", fabric))
+        mouth = [(i, (count - i) % count) for i in range(7)]
+        around = [(i, (count - i) % count) for i in [*range(6, count), 0]]
+        for name, a, b, places in (
+            ("shell", 0, 1, around),
+            ("lining", 2, 3, around),
+            ("front", 0, 2, mouth),
+            ("back", 1, 3, mouth),
+        ):
+            is_drawn = a != 0 and name != "shell"
+            rows = [[[first + a, i], [first + b, j]] for i, j in places]
+            if is_drawn:
+                rows = [[[first + a, j], [first + b, i]] for i, j in places]
+            seams[f"{side}_{name}"] = {
+                "kind": "plain",
+                "caught": [],
+                "zip": None,
+                "opening": [0.4, 0.6] if name == "lining" else None,
+                "places": rows,
+                "at": np.linspace(0, 1, len(rows)).tolist(),
+                "layers": faces,
+            }
+            operations.append({"operation": {"type": "sew", "seam": f"{side}_{name}"}})
+        through = {"on": "seam", "seam": f"{side}_lining"}
+        operations += [
+            {"operation": {"type": "turn", "through": through}},
+            {"operation": {"type": "close", "seam": f"{side}_lining"}},
+            {
+                "operation": {
+                    "type": "insert",
+                    "piece": f"{side}_lining_front",
+                    "into": f"{side}_shell_front",
+                },
+                "inner": [f"{side}_lining_front", f"{side}_lining_back"],
+            },
+        ]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    steps = [{"lies": None, "layers": [], **step} for step in operations]
+    work = Work({**scene, "steps": steps, "on_top": []})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    assert sorted(played.shown) == list(range(8))
+    left, right = (work.at[work.points_of(list(range(k, k + 4)))] for k in (0, 4))
+    assert left[:, 0].max() < right[:, 0].min()
+    # The pocket of the lining is in that of the shell, and nothing of it is outside.
+    for k in (0, 4):
+        shell, lining = (work.at[work.points_of([k + i, k + i + 1])] for i in (0, 2))
+        assert (lining.min(axis=0) > shell.min(axis=0) - 0.001).all()
+        assert (lining.max(axis=0) < shell.max(axis=0) + 0.001).all()
+        assert np.ptp(lining[:, 0]) > 0.8 * np.ptp(shell[:, 0])
+
+
 def _arched(high: float) -> list[tuple[float, float]]:
     """
     A piece with a straight lower edge and an arched upper one.

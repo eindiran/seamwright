@@ -60,7 +60,8 @@ class Rider:
     points: Indices
     corners: Indices
     shares: Points
-    above: float
+    # One height for all points, or one for each.
+    above: float | Points
     whole: Indices
     # What is left of the height where the piece lies flat. A high strap hides what is behind it.
     on_flat: float = 1.0

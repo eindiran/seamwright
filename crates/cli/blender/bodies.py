@@ -24,7 +24,7 @@ from form import (
     surface,
 )
 from play import Play, Way
-from poses import Indices, Points, about, carry, ease_in_out, fit_space, loop, through
+from poses import Indices, Points, about, carry, ease_in_out, fit, fit_space, loop, through
 from work import Rows, Work
 
 # Work that is shown in its finished form: only what is stuffed, or also what has no open edge in
@@ -34,6 +34,11 @@ STUFFED, CLOSED, ALL = "stuffed", "closed", "all"
 LIMP = 0.45
 # Where the side that a step is about is turned to: toward the camera and up.
 SEEN = np.array([0.0, 0.42, 0.91])
+# How much of its width a lining loses on its way into the shell, and by how much it is smaller than
+# the shell in the end.
+NARROWED, SMALLER = 0.5, 0.03
+# How far the edge of a lining stays away from that of the shell, as a share of a triangle.
+INWARD = 0.25
 # Limbs that point to all sides, such as two arms, do not say which way is down, nor does one alone.
 SIDEWAYS = 0.25
 
@@ -550,11 +555,16 @@ class Bodies(Play):
         fixed = np.isin(mine, rim)
         # Inside, it has a little less room than the shell takes, and none is needed at the rim.
         narrow = 0.06 * np.minimum(1.0, 10 * depth)[:, None]
+        inside = self._inside_shell(body, mine, depth)
         for i in range(1, 41):
             now = through(start[mine], depth, door, axis, i / 40, end=0.9)
             side = now - door
             side -= np.outer(side @ axis, axis)
-            now -= narrow * i / 40 * (side - side.mean(axis=0))
+            # On its way it is crumpled, so that a thumb gets through as well.
+            passing = NARROWED * math.sin(math.pi * i / 40) * np.minimum(1.0, 5 * depth)[:, None]
+            now -= (narrow * i / 40 + passing) * (side - side.mean(axis=0))
+            if inside is not None:
+                now += (inside - now) * ease_in_out(max(0.0, i / 20 - 1))
             work.at[mine] = np.where(fixed[:, None], start[mine], now)
             self.snap()
             if i == 20:
@@ -572,6 +582,44 @@ class Bodies(Play):
         for i in range(1, 13):
             self.rise = rise + (0.5 - rise) * ease_in_out(i / 12)
             self.snap()
+
+    def _inside_shell(self, body: Body, mine: Indices, depth: Points) -> Points | None:
+        """
+        Where the points of a lining are when each of its pieces lies on the wrong side of the piece
+        of the shell that it is sewn to. `None` when a piece is not sewn to the shell, or is larger.
+        """
+        work = self.work
+        parts = np.unique(work.owner[mine]).tolist()
+        pairs = np.concatenate([outer(work, seam) for seam in work.scene["seams"]])
+        pairs = np.concatenate([pairs, pairs[:, ::-1]])
+        pairs = pairs[np.isin(work.owner[pairs[:, 0]], parts)]
+        pairs = pairs[np.isin(work.owner[pairs[:, 1]], sorted(set(body.parts) - set(parts)))]
+        drawn = np.column_stack([work.rest, np.zeros(len(work.rest))])
+        goal = np.zeros((len(mine), 3))
+        room = 0.012 * work.size(body.parts) * np.minimum(1.0, 10 * depth)
+        for part in parts:
+            here = pairs[work.owner[pairs[:, 0]] == part]
+            hosts, counts = np.unique(work.owner[here[:, 1]], return_counts=True)
+            if not len(hosts) or counts.max() < 3:
+                return None
+            host = int(hosts[np.argmax(counts)])
+            here = here[work.owner[here[:, 1]] == host]
+            lay, miss = fit(drawn[here[:, 0]], drawn[here[:, 1]], flip=True)
+            own = np.isin(mine, work.parts[part].points)
+            places = lay.of(drawn[mine[own]])[:, :2]
+            middle = work.rest[work.parts[host].points].mean(axis=0)
+            places += SMALLER * np.minimum(1.0, 10 * depth[own])[:, None] * (middle - places)
+            rider = work.on(host, places)
+            if miss > 0.03 * work.size([host]) or rider.shares.min() < -4.0:
+                return None
+            # Not at the very edge, where it would show between the two sides of the shell.
+            rider.shares = np.maximum(
+                rider.shares, INWARD * np.minimum(1.0, 10 * depth[own])[:, None]
+            )
+            rider.shares /= rider.shares.sum(axis=1)[:, None]
+            rider.above = -room[own][:, None]
+            goal[own] = rider.place(work.at)
+        return goal
 
     def lines_of(self, points: Indices) -> list[Indices]:
         """
@@ -630,7 +678,18 @@ def _strap(work: Work, hung: Hung, at: Points, away: Points, mouth: Points | Non
     }
     if mouth is not None:
         away = mouth
-    if len(ends) == 2:
+    wide = float(np.ptp(rest[:, 1]))
+    ring = work.parts[int(work.owner[hung.seam[0]])].ring
+    k = int(np.flatnonzero(ring == hung.seam[0])[0])
+    # The way in which the seam goes on there.
+    seam = at[ring[(k + 1) % len(ring)]] - at[ring[k - 1]]
+    if len(ends) == 2 and np.linalg.norm(ends["end"] - ends["start"]) < wide:
+        # Folded in half, with both ends in one place.
+        apart = np.cross(seam, away)
+        apart *= 0.12 * wide / max(float(np.linalg.norm(apart)), 1e-12)
+        line = loop(ends["start"] - apart, ends["start"] + apart, away, long)
+        beside = np.tile(seam, (len(line), 1))
+    elif len(ends) == 2:
         line = loop(ends["start"], ends["end"], away, long)
         across = np.cross(ends["end"] - ends["start"], away)
         beside = np.cross(across, np.gradient(line, axis=0))
@@ -644,10 +703,7 @@ def _strap(work: Work, hung: Hung, at: Points, away: Points, mouth: Points | Non
             aside /= max(float(np.linalg.norm(aside)), 1e-12)
             way = -way + 0.05 * long * np.minimum(1.0, np.linspace(0, 12, 200))[:, None] * aside
         line = place + (way if "start" in ends else way[::-1])
-        # As wide as the seam goes on there.
-        ring = work.parts[int(work.owner[hung.seam[0]])].ring
-        k = int(np.flatnonzero(ring == hung.seam[0])[0])
-        beside = np.tile(at[ring[(k + 1) % len(ring)]] - at[ring[k - 1]], (len(line), 1))
+        beside = np.tile(seam, (len(line), 1))
     beside = beside / np.maximum(np.linalg.norm(beside, axis=1), 1e-12)[:, None]
     spots, whole = rest[:, 0] / long * (len(line) - 1), np.arange(len(line))
     middle, side = (
