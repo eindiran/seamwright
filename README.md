@@ -32,6 +32,8 @@ seamwright export pouch.star
 
 <img src="assets/pouch.png" alt="What to cut, the three sewing steps, and the pattern of the side with its seam lines and notches">
 
+<img src="assets/pouch-render.jpg" alt="A render of the finished pouch, with a phone looking out of its opening">
+
 ## Install
 
 ```bash
