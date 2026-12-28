@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use seamwright_kernel::{
-    LAP_MM, LayerLength, Pressed, bare_sides, bends, bound_length_mm, edge_around, edge_names,
-    fabric_layers, is_folded_late, is_tunnel_closed, layer_lengths, left_bare, pressed, run_names,
-    seam_ends, seam_letters, stack_layers, stops, strap_on_line, tunnel_length_mm, worked_on,
-    zips_crossed,
+    LAP_MM, LayerLength, Meeting, Nesting, Pressed, bare_sides, bends, bound_length_mm,
+    edge_around, edge_names, fabric_layers, insertion, is_folded_late, is_tunnel_closed,
+    layer_lengths, left_bare, nesting, pressed, run_names, seam_ends, seam_letters, stack_layers,
+    stops, strap_on_line, tunnel_length_mm, worked_on, zips_crossed,
 };
 use seamwright_model::{
     Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
@@ -646,7 +646,10 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             &design.seams[seam],
             is_folded_late(design, i),
         ),
-        Operation::Sew { seam } => sew(design, seam, &letters[seam], &design.seams[seam]),
+        Operation::Sew { seam } => {
+            let before = nesting(design, i).map_or(String::new(), |parts| nest(&parts) + ". ");
+            before + &sew(design, seam, &letters[seam], &design.seams[seam])
+        }
         Operation::Close { seam } => {
             format!(
                 "Sew the opening of {} shut by hand, or close to the edge",
@@ -666,8 +669,8 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             edge_names(design, edges).join(" + ")
         ),
         Operation::Stack { .. } => stack(design, i),
-        Operation::Insert { piece, into } => {
-            format!("Put the work with {piece} into the work with {into}, wrong sides together")
+        Operation::Insert { .. } => {
+            insertion(design, i).map_or(String::new(), |parts| nest(&parts))
         }
         Operation::Zip { seam, what } => {
             let definition = &design.seams[seam];
@@ -731,6 +734,26 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
             }
         }
         _ => String::new(),
+    }
+}
+
+/// How one part of the work goes into another one.
+fn nest(parts: &Nesting) -> String {
+    /// More names than this are hard to follow.
+    const NAMED: usize = 3;
+    let name = |pieces: &[&str]| match pieces {
+        [first, ..] if pieces.len() > NAMED => format!("the part with {first}"),
+        _ => pieces.join(" + "),
+    };
+    let (inner, outer) = (name(&parts.inner), name(&parts.outer));
+    let meeting = parts.meeting.map_or("", Meeting::told);
+    let comma = if meeting.is_empty() { "" } else { ", " };
+    if parts.needs_turn {
+        format!("Turn {inner} right side out and put it into {outer}{comma}{meeting}")
+    } else if parts.is_joined {
+        format!("Push {inner} into {outer}{comma}{meeting}")
+    } else {
+        format!("Put {inner} into {outer}{comma}{meeting}")
     }
 }
 

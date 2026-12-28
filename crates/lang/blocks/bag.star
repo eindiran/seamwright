@@ -65,7 +65,7 @@ def line_with(shell, lining, caught_front = [], caught_back = [], allowance = 10
         sew(back),
         turn(through = lining.base),
         close(lining.base),
-        manual("Push the lining into the shell"),
+        insert(lining.front, into = shell.front),
         press(front),
         press(back),
     ]

@@ -186,7 +186,7 @@ steps([
     press("side", note = "toward the back"), topstitch("side"),
     sew_on(pocket, onto = front, at = (4 * cm, 9 * cm), edges = [pocket.left, pocket.bottom, pocket.right]),
     fuse(interfacing, onto = flap_outer), embroider("a nose", on = front, at = "nose", thread = "black thread"),
-    insert(lining, into = front),        # by one piece of each. The lining stays inside out
+    insert(lining, into = front),        # one tube into another, by one piece of each
     manual("Attach the snap 2 cm below the rim"),
 ])
 ```
@@ -194,10 +194,11 @@ steps([
 `stack()` lists the lowest layer first. Batting that no seam holds has the finished size, and goes
 against a wrong side before the work is closed: `stack([pad, front]), sew("around"), turn(...)`. Where
 it is smaller on purpose, `bare_for = "the flap"` says what stays free. `at` is where (0, 0) of the
-patch's panel lies on the other panel as it is drawn, or the name of a mark there. A seam comes after the
-seams that it crosses. A limb, collar, or flap between two other layers is not turned with them:
-`turn()` it before that seam. Everything has to end as one thing. `design("cover", make = 2)` is for two
-of it, and `seamwright shop a.star b.star` adds up what several products need.
+patch's panel lies on the other panel as it is drawn, or the name of a mark there. `insert()` puts a
+lining that is inside out into a turned shell, a turned shell into its lining before the rim seam, or a
+lining that is joined at the rim into its shell. A limb, collar, or flap between two other layers is not
+turned with them: `turn()` it before that seam. A seam comes after those that it crosses. All has to end
+as one thing. `design("cover", make = 2)` is for two of it, and `seamwright shop` adds up several designs.
 
 ## Requirements
 
@@ -225,9 +226,8 @@ prefer("an easy sleeve", cap, equals = 14 * cm)
 
 - Every `require()` and the layer lengths of every seam are conditions. `prefer()` takes the same
   arguments, decides what the conditions leave open, and never overrides one
-- Give each unknown a condition or a preference that decides it. An `at_least` or `at_most` that
-  is already met decides nothing
-- Among several answers, the solver takes one near the `start`
+- Give each unknown a condition or a preference that decides it, which an `at_least` or `at_most` that is
+  already met does not. Among several answers, the solver takes one near the `start`
 - The file is run many times with trial values. Do not add or drop a seam or a requirement
   depending on an unknown
 - When a solve fails, the report names the limit or the conditions in the way, and `render` draws

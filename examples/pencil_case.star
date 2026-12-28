@@ -65,7 +65,7 @@ steps([
     sew("lining"),
     turn(through = "lining", note = "Push the corners out with a blunt stick"),
     close("lining"),
-    manual("Push the lining into the case"),
+    insert(lining_front, into = front),
 ])
 
 require("finished length", front.bottom.length, equals = length)

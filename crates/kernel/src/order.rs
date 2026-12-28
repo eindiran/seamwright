@@ -15,6 +15,7 @@ use crate::check::open_length;
 use crate::fit::{sides, turn};
 use crate::meet::{Stretch, ends_of, joined_by, joints, stretches};
 use crate::mouth::{other_end, pleat_name};
+use crate::nest::{Meeting, check_seam, meeting};
 use crate::outline::EdgeShape;
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
 use crate::stack::{self, fabric_layers};
@@ -189,11 +190,11 @@ pub(crate) struct Work<'a> {
     by_hand: BTreeSet<(&'a str, &'a str)>,
     /// Pieces of work that something was put into, and the seams that were sewn on it after that.
     filled: BTreeSet<&'a str>,
-    /// The pieces that were put into others, with those others.
-    pub nested: Vec<[Vec<&'a str>; 2]>,
+    /// The pieces that were put into others, with those others, and the sides that meet.
+    pub nested: Vec<([Vec<&'a str>; 2], Option<Meeting>)>,
     late: BTreeSet<&'a str>,
     /// Pieces that lie flat on others, such as a patch pocket. Their edges are no way into the work.
-    patches: BTreeSet<&'a str>,
+    pub patches: BTreeSet<&'a str>,
     /// Pieces that lie on each other as one, by a stack or by fusing.
     pub layered: Vec<Vec<&'a str>>,
     /// Two pieces with their right sides outside, since the seam between them was turned.
@@ -300,6 +301,7 @@ impl<'a> Work<'a> {
                 Vec::new()
             }
             Operation::Insert { piece, into } => {
+                let met = meeting(self, piece, into);
                 // A lining stays with its right side in, where it is seen.
                 let inner = self.joined_to(piece);
                 let seams: Vec<&str> = self.inside_out.iter().copied().collect();
@@ -307,7 +309,7 @@ impl<'a> Work<'a> {
                 for seam in seams.into_iter().filter(of_inner).collect::<Vec<_>>() {
                     self.inside_out.remove(seam);
                 }
-                self.nested.push([inner, self.joined_to(into)]);
+                self.nested.push(([inner, self.joined_to(into)], met));
                 self.tie([piece.as_str(), into.as_str()]);
                 self.filled.extend(self.joined_to(piece));
                 Vec::new()
@@ -380,6 +382,7 @@ impl<'a> Work<'a> {
         let mut found: Vec<Diagnostic> = unmade.collect();
         found.extend(self.crosses_too_early(name, seam));
         found.extend(self.lies_inside_out(name, seam));
+        found.extend(check_seam(self, name, seam));
         found.extend(stack::check_seam(self.design, name, seam));
         // A stuffed limb that is caught between two layers is held at its flat end.
         if holding(self.design, seam)
@@ -411,6 +414,22 @@ impl<'a> Work<'a> {
         found.extend(self.sealed(name));
         found.extend(self.caught_inside_out(name));
         found
+    }
+
+    pub fn design(&self) -> &'a Design {
+        self.design
+    }
+
+    /// Whether the right sides are inside the part of the work that a piece is in. `None` for a part
+    /// without a seam that was sewn with right sides together.
+    pub fn has_right_side_in(&self, piece: &str) -> Option<bool> {
+        let part = self.joined_to(piece);
+        let holds = |seam: &&str| self.pieces_of(seam).iter().any(|p| part.contains(p));
+        if self.inside_out.iter().any(holds) {
+            Some(true)
+        } else {
+            self.right_out.iter().any(holds).then_some(false)
+        }
     }
 
     /// Two pieces that were sewn right sides together and turned have their wrong sides against each

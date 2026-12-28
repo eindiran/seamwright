@@ -1551,3 +1551,36 @@ steps([sew("shell"), sew("lining"), turn(through = shell[0].top), insert(lining[
         "{lines:?}"
     );
 }
+
+/// A bag is turned and put into its lining before the rim is sewn, and the lining is pushed into the bag at
+/// the end.
+#[test]
+fn the_steps_say_which_sides_meet() {
+    let source = r#"
+def bag(name, opening):
+    f, b = rectangle(name + "_front", 20 * cm, 30 * cm), rectangle(name + "_back", 20 * cm, 30 * cm)
+    seam(name, [f.left, f.bottom, f.right], [b.right, b.bottom, b.left], allowance = 1 * cm, opening = opening)
+    return f, b
+s, l = bag("shell", None), bag("lining", (40 * pct, 60 * pct))
+seam("rim", [s[0].top, s[1].top], [l[0].top, l[1].top], allowance = 1 * cm)
+steps([sew("shell"), sew("lining"), sew("rim"), turn(through = "lining"), close("lining"), insert(l[0], into = s[0])])
+"#;
+    let (shell, lining) = ("shell_front + shell_back", "lining_front + lining_back");
+    let both = check_rectangles(source);
+    let before = format!(
+        "Turn {shell} right side out and put it into {lining}, right sides together. Sew seam C"
+    );
+    assert!(both.contains(&before), "{both}");
+    let after = format!("Push {lining} into {shell}, wrong sides together.");
+    assert!(both.contains(&after), "{both}");
+    let turned = source.replace(
+        "sew(\"rim\"), ",
+        "turn(through = s[0].top), insert(s[0], into = l[0]), sew(\"rim\"), ",
+    );
+    let said = check_rectangles(&turned);
+    let put = format!("Put {shell} into {lining}, right sides together.");
+    assert!(
+        said.contains(&put) && !said.contains("together. Sew"),
+        "{said}"
+    );
+}

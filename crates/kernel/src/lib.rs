@@ -11,6 +11,7 @@ mod hem;
 mod layout;
 mod meet;
 mod mouth;
+mod nest;
 mod order;
 mod outline;
 mod path;
@@ -34,6 +35,7 @@ pub use grade::check_sizes;
 pub use handle::obstacles;
 pub use layout::{FabricLayout, Lain, Rows, fabric_layouts, rows};
 pub use mouth::{PleatLines, Pressed, pleats, pressed};
+pub use nest::{Meeting, Nesting, insertion, nesting};
 pub use order::{is_folded_late, stuffed_volume_mm3, worked_on};
 pub use outline::{EdgeShape, corner_angles, rise_mm, signed_area};
 pub use path::{

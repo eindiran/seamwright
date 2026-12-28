@@ -968,3 +968,23 @@ steps([sew("bag"), turn(through = front.top), sew("ring"), sew("ring_in"), sew("
         Code::NoWayToTurn,
     );
 }
+
+/// A lining that is inside out in a turned bag has its wrong side against the bag's.
+#[test]
+fn the_rim_seam_needs_the_sides_that_meet() {
+    let bag = r#"
+def bag(name, opening):
+    f, b = piece(name + "_front", square), piece(name + "_back", square)
+    seam(name, [f.left, f.bottom, f.right], [b.right, b.bottom, b.left], allowance = 1 * cm, opening = opening)
+    return f, b
+s, l = bag("shell", None), bag("lining", (40 * pct, 60 * pct))
+seam("rim", [s[0].top, s[1].top], [l[0].top, l[1].top], allowance = 1 * cm)
+steps([sew("shell"), sew("lining"), turn(through = s[0].top), insert(s[0], into = l[0]), sew("rim"), turn(through = "lining"), close("lining")])
+"#;
+    mistake(
+        bag,
+        "insert(s[0], into = l[0])",
+        "insert(l[0], into = s[0])",
+        Code::StepOrder,
+    );
+}

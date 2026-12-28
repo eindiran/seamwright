@@ -1073,7 +1073,7 @@ impl<'a> Handling<'a, '_> {
                 .copied()
         };
         // A lining is folded over together with the shell that it was put into.
-        let nested = self.work.nested.iter().filter_map(|[inner, outer]| {
+        let nested = self.work.nested.iter().filter_map(|([inner, outer], _)| {
             let (inside, around) = (thickest(Some(inner))?, thickest(Some(outer))?);
             Some((inside.0 + around.0, around.1))
         });
