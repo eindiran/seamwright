@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use seamwright::{
-    Answer, Brief, Checked, DxfFiles, Film, Job, Lists, Made, Page, PaperSize, Shop, Sizes, blocks,
+    Answer, Brief, Checked, DxfFiles, Job, Lists, Made, Page, PaperSize, Shop, Sizes, blocks,
     built_in, built_in_machine, built_in_machine_names, built_in_names, examples, guide, serve,
     write,
 };
@@ -147,26 +147,8 @@ enum Command {
         #[arg(long, value_enum, default_value_t = PaperSize::A4)]
         paper: PaperSize,
     },
-    /// Show the steps in motion: a picture of each and a film. Blender has to be installed
-    Film {
-        #[command(flatten)]
-        input: Input,
-        /// The directory to write to
-        #[arg(short, long, default_value = "out")]
-        output: PathBuf,
-        /// Only the pictures, which takes seconds. A film takes about 10 seconds for each step
-        #[arg(long)]
-        no_film: bool,
-        /// The Blender program, when it is not on the PATH or in /Applications
-        #[arg(long)]
-        blender: Option<PathBuf>,
-    },
     /// Serve these commands to an agent as MCP tools, over standard input and output
-    Mcp {
-        /// The Blender program, when it is not on the PATH or in /Applications
-        #[arg(long)]
-        blender: Option<PathBuf>,
-    },
+    Mcp,
 }
 
 fn main() -> ExitCode {
@@ -293,32 +275,7 @@ fn run(command: Command) -> anyhow::Result<bool> {
         } => {
             return shop(&files, &sizes, &style.style, output.as_deref(), paper);
         }
-        Command::Film {
-            input,
-            output,
-            no_film,
-            blender,
-        } => {
-            let checked = input.check(None)?;
-            let film = Film::new(blender, !no_film, &())?;
-            let Some(Made { result, notes }) = checked.shoot(&film, &output)? else {
-                eprintln!("nothing was drawn, because the design has errors");
-                return Ok(false);
-            };
-            for note in &notes {
-                eprintln!("{note}");
-            }
-            let names = result.iter().filter_map(|file| file.file_name());
-            let names: Vec<String> = names.map(|n| n.to_string_lossy().into_owned()).collect();
-            let is_step = |name: &&String| name.starts_with(|c: char| c.is_ascii_digit());
-            let steps = names.iter().filter(is_step).count();
-            eprintln!(
-                "wrote a picture of each of the {steps} steps, {} to {}",
-                names[steps..].join(", "),
-                output.display()
-            );
-        }
-        Command::Mcp { blender } => serve(blender)?,
+        Command::Mcp => serve()?,
     }
     Ok(true)
 }

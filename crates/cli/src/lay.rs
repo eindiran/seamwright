@@ -447,6 +447,29 @@ fn mirror_line(by: Affine, left: &[Point]) -> Option<(Point, Vec2)> {
     Some((at.to_point(), if side >= 0.0 { way } else { -way }))
 }
 
+/// The ring of a patch where it lies on the piece that it is sewn onto.
+pub(crate) fn lies(design: &Design, rings: &[Ring], operation: &Operation) -> Option<Vec<Point>> {
+    let Operation::SewOn {
+        piece, onto, at, ..
+    } = operation
+    else {
+        return None;
+    };
+    let ring = rings.iter().find(|r| r.piece == *piece)?;
+    let way = |piece: &str| {
+        if design.pieces[piece].mirrored {
+            -1.0
+        } else {
+            1.0
+        }
+    };
+    let (patch, below) = (way(piece), way(onto));
+    let place = |p: &seamwright_model::Point| {
+        Point::new(below * (patch * p.x_mm + at.x_mm), p.y_mm + at.y_mm)
+    };
+    Some(ring.points.iter().map(place).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -379,8 +379,6 @@ steps(
     ]
 )
 
-on_top(forehead.crown_mid)
-
 require("sitting height with upright ears", side.distance("base_front", "crown") + ear_h, equals = height, within = 10 * mm)
 require("flat sitting base length", left.base.length, at_least = 65 * mm)
 require("wide sitting base for stability", 74 * s, at_least = 65 * mm)

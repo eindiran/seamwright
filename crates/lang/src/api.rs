@@ -579,15 +579,6 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         })
     }
 
-    /// Says which edges are on top of a finished toy, for its pictures.
-    fn on_top<'v>(edges: Value<'v>, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<NoneType> {
-        let edges = whole_edges(edges)?;
-        edit(eval, |design, _| {
-            design.on_top = edges;
-            Ok(NoneType)
-        })
-    }
-
     fn given<'v>(
         name: &str,
         value: Value<'v>,

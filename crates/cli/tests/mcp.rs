@@ -3,7 +3,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -106,7 +105,7 @@ fn every_tool_says_what_it_takes() {
     for name in &names {
         assert!(instructions.contains(name), "the instructions name {name}");
     }
-    assert_eq!(names.len(), 7, "{names:?}");
+    assert_eq!(names.len(), 6, "{names:?}");
     let skill = include_str!("../../../skills/seamwright/SKILL.md");
     let is_tool = |word: &&str| {
         word.ends_with("_design") || word.starts_with("read_") || word.starts_with("shop_")
@@ -116,8 +115,7 @@ fn every_tool_says_what_it_takes() {
     }
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
-        // What writes a file waits behind a film in some clients.
-        let writes = ["export_design", "film_design", "shop_for_designs"].contains(&name);
+        let writes = ["export_design", "shop_for_designs"].contains(&name);
         assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{name}");
         let schema = &tool["inputSchema"];
         assert_eq!(schema["additionalProperties"], false, "{tool}");
@@ -275,113 +273,6 @@ fn patterns_are_shown_and_written() {
     let (why, is_error) = client.told("export_design", &json!({"file": wrong, "output_dir": none}));
     assert!(is_error && why.contains("wrong.star:1:"), "{why}");
     assert!(!none.exists());
-}
-
-/// A stand-in for Blender, which works until it is stopped.
-fn endless_blender(folder: &Path) -> PathBuf {
-    let started = folder.join("started");
-    fake_blender(
-        folder,
-        &format!("echo $$ > {}\nexec sleep 60", started.display()),
-    )
-}
-
-fn fake_blender(folder: &Path, script: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let program = folder.join("blender");
-    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("a script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-        .expect("it can be run");
-    program
-}
-
-/// A client may give up on a call that says nothing for a minute.
-#[test]
-fn a_film_tells_how_far_it_is() {
-    let folder = tempfile::tempdir().unwrap();
-    // The ninth argument is the directory for the pictures.
-    let script = r#"shift 9
-echo "COUNT 3 0"
-touch "$1/01.png"; sleep 2.5; touch "$1/02.png"; sleep 1.5; touch "$1/finished.png""#;
-    let blender = fake_blender(folder.path(), script);
-    let (mut client, _) = Client::start(&["--blender", blender.to_str().unwrap()]);
-    let arguments = json!({"file": example("pouch"), "output_dir": folder.path().join("film")});
-    let answer = client.ask(
-        "tools/call",
-        &json!({"name": "film_design", "arguments": arguments, "_meta": {"progressToken": "film"}}),
-    );
-    assert_ne!(answer["result"]["isError"], true, "{answer}");
-    let told: Vec<&Value> = client
-        .heard
-        .iter()
-        .filter(|m| m["method"] == "notifications/progress")
-        .map(|m| &m["params"])
-        .collect();
-    let done: Vec<f64> = told
-        .iter()
-        .map(|p| p["progress"].as_f64().expect("a number"))
-        .collect();
-    assert!(done.len() >= 3, "{told:?}");
-    assert!(done.windows(2).all(|two| two[0] < two[1]), "{done:?}");
-    assert!(done[0] >= 1.0 && done[0] < 2.0, "{done:?}");
-    assert!(done.last().is_some_and(|last| *last >= 2.0), "{done:?}");
-    assert_eq!(told[0]["progressToken"], "film");
-    assert_eq!(told[0]["total"], 3.0);
-    assert_eq!(told[0]["message"], "drawing the pictures");
-}
-
-fn wait_for(what: &str, mut is_done: impl FnMut() -> bool) {
-    let start = Instant::now();
-    while !is_done() {
-        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn is_running(pid: &str) -> bool {
-    let out = Command::new("ps")
-        .args(["-p", pid])
-        .output()
-        .expect("ps runs");
-    out.status.success()
-}
-
-/// Starts a film that does not end. Returns the number of its call, and the process that draws it.
-fn endless_film(client: &mut Client, folder: &Path) -> (u64, String) {
-    let started = folder.join("started");
-    let arguments = json!({"file": example("pouch"), "output_dir": folder.join("film")});
-    let id = client.begin(
-        "tools/call",
-        &json!({"name": "film_design", "arguments": arguments}),
-    );
-    let mut pid = String::new();
-    wait_for("the film starts", || {
-        pid = std::fs::read_to_string(&started).unwrap_or_default();
-        pid.ends_with('\n')
-    });
-    std::fs::remove_file(started).expect("it was there");
-    (id, pid.trim().to_owned())
-}
-
-#[test]
-fn blender_stops_with_the_call_and_with_the_client() {
-    let folder = tempfile::tempdir().unwrap();
-    let blender = endless_blender(folder.path());
-    let (mut client, _) = Client::start(&["--blender", blender.to_str().unwrap()]);
-
-    let (id, pid) = endless_film(&mut client, folder.path());
-    let (page, _) = client.told("read_guide", &json!({"page": "making"}));
-    assert!(!page.is_empty(), "the server answers during a film");
-    let params = json!({"requestId": id, "reason": "enough"});
-    client.send(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": params}));
-    wait_for("a canceled film stops", || !is_running(&pid));
-
-    let (_, pid) = endless_film(&mut client, folder.path());
-    client.to = None;
-    wait_for("the server ends", || {
-        client.server.try_wait().unwrap().is_some()
-    });
-    assert!(!is_running(&pid), "Blender ends with the server");
 }
 
 /// A design with a mistake is checked, mended, and handed over, with the same server all the time. It has to

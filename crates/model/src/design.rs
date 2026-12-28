@@ -113,9 +113,6 @@ pub struct Design {
     /// How many of the finished product are made. The steps are for one of them.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub make: usize,
-    /// The edges that are on top of the finished work, for its pictures.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on_top: Vec<EdgeName>,
     /// `None` for a design in one size.
     pub sizes: Option<SizeTable>,
     pub inputs: BTreeMap<String, Sourced<Quantity>>,
@@ -147,7 +144,6 @@ impl Default for Design {
             for_age_years: None,
             is_for_bed: false,
             make: 1,
-            on_top: Vec::new(),
             sizes: None,
             inputs: BTreeMap::new(),
             materials: BTreeMap::new(),

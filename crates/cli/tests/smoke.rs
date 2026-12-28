@@ -1,8 +1,6 @@
 //! Whole designs go through every command. The results are only looked at from outside: files that open and
 //! are not empty, and no answer that contradicts another one. `trials.rs` and `outputs.rs` have the details.
 
-#[path = "common/blender.rs"]
-mod blender;
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -204,56 +202,6 @@ fn look_at_commands(design: &Path) -> Vec<String> {
 #[test]
 fn every_design_goes_through_every_command() {
     each(&whole_designs(), 8, look_at_commands);
-}
-
-/// Every step has a picture, and the film scripts have no doubt about any of them.
-fn look_at_pictures(design: &Path) -> Vec<String> {
-    let mut wrong = Wrong::default();
-    let folder = tempfile::tempdir().expect("a directory");
-    let to = plain(folder.path());
-    let out = seamwright(&["film", plain(design), "--no-film", "-o", to]);
-    if !wrong.ran("film", &out) {
-        return wrong.0;
-    }
-    let said = String::from_utf8_lossy(&out.stderr);
-    wrong.unless(!said.contains("may be wrong"), || said.clone().into_owned());
-    let steps = report(design).map_or(0, |r| count(&r["instructions"]));
-    let steps = (1..=steps).map(|step| format!("{step:02}.png"));
-    for name in steps.chain(["finished.png".to_owned()]) {
-        let size = folder.path().join(&name).metadata().map_or(0, |m| m.len());
-        wrong.unless(size > 20_000, || format!("{name} has {size} bytes"));
-    }
-    wrong.0
-}
-
-/// Those that take a few seconds: a bound pad, a round sack with a cord, an apron, and a bag with a lining.
-const QUICK: [&str; 4] = ["sit_pad", "stuff_sack", "pocket_apron", "laptop_tote"];
-
-fn products(is_quick: bool) -> Vec<PathBuf> {
-    let name = |file: &PathBuf| {
-        file.file_stem()
-            .expect("a name")
-            .to_string_lossy()
-            .into_owned()
-    };
-    let mut found = designs("tests/trials/products");
-    found.retain(|file| QUICK.contains(&&*name(file)) == is_quick);
-    found
-}
-
-#[test]
-fn products_have_a_picture_of_each_step() {
-    if blender::find().is_some() {
-        each(&products(true), 4, look_at_pictures);
-    }
-}
-
-#[test]
-#[ignore = "takes minutes. `make smoke` runs it"]
-fn the_other_products_have_a_picture_of_each_step() {
-    if blender::find().is_some() {
-        each(&products(false), 3, look_at_pictures);
-    }
 }
 
 #[test]

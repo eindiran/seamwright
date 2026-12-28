@@ -17,8 +17,7 @@ use seamwright_model::{
 
 use crate::drawing::{Drawing, Look};
 use crate::ink::{Page, Part, Sides, WHITE, ZIP};
-use crate::lay::{Flat, Join, Table};
-use crate::scene::lies;
+use crate::lay::{Flat, Join, Table, lies};
 use crate::style::{Paint, Rgb, mixed};
 
 /// Pieces lie as they are drawn, unless the largest one is so many times as long as wide and
@@ -834,9 +833,7 @@ impl<'a> Figures<'a> {
         let points = lies(self.table.design, &self.table.rings, operation)?;
         let flat = Flat::from([(below, Affine::IDENTITY)]);
         let flat = self.in_a_row(&[flat], &[]).pop()?;
-        let points = points
-            .iter()
-            .map(|p| flat[&below] * Point::new(p.x_mm, p.y_mm));
+        let points = points.iter().map(|p| flat[&below] * *p);
         let points: Vec<Point> = points.collect();
         let mut out = Vec::new();
         self.lay(&flat, None, None, &mut out);
