@@ -669,6 +669,32 @@ impl Sketch<'_> {
         }
     }
 
+    /// Where a seam stays open, and for which of the pieces when that is not so for all.
+    pub fn openings(&mut self, pattern: &CutPattern) {
+        if !self.look.style.show.notes {
+            return;
+        }
+        for opening in &pattern.openings {
+            let text = if opening.names.len() == pattern.pieces.len() {
+                "leave open".to_owned()
+            } else {
+                format!("leave open on {}", opening.names.join(", "))
+            };
+            self.beside(opening.at, opening.inward, Role::Note, &text);
+        }
+    }
+
+    /// The names of the edges, where there is room for them.
+    pub fn edges(&mut self, pattern: &CutPattern) {
+        if !self.look.style.show.edges {
+            return;
+        }
+        for edge in &pattern.edges {
+            let name = &edge.names[0];
+            self.beside_if(edge.at, edge.inward, Role::Note, name, true);
+        }
+    }
+
     /// Past the tip of a dart, or beside one of its legs where the tip is crowded.
     fn beside_dart(&self, [from, tip, to]: [Point; 3], ahead: Vec2, text: &str) -> (Point, Vec2) {
         // Clear of the circle at the tip.
@@ -1017,6 +1043,7 @@ pub(crate) fn pattern_across(
     }
     sketch.labels(&pattern);
     sketch.notch_owners(&pattern);
+    sketch.openings(&pattern);
     if style.show.marks && style.show.notes {
         sketch.mark_names(&pattern);
     }
@@ -1024,6 +1051,7 @@ pub(crate) fn pattern_across(
     if style.show.grain {
         sketch.grain();
     }
+    sketch.edges(&pattern);
     sketch.out
 }
 
@@ -1049,6 +1077,8 @@ pub(crate) fn moved(pattern: &CutPattern, by: Vec2) -> CutPattern {
         .chain(out.own_notches.iter_mut().map(|(_, notch)| notch))
         .flat_map(|n| [&mut n.outer, &mut n.inner]);
     let labels = out.labels.iter_mut().map(|l| &mut l.at);
+    let places = out.openings.iter_mut().chain(&mut out.edges);
+    let labels = labels.chain(places.map(|p| &mut p.at));
     for p in lines
         .chain(marks)
         .chain(darts)

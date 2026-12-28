@@ -94,6 +94,14 @@ impl<'a> Table<'a> {
         rows.filter_map(place).collect()
     }
 
+    /// Where the points of [`Self::line`] are along the seam, as fractions of it.
+    pub fn places_along(&self, seam: &str, layer: usize, flat: &Flat) -> Vec<f64> {
+        let known = &self.seams[seam];
+        let rows = known.places.iter().zip(&known.at);
+        let here = rows.filter(|(row, _)| flat.contains_key(&row[layer].0));
+        here.map(|(_, at)| *at).collect()
+    }
+
     /// The pieces of a layer, the one with the longest part of the seam first.
     pub fn layer(&self, seam: &str, layer: usize) -> Vec<usize> {
         let mut counts: BTreeMap<usize, usize> = BTreeMap::new();

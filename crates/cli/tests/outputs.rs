@@ -470,7 +470,7 @@ steps([attach(hook, to = back, at = "closing"), stack([pad, top]), sew("around")
 "#,
     );
     for part in [
-        "half: cut 2 from canvas, 1 with the pattern turned over (back) (320 mm",
+        "half: cut 2 from canvas, 1 of them with the pattern turned over (back) (320 mm",
         "(300 mm across the grain, 500 mm along it): pad. Measure it on the fabric. The PDF has no pages",
         "hook tape, 20 mm wide: 44 cm\n",
         "Stitch hook onto back along the mark \"closing\"",
@@ -1165,4 +1165,28 @@ steps([sew("around"), turn(through = "around"), insert_pad("cushion pad 40 x 40 
         text.contains("the work is filled while its right sides are inside"),
         "{text}"
     );
+}
+
+/// A lining that was drawn a second time prints as many pages again.
+#[test]
+fn a_second_panel_of_one_outline_is_named() {
+    let mat = r#"
+def shape(name, high = 12 * cm, marks = {}):
+    return panel(name, fabric = canvas,
+        points = {"a": (0 * cm, 0 * cm), "b": (30 * cm, 0 * cm), "c": (30 * cm, high), "d": (0 * cm, 20 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "slope": line("c", "d"), "left": line("d", "a")}, marks = marks)
+names = ["bottom", "right", "slope", "left"]
+outer, lining = piece("outer", shape("outer", marks = {"label": (5 * cm, 5 * cm)})), piece("lining", shape("lining"), mirrored = True)
+seam("around", [outer.edge(n) for n in names], [lining.edge(n) for n in names], allowance = 1 * cm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+    let text = check_rectangles(mat);
+    for part in [
+        "lining: cut 1 from canvas, with the pattern turned over (",
+        "outer. Its outline is that of lining. With one panel for both, the PDF has fewer pages",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let other = mat.replace("shape(\"lining\")", "shape(\"lining\", high = 13 * cm)");
+    assert!(!check_rectangles(&other).contains("Its outline is that of"));
 }

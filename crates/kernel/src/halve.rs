@@ -3,7 +3,7 @@
 use kurbo::Point;
 use seamwright_model::Panel;
 
-use crate::cut::{CutPattern, outer_ends};
+use crate::cut::{CutPattern, EdgeLabel, EdgePlace, outer_ends};
 use crate::path::SAME_PLACE_MM;
 use crate::trims::StrapLines;
 
@@ -31,18 +31,7 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
     if !same_course(&cut_line, &other_half, image) || !is_even(&outer_ends(&whole.notches)) {
         return None;
     }
-    let mut labels = Vec::new();
-    for label in whole.labels.iter().filter(|l| is_here(l.at)) {
-        let other = whole
-            .labels
-            .iter()
-            .find(|l| is_alike(l.at, image(label.at)))?;
-        let mut label = label.clone();
-        if label.texts != other.texts {
-            label.texts[0] = format!("{}, {}", label.texts[0], other.texts[0]);
-        }
-        labels.push(label);
-    }
+    let labels = labels_here(whole, axis, side)?;
     // What is sewn on is not mirrored by itself. A pair of pockets is one on the half, and anything
     // else needs the whole pattern.
     let (own_marks, patches) = whole
@@ -107,10 +96,61 @@ pub(crate) fn halved(whole: &CutPattern, panel: &Panel) -> Option<CutPattern> {
             .map(single)
             .chain(pairs)
             .collect(),
+        openings: whole
+            .openings
+            .iter()
+            .filter(|o| is_here(o.at))
+            .cloned()
+            .collect(),
+        edges: edges_here(whole, axis, side),
         cut_line,
         labels,
         ..whole.clone()
     })
+}
+
+/// The labels on one side, with the texts of both where they differ. `None` when the sides have other
+/// labels.
+fn labels_here(whole: &CutPattern, axis: f64, side: f64) -> Option<Vec<EdgeLabel>> {
+    let image = |p: Point| Point::new(2.0 * axis - p.x, p.y);
+    let here = whole.labels.iter();
+    let here = here.filter(|l| (l.at.x - axis) * side > -SAME_PLACE_MM);
+    let both = here.map(|label| {
+        let is_other = |l: &&EdgeLabel| l.at.distance(image(label.at)) < SAME_PLACE_MM / 2.0;
+        let other = whole.labels.iter().find(is_other)?;
+        let mut label = label.clone();
+        if label.texts != other.texts {
+            label.texts[0] = format!("{}, {}", label.texts[0], other.texts[0]);
+        }
+        Some(label)
+    });
+    both.collect()
+}
+
+/// The names of the edges on one side, as the author gave them to the half. An edge across the fold is
+/// named on this side of it.
+fn edges_here(whole: &CutPattern, axis: f64, side: f64) -> Vec<EdgePlace> {
+    let has = |name: &str| whole.edges.iter().any(|e| e.names[0] == name);
+    let here = whole.edges.iter().filter_map(|edge| {
+        let name = &edge.names[0];
+        let is_here = (edge.at.x - axis) * side > -SAME_PLACE_MM;
+        let short = name
+            .strip_suffix("_l")
+            .or_else(|| name.strip_suffix("_r"))
+            .filter(|short| has(&format!("{short}_l")) && has(&format!("{short}_r")));
+        let mut out = edge.clone();
+        match short {
+            Some(_) if !is_here => return None,
+            Some(short) => out.names = vec![short.to_owned()],
+            None if !is_here => {
+                out.at.x = 2.0 * axis - edge.at.x;
+                out.inward.x = -edge.inward.x;
+            }
+            None => {}
+        }
+        Some(out)
+    });
+    here.collect()
 }
 
 /// The dots of both sides on one of them. One that only one side needs does no harm on the other.

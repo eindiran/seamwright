@@ -968,3 +968,41 @@ seam("around", around(top), around(back), allowance = 5 * mm)
         assert_eq!(free, [] as [usize; 0], "{}", ring.piece);
     }
 }
+
+/// The pattern says where a seam stays open, and names the edges that a step can name.
+#[test]
+fn a_pattern_shows_its_opening_and_its_edges() {
+    let source = r#"
+load("@blocks/shapes.star", "rectangle")
+f = material("f", construction = "woven", usable_width = 1 * m, origin = assumed_from("a test"))
+shape = rectangle("shape", f, 20 * cm, 10 * cm)
+a, b = piece("a", shape), piece("b", shape, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(a), around(b), allowance = 1 * cm, opening = (4 * cm / (60 * cm), 8 * cm / (60 * cm)))
+pad = piece("pad", rectangle("pad", f, 20 * cm, 10 * cm))
+finish(around(pad), "raw", allowance = 0 * mm)
+"#;
+    let patterns = cut_patterns(&evaluate("test.star", source).expect("it runs"));
+    let of = |name: &str| {
+        patterns
+            .iter()
+            .find(|p| p.panel == name)
+            .expect("a pattern")
+    };
+    let [opening] = &of("shape").openings[..] else {
+        panic!("{:?}", of("shape").openings);
+    };
+    assert_eq!(opening.names, ["a", "b"]);
+    assert!(
+        opening.at.distance(kurbo::Point::new(60.0, 0.0)) < 0.01,
+        "{opening:?}"
+    );
+    assert!(opening.inward.y > 0.99, "{opening:?}");
+    let names = |name: &str| -> Vec<String> {
+        let edges = of(name).edges.iter();
+        edges.map(|e| e.names[0].clone()).collect()
+    };
+    assert_eq!(names("shape"), ["bottom", "right", "top", "left"]);
+    assert_eq!(names("pad"), [""; 0]);
+}

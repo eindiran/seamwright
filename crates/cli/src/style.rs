@@ -306,6 +306,7 @@ pub(crate) struct Show {
     pub grain: bool,
     pub marks: bool,
     pub notes: bool,
+    pub edges: bool,
     pub sizes: bool,
 }
 
