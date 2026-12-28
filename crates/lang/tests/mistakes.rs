@@ -928,3 +928,341 @@ steps([attach(hook, to = body, at = "closing")])
         Code::TrimPlace,
     );
 }
+
+/// Nothing holds a pad in a front that has no back yet.
+#[test]
+fn a_pad_goes_into_a_cover_that_is_sewn_up() {
+    let cushion = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+plain([front.top, back.top])
+seam("around", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm)
+steps([sew("around"), turn(through = front.top), insert_pad("pad", through = front.top)])
+"#;
+    mistake(
+        cushion,
+        r#"sew("around"), turn(through = front.top), insert_pad("pad", through = front.top)"#,
+        r#"insert_pad("pad", through = front.top), sew("around"), turn(through = front.top)"#,
+        Code::Stuffing,
+    );
+}
+
+/// A cuff can be one ring that is folded, or two rings that are sewn along their rims. The work stays open
+/// through both.
+#[test]
+fn a_cuff_of_two_rings_keeps_the_work_open() {
+    let bag = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+band = rectangle("cuff", 80 * cm, 10 * cm)
+out, lining = piece("cuff_out", band), piece("cuff_in", band)
+seam("bag", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm)
+seam("ring", out.left, out.right, allowance = 1 * cm)
+seam("ring_in", lining.left, lining.right, allowance = 1 * cm)
+seam("rim", out.top, lining.top, allowance = 1 * cm)
+seam("join", [front.top, back.top], layer(out.bottom, face = "down"), layer(lining.bottom, face = "up"), allowance = 1 * cm)
+steps([sew("bag"), turn(through = front.top), sew("ring"), sew("ring_in"), sew("rim"), turn(through = out.bottom), sew("join")])
+"#;
+    mistake(
+        bag,
+        r#"turn(through = front.top), sew("ring")"#,
+        r#"sew("ring")"#,
+        Code::NoWayToTurn,
+    );
+}
+
+/// A lining that is inside out in a turned bag has its wrong side against the bag's.
+#[test]
+fn the_rim_seam_needs_the_sides_that_meet() {
+    let bag = r#"
+def bag(name, opening):
+    f, b = piece(name + "_front", square), piece(name + "_back", square)
+    seam(name, [f.left, f.bottom, f.right], [b.right, b.bottom, b.left], allowance = 1 * cm, opening = opening)
+    return f, b
+s, l = bag("shell", None), bag("lining", (40 * pct, 60 * pct))
+seam("rim", [s[0].top, s[1].top], [l[0].top, l[1].top], allowance = 1 * cm)
+steps([sew("shell"), sew("lining"), turn(through = s[0].top), insert(s[0], into = l[0]), sew("rim"), turn(through = "lining"), close("lining")])
+"#;
+    mistake(
+        bag,
+        "insert(s[0], into = l[0])",
+        "insert(l[0], into = s[0])",
+        Code::StepOrder,
+    );
+}
+
+/// Two layers of batting go along in the seam around a mitt and in the one at its wrist, where a single edge
+/// says nothing about their side. Felt is the cloth where batting pads it.
+#[test]
+fn batting_lies_like_the_cloth_that_it_pads() {
+    let mitt = r#"
+batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 2 * mm, origin = given_by("test"))
+def shape(name, fabric):
+    return panel(name, fabric = fabric,
+        points = {"a": (0 * cm, 0 * cm), "b": (17 * cm, 0 * cm), "c": (22 * cm, 20 * cm), "d": (3 * cm, 24 * cm)},
+        edges = {"wrist": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "outer": line("d", "a")})
+cloth, lining, pad = shape("cloth", canvas), shape("lining", canvas), shape("pad", batting)
+palm, back = piece("palm", cloth), piece("back", cloth, mirrored = True)
+lp, lb = piece("lining_palm", lining, mirrored = True), piece("lining_back", lining)
+pads = [piece("pad_%d" % i, pad) for i in (1, 2)]
+def around(p):
+    return [p.side, p.top, p.outer]
+seam("around", around(pads[1]), around(pads[0]), around(palm), around(back), allowance = 1 * cm)
+seam("lining", around(lp), around(lb), allowance = 1 * cm, opening = (40 * pct, 60 * pct))
+seam("wrist_palm", pads[1].wrist, pads[0].wrist, palm.wrist, lp.wrist, allowance = 1 * cm)
+seam("wrist_back", back.wrist, lb.wrist, allowance = 1 * cm)
+steps([sew("wrist_palm"), sew("wrist_back"), sew("around"), sew("lining"), turn(through = "lining"), close("lining"), insert(lp, into = palm)])
+"#;
+    assert_eq!(found(mitt), []);
+    let felt = mitt.replace("shape(\"cloth\", canvas)", "shape(\"cloth\", felt)");
+    assert_eq!(found(&felt), [], "batting on felt");
+    let wrong = mitt.replace(
+        "pads[0].wrist, palm",
+        "layer(pads[0].wrist, face = \"down\"), palm",
+    );
+    assert!(found(&wrong).contains(&Code::CornersApart));
+}
+
+/// Two right sides up in one seam bring a wrong side out where it opens.
+#[test]
+fn a_seam_with_all_layers_one_way_up() {
+    let cover = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(front), around(back), allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+    let list = "around(back), allowance";
+    mistake(
+        cover,
+        list,
+        "layer(around(back)[::-1], face = \"up\"), allowance",
+        Code::Stacking,
+    );
+}
+
+/// A cover with batting that no seam holds. `{pads}` are panels with edges in `line()` or `arc()`, and
+/// `{stack}` is the first step.
+#[test]
+fn batting_has_the_outline_of_the_work() {
+    let cover = |pads: &str, stack: &str| {
+        found(&format!(
+            r#"
+batting = material("batting", construction = "nonwoven", usable_width = 1 * m, thickness = 3 * mm, origin = given_by("test"))
+def pad(name, w, h, x = 0 * cm):
+    p = piece(name, panel(name, fabric = batting,
+        points = {{"a": (x, 0 * cm), "b": (x + w, 0 * cm), "c": (x + w, h), "d": (x, h)}},
+        edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}}))
+    finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
+    return p
+def round(name, r):
+    p = piece(name, panel(name, fabric = batting,
+        points = {{"e": (r, 0 * cm), "n": (0 * cm, r), "w": (-r, 0 * cm), "s": (0 * cm, -r)}},
+        edges = {{"ne": arc("e", "n", radius = r), "nw": arc("n", "w", radius = r), "sw": arc("w", "s", radius = r), "se": arc("s", "e", radius = r)}}))
+    finish([p.ne, p.nw, p.sw, p.se], "raw", allowance = 0 * mm)
+    return p
+front, back = piece("front", square), piece("back", square, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(front), around(back), allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+{pads}
+steps([{stack}, sew("around"), turn(through = "around"), close("around")])
+"#
+        ))
+    };
+    assert_eq!(
+        cover("p = pad(\"p\", 40 * cm, 40 * cm)", "stack([p, front])"),
+        []
+    );
+    let round = cover("p = round(\"p\", 20 * cm)", "stack([p, front])");
+    assert_eq!(round, [Code::Stacking]);
+    let halves = "p, q = pad(\"p\", 20 * cm, 40 * cm), pad(\"q\", 20 * cm, 40 * cm)";
+    assert_eq!(cover(halves, "stack([p, q, front])"), [], "side by side");
+    let half = cover(halves, "stack([p, front])");
+    assert!(half.contains(&Code::Stacking), "{half:?}");
+}
+
+/// Velvet has its pile going down. A back that is sewn in upside down shades otherwise than the front.
+#[test]
+fn one_way_fabric_has_one_way_up() {
+    let cushion = r#"
+velvet = material("velvet", construction = "woven", usable_width = 140 * cm, one_way = True, origin = given_by("test"))
+shape = panel("shape", fabric = velvet,
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+front, back = piece("front", shape), piece("back", shape)
+def seams(top, left, bottom, right):
+    seam("top", front.top, top, allowance = 1 * cm)
+    seam("right", front.right, right, allowance = 1 * cm)
+    seam("bottom", front.bottom, bottom, allowance = 1 * cm, opening = (20 * pct, 80 * pct))
+    seam("left", front.left, left, allowance = 1 * cm)
+seams(back.top, back.right, back.bottom, back.left)
+steps([sew("top"), sew("right"), sew("left"), sew("bottom"), turn(through = "bottom"), close("bottom")])
+"#;
+    let right = "seams(back.top, back.right, back.bottom, back.left)";
+    let wrong = "seams(back.bottom, back.left, back.top, back.right)";
+    mistake(cushion, right, wrong, Code::CornersApart);
+    let plain = cushion.replace("one_way = True", "one_way = False");
+    assert_eq!(found(&plain.replace(right, wrong)), []);
+}
+
+/// What passed without a word: seams without room for their stitches, a cord with nothing left to tie, and
+/// a strap end at the very edge.
+#[test]
+fn too_little_to_hold_or_to_tie() {
+    let sheet = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+seam("side", front.right, back.right, allowance = 12 * mm, kind = "french")
+plain([front.top, front.bottom, front.left, back.top, back.bottom, back.left])
+steps([sew("side")])
+"#;
+    mistake(
+        sheet,
+        "allowance = 12 * mm",
+        "allowance = 6 * mm",
+        Code::NoAllowance,
+    );
+    let plain = sheet.replace(", kind = \"french\"", "");
+    mistake(
+        &plain,
+        "allowance = 12 * mm",
+        "allowance = 3 * mm",
+        Code::NoAllowance,
+    );
+    let bag = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+seam("bag", [front.left, front.bottom, front.right.part(0, 0.9)], [back.left, back.bottom, back.right.part(0, 0.9)], allowance = 1 * cm)
+finish([front.right, back.right], "serged", allowance = 1 * cm)
+hem([front.top, back.top], depth = 2 * cm, folds = 1)
+string = cord("string", bought = "cotton cord", diameter = 4 * mm, length = 1 * m)
+steps([sew("bag"), work([front.right, back.right]), work([front.top, back.top]), turn(through = front.top), thread(string, through = [front.top, back.top], note = "through the gap at the side")])
+"#;
+    mistake(bag, "length = 1 * m", "length = 82 * cm", Code::TrimPlace);
+    let tab = r#"
+base = panel("base", fabric = canvas, marks = {"m": (20 * cm, 35 * cm)},
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+p = piece("p", base)
+plain([p.bottom, p.right, p.top, p.left])
+tape = strap("tape", bought = "webbing", width = 3 * cm, length = 20 * cm)
+steps([attach(tape.start, to = p, at = "m")])
+"#;
+    mistake(
+        tab,
+        "(20 * cm, 35 * cm)",
+        "(20 * cm, 39.8 * cm)",
+        Code::TrimPlace,
+    );
+}
+
+/// A bag with a wing at one side. Its rim is as long either way, and only the outline says that the lining
+/// was cut the wrong way around. `{sides}` are the things to make.
+#[test]
+fn a_lining_goes_into_its_shell_one_way_around() {
+    let mitts = |sides: &str, lining_is_mirrored: &str, inserted: &str| {
+        found(&format!(
+            r#"
+shape = panel("shape", fabric = canvas,
+    points = {{"a": (0 * cm, 0 * cm), "b": (16 * cm, 0 * cm), "c": (16 * cm, 10 * cm), "d": (22 * cm, 18 * cm), "e": (16 * cm, 24 * cm), "f": (0 * cm, 24 * cm)}},
+    edges = {{"wrist": line("a", "b"), "low": line("b", "c"), "wing": line("c", "d"), "over": line("d", "e"), "top": line("e", "f"), "side": line("f", "a")}})
+def around(p):
+    return [p.low, p.wing, p.over, p.top, p.side]
+def mitt(side, mirrored):
+    lining_is_mirrored = {lining_is_mirrored}
+    f, b = piece(side + "_f", shape, mirrored = mirrored), piece(side + "_b", shape, mirrored = not mirrored)
+    lf, lb = piece(side + "_lf", shape, mirrored = lining_is_mirrored), piece(side + "_lb", shape, mirrored = not lining_is_mirrored)
+    seam(side + "_shell", around(f), around(b), allowance = 1 * cm)
+    seam(side + "_lining", around(lf), around(lb), allowance = 1 * cm, opening = (80 * pct, 95 * pct))
+    seam(side + "_front", f.wrist, lf.wrist, allowance = 1 * cm)
+    seam(side + "_back", b.wrist, lb.wrist, allowance = 1 * cm)
+    tubes, rims = [sew(side + "_shell"), sew(side + "_lining")], [sew(side + "_front"), sew(side + "_back")]
+    steps({inserted} + [turn(through = side + "_lining"), close(side + "_lining"), insert(lf, into = f)])
+for side, mirrored in {sides}:
+    mitt(side, mirrored)
+"#
+        ))
+    };
+    let both = r#"[("left", False), ("right", True)]"#;
+    for order in ["tubes + rims", "rims + tubes"] {
+        assert_eq!(mitts(both, "not mirrored", order), [], "a pair, {order}");
+        let wrong = mitts(r#"[("left", False)]"#, "mirrored", order);
+        assert!(wrong.contains(&Code::CornersApart), "{order}: {wrong:?}");
+    }
+    // Two pieces that no seam joins are alike as well, and were forgotten.
+    let loose = "a, b = piece('a', square), piece('b', square, mirrored = True)\nplain([a.bottom, a.right, a.top, a.left, b.bottom, b.right, b.top, b.left])\nsteps([manual('Look at them')])\n";
+    assert_eq!(found(loose), [Code::SeparateParts]);
+}
+
+/// Two ears on one edge of a head each turn their corners where they are. That is no twist.
+#[test]
+fn two_limbs_beside_each_other_are_not_twisted() {
+    let ears = r#"
+head = panel("head", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 20 * cm), "e": (12 * cm, 20 * cm), "f": (8 * cm, 20 * cm), "d": (0 * cm, 20 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "seat_r": line("c", "e"), "mid": line("e", "f"), "seat_l": line("f", "d"), "left": line("d", "a")})
+front, back = piece("front", head), piece("back", head, mirrored = True)
+def ear(side):
+    shape = panel("ear_" + side, fabric = canvas, points = {"a": (0 * cm, 0 * cm), "b": (8 * cm, 0 * cm), "t": (4 * cm, 9 * cm)},
+        edges = {"base": line("a", "b"), "r": line("b", "t"), "l": line("t", "a")})
+    o, i = piece(side + "_o", shape), piece(side + "_i", shape, mirrored = True)
+    seam(side, [o.r, o.l], [i.r, i.l], allowance = 1 * cm)
+    seam("seat_" + side, front.edge("seat_" + side), o.base, layer(i.base, face = "up"), back.edge("seat_" + side), allowance = 1 * cm)
+    return [sew(side), turn(through = o.base)]
+steps(ear("l") + ear("r"))
+seam("mid", front.mid, back.mid, allowance = 1 * cm)
+seam("sides", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm, opening = (35 * pct, 65 * pct))
+steps([sew("seat_l"), sew("mid"), sew("seat_r"), sew("sides"), turn(through = "sides"), close("sides")])
+"#;
+    assert_eq!(found(ears), []);
+}
+
+/// A strap that is never made is told once, and so is one that is made too late.
+#[test]
+fn a_loop_without_its_steps_is_told_once() {
+    let loops = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+loop = strap("loop", fabric = canvas, width = 2 * cm, length = 10 * cm)
+seam("side", front.right, back.right, allowance = 1 * cm, caught = [(loop.start, 5 * cm), (loop.end, 5 * cm)])
+plain([front.top, front.bottom, front.left, back.top, back.bottom, back.left])
+steps(loop.steps + [sew("side")])
+"#;
+    assert_eq!(found(loops), []);
+    assert_eq!(
+        found(&loops.replace("loop.steps + ", "")),
+        [Code::StepOrder]
+    );
+    let late = loops.replace(
+        "loop.steps + [sew(\"side\")]",
+        "[sew(\"side\")] + loop.steps",
+    );
+    assert_eq!(found(&late), [Code::StepOrder]);
+}
+
+/// All that is wrong in the same way is in one message.
+#[test]
+fn a_message_names_every_piece_and_every_seam() {
+    let source = r#"
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm, origin = given_by("test"))
+cotton = material("cotton", construction = "woven", usable_width = 60 * cm, origin = given_by("test"))
+outer = rectangle("outer", canvas, 70 * cm, 70 * cm)
+lining = rectangle("lining", cotton, 70 * cm, 70 * cm)
+a, b, c, d = piece("a", outer), piece("b", outer), piece("c", lining), piece("d", lining)
+for name, x, y in [("shell", a, b), ("inside", c, d)]:
+    seam(name, edges(x), edges(y, backward = True), allowance = 1 * cm, opening = (0.05, 0.1), open_for = "a test")
+steps([sew("shell"), sew("inside")])
+"#;
+    let found = check(&evaluate("test.star", source).expect("the design runs"));
+    let messages: Vec<&str> = found.iter().map(|d| d.message.as_str()).collect();
+    let is_there = |text: &str| messages.iter().any(|m| m.contains(text));
+    assert!(
+        is_there(
+            "pieces \"c\" and \"d\" are 720 mm across the grain, but \"cotton\" is 600 mm wide"
+        ),
+        "{messages:?}"
+    );
+    assert!(
+        is_there("no step turns it after seams \"inside\" and \"shell\""),
+        "{messages:?}"
+    );
+}

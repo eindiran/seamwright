@@ -38,7 +38,8 @@ The limits of what fits come from the machine. The limits of what is difficult a
 
 `seamwright film design.star -o out` has [Blender](https://www.blender.org) act the steps out. It writes
 a picture of each step, `finished.png`, and `steps.mp4`, and for work that stands also `side.png` and
-`above.png`. `--no-film` leaves the film out, and takes seconds.
+`above.png`. Where a seam covers a layer or a strap, `05-between.png` shows it before, and `05.png` the
+seam. `--no-film` leaves the film out, and takes seconds.
 
 - Look at the pictures before you hand a design over: a piece that is sewn on upside down, or work that
   stays inside out, is easier to see than to read
@@ -55,7 +56,7 @@ a picture of each step, `finished.png`, and `steps.mp4`, and for work that stand
 ## Cut by a service, or drawn on in another program
 
 `seamwright export design.star -o out --dxf parts` writes a DXF for each shape to cut, and `parts.csv` with
-the fabric, the count, and the size of each. `--sizes M` takes one size.
+the fabric, the count, and the size of each. All sizes are written, and `--sizes M` takes one.
 
 - A file has one closed outline and nothing else, in millimeters at true size, with the allowance. No piece
   is halved on a fold, and what is cut turned over has a file of its own. Notches are left out
@@ -63,9 +64,10 @@ the fabric, the count, and the size of each. `--sizes M` takes one size.
 - Shapes are for washed fabric. A warning names each fabric that shrinks
 
 `--dxf garment` writes one file for a garment CAD program, with all sizes. Each piece is a block, and its
-lines are on numbered layers: 1 cut line, 4 notches, 7 grain, 8 marks, 14 sewing line, 15 names. The layers
-follow ASTM D6673, and the file was not checked against that standard or in such a program. It has no
-grading rules, so another program cannot make more sizes from it.
+lines are on numbered layers: 1 cut line, 7 grain, 8 marks and notches, 14 sewing line, 15 names. The base
+size also has its notches as points on layer 4. The layers follow ASTM D6673, and the file was not checked
+against that standard or in such a program. It has no grading rules, so another program cannot make more
+sizes from it.
 
 Both are DXF release 12. Its polylines are read by [Inkscape](https://inkscape.org) and
 [FreeCAD](https://www.freecad.org), and not by [OpenSCAD](https://openscad.org).

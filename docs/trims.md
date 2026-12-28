@@ -20,7 +20,8 @@ Names are shared with pieces, so a strap needs a name of its own.
 | `allowance` | Of a tube. The default is 10 mm |
 | `across` | `True` cuts the strip across the fabric. Along the grain, a long strap decides how much fabric to buy |
 
-`length` leaves out what is caught in a seam. That is added to the strip, or to the length to buy.
+`length` leaves out what is caught in a seam. That is added to the strip, or to the length to buy. What lies
+under the stitches of `attach()` is not added: make the strap longer by about its width for each such end.
 A fabric strap that is not caught needs closed ends, or a `finish()` of `belt.start` and
 `belt.end`. Put `handle.steps` where the strap is made, before it is used.
 
@@ -136,10 +137,13 @@ fluff = filling("polyester fiberfill", firmness = "medium")      # or soft, firm
 steps([..., turn(through = "side"), stuff(through = "side", filling = fluff), close("side")])
 ```
 
-The weight on the shopping list comes from a rough volume, which is guessed from the area of the
-pieces around it. Give the volume when it is known, and for work with a lining, whose pieces count
+The shopping list has a rough volume, which is guessed from the area of the pieces around it, and the
+weight of fiber, but not of anything else, such as rice. Give the volume when it is known, and for work with a lining, whose pieces count
 twice: `stuff(..., volume = width * height * depth)`. A step for a cushion pad or a piece of foam, which
-also goes on the shopping list: `insert_pad("cushion pad 40 x 40 cm", through = "side")`.
+also goes on the shopping list: `insert_pad("cushion pad 40 x 40 cm", through = "side", size = (40 * cm, 40 * cm))`.
+Without `size`, the gap is compared with the cover.
+
+The pictures stand a toy on its limbs. When it lies in them, `on_top(left.back)` names its upper edge.
 
 A limb is sewn, turned, and stuffed through its open end. Then a seam of the body catches it between
 two layers, or it is sewn onto the finished body by hand:

@@ -31,6 +31,8 @@ class Part:
     ring: Indices
     allowance: Points
     faces: Indices
+    # How much of the allowance is seen once it is folded, which is half of it in a double hem.
+    band: Points = field(default_factory=lambda: np.zeros(0))
     # Empty for a piece of the pattern, else what became of one: ribbon, strip, or bow. A motif is
     # embroidered.
     kind: str = ""
@@ -58,7 +60,8 @@ class Rider:
     points: Indices
     corners: Indices
     shares: Points
-    above: float
+    # One height for all points, or one for each.
+    above: float | Points
     whole: Indices
     # What is left of the height where the piece lies flat. A high strap hides what is behind it.
     on_flat: float = 1.0
@@ -101,6 +104,8 @@ class Work:
             part = self._add(piece["piece"], piece["fabric"], points, faces)
             part.ring = part.points[: len(corners)]
             part.allowance = np.array(piece["allowance_mm"]) * MM
+            folds = {e: f.get("folds", 1) for e, f in piece["finishes"].items()}
+            part.band = part.allowance / [max(folds.get(edge, 1), 1) for edge in piece["edges"]]
             rings.append(part)
         self._pieces = rings
         self.bows: dict[str, Points] = {}
@@ -114,9 +119,13 @@ class Work:
         for name, bow in scene["bows"].items():
             self._bow(name, bow)
         self.motifs: dict[int, int] = {}
+        # The part of a line that a step stitches along, and its points in order.
+        self.tracks: dict[int, tuple[int, list[Indices]]] = {}
         for i, step in enumerate(scene.get("steps", [])):
             if step["operation"]["type"] == "embroider":
                 self._motif(i, step)
+            elif step["operation"]["type"] == "stitch_line":
+                self._track(i, step["operation"])
         self.number = {p.name: i for i, p in enumerate(self.parts) if not p.kind}
         self.ribbon = {p.name: i for i, p in enumerate(self.parts) if p.kind in ("ribbon", "bow")}
         self.strip = {p.name: i for i, p in enumerate(self.parts) if p.kind == "strip"}
@@ -253,6 +262,39 @@ class Work:
         points = place + np.concatenate([[(0.0, 0.0)], rim])
         self._add(f"motif {step}", data["operation"]["thread"], points, faces).kind = "motif"
         self.motifs[step] = len(self.parts) - 1
+
+    def _track(self, step: int, operation: dict) -> None:
+        """
+        A hairline of cloth along some marks of a piece. The needle follows its points.
+        """
+        host = next(i for i, p in enumerate(self._pieces) if p.name == operation["piece"])
+        size = float(np.linalg.norm(np.ptp(self._rest[host], axis=0)))
+        points: list[Points] = []
+        faces: list[Indices] = []
+        runs = []
+        for mark in operation["marks"]:
+            corners = self.scene["pieces"][host]["marks"][mark]
+            line = np.array([(p["x_mm"], p["y_mm"]) for p in corners]) * MM
+            along = np.append(0.0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1)))
+            count = max(2, math.ceil(along[-1] / (0.02 * size)) + 1)
+            at = np.linspace(0, along[-1], count)
+            path = np.column_stack([np.interp(at, along, line[:, i]) for i in range(2)])
+            way = np.gradient(path, axis=0)
+            way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
+            aside = 0.05 * MM * np.column_stack([-way[:, 1], way[:, 0]])
+            first = sum(len(p) for p in points)
+            here = first + np.arange(count)
+            points += [path, path + aside]
+            a, b = here[:-1], here[1:]
+            faces += [
+                np.column_stack([a, b, b + count]),
+                np.column_stack([a, b + count, a + count]),
+            ]
+            runs.append(here)
+        fabric = self.parts[host].fabric
+        part = self._add(f"line {step}", fabric, np.concatenate(points), np.concatenate(faces))
+        part.kind = "track"
+        self.tracks[step] = (len(self.parts) - 1, [part.points[run] for run in runs])
 
     def on(self, host: int, places: Points) -> "Rider":
         """
@@ -455,7 +497,7 @@ def _filled(ring: Points, step: float, creases: list[Points]) -> tuple[Points, I
     for j in range(int((high[1] - low[1]) / height) + 1):
         for i in range(int((high[0] - low[0]) / step) + 1):
             p = low + np.array([(i + 0.5 * (j % 2)) * step, (j + 0.5) * height])
-            if np.linalg.norm(fixed - p, axis=1).min() > 0.6 * step and _inside(p, ring):
+            if np.linalg.norm(fixed - p, axis=1).min() > 0.6 * step and inside(p, ring):
                 inner.append(p)
     points = np.concatenate([ring, np.array(inner).reshape(-1, 2)])
     count = len(ring)
@@ -469,7 +511,10 @@ def _filled(ring: Points, step: float, creases: list[Points]) -> tuple[Points, I
     return points, np.array(done[2], dtype=np.int64)
 
 
-def _inside(p: Points, ring: Points) -> bool:
+def inside(p: Points, ring: Points) -> bool:
+    """
+    Whether a point lies within a polygon.
+    """
     a, b = ring, np.roll(ring, -1, axis=0)
     crosses = (a[:, 1] > p[1]) != (b[:, 1] > p[1])
     a, b = a[crosses], b[crosses]

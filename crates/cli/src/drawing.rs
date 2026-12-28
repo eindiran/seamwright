@@ -405,24 +405,37 @@ impl Sketch<'_> {
         let shifts = std::iter::successors(Some(0.0), |s| Some(s + step));
         let shifts: Vec<f64> = shifts.take_while(|s| *s <= 2.0 * extent + step).collect();
         let mut places = Vec::new();
-        for away in [0.0, 1.0, 2.0, 3.0] {
+        // A name that can be left out says nothing far away from its line.
+        let (far, wide) = if can_be_left_out {
+            (1.0, 0.8 * extent)
+        } else {
+            (3.0, f64::INFINITY)
+        };
+        for away in [0.0, 1.0, 2.0, 3.0].into_iter().filter(|a| *a <= far) {
             for shift in shifts.iter().flat_map(|s| [*s, -*s]) {
+                if shift.abs() > wide {
+                    continue;
+                }
                 let place = first + along * shift + inward * (away * height);
                 places.push((shift.abs() + 1.5 * away * height, place));
             }
         }
         places.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let is_free = |(_, center): &&(f64, Point)| {
-            self.room.has_room(*center, size, angle)
-                && (!can_be_left_out || self.room.is_uncrossed(*center, size, angle))
-        };
-        let hides_no_text =
-            |(_, center): &&(f64, Point)| self.room.covers_no_box(*center, size, angle);
-        let center = match places.iter().find(is_free) {
-            Some((_, place)) => *place,
+        let is_whole = |center: Point| self.room.is_uncrossed(center, size, angle);
+        let has_room = |center: Point| self.room.has_room(center, size, angle);
+        let hides_no_text = |center: Point| self.room.covers_no_box(center, size, angle);
+        // Lines are also the borders of the pages, where a text would be cut in two.
+        let mut places = places.into_iter().map(|p| p.1);
+        let free = places.clone().find(|p| has_room(*p) && is_whole(*p));
+        let center = match free {
+            Some(place) => place,
             // On a narrow piece, a name would only hide the lines.
             None if can_be_left_out => return false,
-            None => places.iter().find(hides_no_text).map_or(first, |p| p.1),
+            None => {
+                let next = places.clone().find(|p| hides_no_text(*p) && is_whole(*p));
+                next.or_else(|| places.find(|p| hides_no_text(*p)))
+                    .unwrap_or(first)
+            }
         };
         self.put(center, size, angle, role, text);
         true
@@ -555,7 +568,21 @@ impl Sketch<'_> {
 
     /// The seam that has a notch, where the other piece of a pair has none in its place.
     pub fn notch_owners(&mut self, pattern: &CutPattern) {
+        /// Notches this close to each other share one text.
+        const NEAR_MM: f64 = 30.0;
+        if !self.look.style.show.notes {
+            return;
+        }
+        let mut told: Vec<(&String, Point)> = Vec::new();
         for (letter, notch) in &pattern.own_notches {
+            let is_near =
+                |(l, at): &(&String, Point)| *l == letter && at.distance(notch.outer) < NEAR_MM;
+            // At a cut edge without allowance, there is no notch to name.
+            let is_drawn = notch.outer.distance(notch.inner) > 1e-6;
+            if !is_drawn || told.iter().any(is_near) {
+                continue;
+            }
+            told.push((letter, notch.outer));
             let inward = unit(notch.inner - notch.outer);
             let line = &pattern.sewing_line;
             let sides = (0..line.len()).map(|i| (line[i], line[(i + 1) % line.len()]));
@@ -685,21 +712,50 @@ impl Sketch<'_> {
     }
 
     /// Where a seam stays open, and for which of the pieces when that is not so for all.
+    /// The gaps of another size, where they are not at the place of the first one's.
+    pub fn more_openings(&mut self, pattern: &CutPattern, first: &CutPattern) {
+        const SAME_MM: f64 = 3.0;
+        if !self.look.style.show.notes {
+            return;
+        }
+        for opening in &pattern.openings {
+            let mut known = first.openings.iter();
+            if known.any(|o| o.at.distance(opening.at) < SAME_MM) {
+                continue;
+            }
+            // The larger sizes reach beyond the space that is kept free inside the smallest one.
+            let text = "leave open";
+            let (size, angle, reach) = self.box_beside(opening.inward, Role::Note, text);
+            let center = opening.at + opening.inward * reach;
+            if !self.room.hides_text(center, size, angle) {
+                self.put(center, size, angle, Role::Note, text);
+            }
+        }
+    }
+
     pub fn openings(&mut self, pattern: &CutPattern) {
         if !self.look.style.show.notes {
             return;
         }
         for opening in &pattern.openings {
-            let of = if opening.names.len() == pattern.pieces.len() {
+            let is_everywhere = opening.names.len() == pattern.all_pieces().len();
+            let of = if is_everywhere {
                 String::new()
             } else {
-                format!(" on {}", opening.names.join(", "))
+                format!(" at {} only", opening.letters.join(" / "))
             };
             let (at, inward) = (opening.at, opening.inward);
             // In a narrow tip, a shorter text says enough. The instructions name the piece.
-            let mut texts = [format!("leave open{of}"), "leave open".to_owned()].into_iter();
+            let short = if is_everywhere { "leave open" } else { "open" };
+            let mut texts = [format!("leave open{of}"), format!("{short}{of}")].into_iter();
             if !texts.any(|text| self.beside_if(at, inward, Role::Note, &text, true)) {
-                self.beside(at, inward, Role::Note, "open");
+                let letters = opening.letters.join(" / ");
+                let text = if is_everywhere {
+                    "open".to_owned()
+                } else {
+                    format!("open: {letters}")
+                };
+                self.beside(at, inward, Role::Note, &text);
             }
         }
     }
@@ -767,6 +823,7 @@ impl Sketch<'_> {
             return;
         };
         self.out.line(vec![bottom, top], false, "grain", line);
+        self.room.block(&[bottom, top]);
         for (tip, up) in [(top, 1.0), (bottom, -1.0)] {
             let back = tip - Vec2::new(0.0, 1.3 * size * up);
             let half = Vec2::new(0.4 * size, 0.0);
@@ -878,15 +935,25 @@ impl Card {
     }
 }
 
-fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
-    let pattern = nest.base();
-    let wanted = &style.lines;
+/// How many to cut from each fabric, the pattern's own first.
+fn cuts(pattern: &CutPattern) -> Vec<String> {
+    /// More names than this are not read one by one.
+    const MOST_NAMED: usize = 3;
     let (count, make) = (pattern.pieces.len(), pattern.make);
     let all = count * make;
     let each = if make > 1 {
         format!(" ({count} for each)")
     } else {
         String::new()
+    };
+    // With several fabrics on one pattern, each line says what it is for.
+    let has_names = !pattern.twins.is_empty();
+    let use_of = |pieces: &[String], mirrored: &[String]| {
+        if has_names && pieces.len() <= MOST_NAMED && mirrored.is_empty() {
+            format!(": {}", pieces.join(", "))
+        } else {
+            String::new()
+        }
     };
     let cut = match pattern.mirrored.len() {
         // Unfolded, a piece is the same turned over.
@@ -906,6 +973,31 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
             pattern.material
         ),
     };
+    let also = pattern.twins.iter().map(|twin| {
+        let count = twin.pieces.len();
+        let turned = match twin.mirrored.len() {
+            _ if pattern.fold.is_some() => String::new(),
+            0 => String::new(),
+            m if m == count => ", pattern turned over".to_owned(),
+            m if m > MOST_NAMED => format!(", {} of them turned over", m * make),
+            m => {
+                let names = twin.mirrored.join(", ");
+                format!(", {} of them turned over ({names})", m * make)
+            }
+        };
+        let what = use_of(&twin.pieces, &twin.mirrored);
+        format!("Cut {} from {}{turned}{what}", count * make, twin.material)
+    });
+    let cut = cut + &use_of(&pattern.pieces, &pattern.mirrored);
+    std::iter::once(cut).chain(also).collect()
+}
+
+fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
+    /// So many letters fit into one line beside the pieces.
+    const LONG: usize = 60;
+    let pattern = nest.base();
+    let all_names = pattern.all_pieces();
+    let wanted = &style.lines;
     let has_letters = wanted.iter().any(|w| *w != TitleLine::Name);
     let mut lines = Vec::new();
     for line in wanted {
@@ -915,20 +1007,35 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
                 let sizes = nest.sizes_text();
                 lines.extend(sizes.map(|text| (Role::Body, capitalized(&text))));
             }
-            TitleLine::Cut => lines.push((Role::Body, cut.clone())),
-            TitleLine::Pieces if count > 1 && pattern.title != pattern.pieces.join(" + ") => {
+            TitleLine::Cut => {
+                lines.extend(cuts(pattern).into_iter().map(|text| (Role::Body, text)));
+            }
+            TitleLine::Pieces
+                if all_names.len() > 1
+                    && pattern.title != all_names.join(" + ")
+                    && alike(pattern).len() <= MOST_GROUPS =>
+            {
                 let groups = alike(pattern);
                 // Only names in groups are read with the letters.
                 let names = |group: &Vec<usize>| {
-                    let names = group.iter().map(|i| pattern.pieces[*i].as_str());
+                    let names = group.iter().map(|i| all_names[*i]);
                     names.collect::<Vec<_>>().join(" + ")
                 };
-                let names = if groups.len() == 1 {
-                    pattern.pieces.join(" / ")
+                if groups.len() == 1 {
+                    lines.push((Role::Body, all_names.join(" / ")));
                 } else {
-                    groups.iter().map(names).collect::<Vec<_>>().join(" / ")
-                };
-                lines.push((Role::Body, names));
+                    // Many names do not fit into one line.
+                    let is_long = all_names.iter().map(|n| n.len()).sum::<usize>() > LONG;
+                    let names: Vec<String> = groups.iter().map(names).collect();
+                    if is_long {
+                        let last = names.len() - 1;
+                        let ends = names.into_iter().enumerate();
+                        let ends = ends.map(|(i, n)| if i < last { n + " /" } else { n });
+                        lines.extend(ends.map(|n| (Role::Body, n)));
+                    } else {
+                        lines.push((Role::Body, names.join(" / ")));
+                    }
+                }
             }
             TitleLine::Pieces => {}
             // The cutting list has the measures of each size.
@@ -953,7 +1060,12 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
     }
     let differs = |texts: &Vec<String>| texts.iter().any(|t| *t != texts[0]);
     if has_letters && pattern.labels.iter().any(|l| differs(&l.texts)) {
-        lines.push((Role::Note, "Letters in the order of the names".into()));
+        let how = if alike(pattern).len() <= MOST_GROUPS {
+            "Letters in the order of the names"
+        } else {
+            "Of several letters, the one in the step counts"
+        };
+        lines.push((Role::Note, how.into()));
     }
     let is_double = |text: &String| has_letters && pattern.fold.is_some() && text.contains(", ");
     if pattern
@@ -971,7 +1083,7 @@ fn title(nest: &Nest, design: &str, style: &Title) -> Vec<(Role, String)> {
 fn alike(pattern: &CutPattern) -> Vec<Vec<usize>> {
     let texts = |i: usize| pattern.labels.iter().map(move |l| l.texts.get(i));
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for i in 0..pattern.pieces.len() {
+    for i in 0..pattern.all_pieces().len() {
         match groups.iter_mut().find(|g| texts(g[0]).eq(texts(i))) {
             Some(group) => group.push(i),
             None => groups.push(vec![i]),
@@ -980,12 +1092,19 @@ fn alike(pattern: &CutPattern) -> Vec<Vec<usize>> {
     groups
 }
 
+/// With more groups of pieces than this, their letters are not listed one by one.
+const MOST_GROUPS: usize = 3;
+
 /// The text of each group of pieces, or one for all when it is the same.
 fn all_texts(texts: &[String], groups: &[Vec<usize>]) -> String {
     if texts.iter().all(|t| *t == texts[0]) {
         return texts[0].clone();
     }
-    let shown: Vec<&str> = groups.iter().map(|g| texts[g[0]].as_str()).collect();
+    let mut shown: Vec<&str> = groups.iter().map(|g| texts[g[0]].as_str()).collect();
+    if groups.len() > MOST_GROUPS {
+        let mut known = std::collections::BTreeSet::new();
+        shown.retain(|text| known.insert(*text));
+    }
     shown.join(" / ")
 }
 

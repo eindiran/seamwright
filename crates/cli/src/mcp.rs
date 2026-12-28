@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use base64::Engine;
@@ -30,6 +30,12 @@ use crate::{
     Shop, Sizes, Watch, blocks, built_in, built_in_machine, built_in_machine_names, built_in_names,
     examples, guide,
 };
+
+/// The pages of the guide are also for a shell, and name the commands.
+const TOOLS: &str = "\
+The commands of this page are tools here: `seamwright check` is check_design, `render` render_design, \
+`export` export_design, `shop` shop_for_designs, `film` film_design, and `guide` read_guide. \
+read_built_in has what `blocks`, `examples`, `style`, and `machine` print.";
 
 const INSTRUCTIONS: &str = "\
 Sewing CAD. A design is a file in Starlark (Python syntax) that says what the pieces are, how they \
@@ -165,8 +171,8 @@ design_request!(ExportRequest {
 design_request!(FilmRequest {
     /// Absolute path of a directory for this film alone. Files of an earlier film are replaced.
     output_dir: PathBuf,
-    /// Also make steps.mp4, which takes about 10 seconds for each step. The pictures alone take
-    /// less than one.
+    /// Also make steps.mp4, which takes about 10 seconds for each step. The pictures alone take 5 to 30
+    /// seconds in all.
     #[serde(default)]
     film: bool,
 });
@@ -177,8 +183,9 @@ design_request!(FilmRequest {
 struct ShopRequest {
     /// Absolute paths of the design files. design(..., make = 2) in a file says how many are made.
     files: Vec<PathBuf>,
-    /// The size of those that have sizes. The base size otherwise.
-    size: Option<String>,
+    /// The sizes to make of those that have sizes, such as S, M, and L. The base size otherwise.
+    #[serde(default)]
+    sizes: Vec<String>,
     /// Absolute path of a directory to write a PDF with the lists and the cutting layout to.
     output_dir: Option<PathBuf>,
     /// studio, mono, blueprint, or the absolute path of a style file.
@@ -357,11 +364,11 @@ impl Server {
         )
     )]
     fn read_guide(Parameters(GuideRequest { page }): Parameters<GuideRequest>) -> CallToolResult {
-        text(guide(page))
+        text(format!("{TOOLS}\n\n{}", guide(page)))
     }
 
     #[tool(
-        description = "What comes with seamwright: whole designs as examples, blocks of parts to load into a design, styles for the look of the patterns, and sewing machines. Without a name it lists what there is of a kind, and with one it returns the text.",
+        description = "What comes with seamwright: whole designs as examples, blocks of parts to load into a design, styles for the look of the patterns, and sewing machines. `kind` says which of the four, and is required. Without `name` it lists what there is of that kind, and with one it returns the text.",
         annotations(
             title = "Read what is built in",
             read_only_hint = true,
@@ -505,14 +512,14 @@ impl Server {
             }
             let mut checked = Vec::new();
             for file in &request.files {
-                let one = check(file, Sizes::One(request.size.clone()), "home", &memory)?;
+                let one = check(file, Sizes::Known(request.sizes.clone()), "home", &memory)?;
                 if !one.report.ok {
                     return Ok(has_errors(&one, file));
                 }
                 checked.push(one);
             }
             let all: Vec<&Checked> = checked.iter().map(|c| &**c).collect();
-            let shop = Shop::new(&all)?.context("a design has errors")?;
+            let shop = Shop::new(&all, &request.sizes)?.context("a design has errors")?;
             let mut said = shop.to_string();
             if let Some(output) = &request.output_dir {
                 let Made { result, notes } = shop.export(&request.style, request.paper, output)?;
@@ -527,7 +534,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Show how a design without errors is sewn: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
+        description = "Show how a design without errors is sewn, in `output_dir`, which is required: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way, and 05-between.png shows what the seam of step 5 covers), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
         annotations(
             title = "Show the steps",
             read_only_hint = false,
@@ -545,6 +552,7 @@ impl Server {
         let memory = Arc::clone(&self.memory);
         let blender = self.blender.clone();
         let listener = Listener::new(&context);
+        let begin = Instant::now();
         let turn = loop {
             let turn = Arc::clone(&self.films).lock_owned();
             match tokio::time::timeout(PATIENCE, turn).await {
@@ -552,11 +560,13 @@ impl Server {
                 Err(_) => listener.waits().await,
             }
         };
+        let waited = begin.elapsed();
         work(move || {
             let _turn = turn;
             absolute(&request.output_dir)?;
             let checked = request.check(&memory)?;
             let film = Film::new(blender, request.film, &listener)?;
+            film.waited.set(waited);
             let Some(Made { result, notes }) = checked.shoot(&film, &request.output_dir)? else {
                 return Ok(has_errors(&checked, &request.file));
             };

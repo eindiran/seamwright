@@ -458,3 +458,83 @@ fn around(points: &[Point]) -> Rect {
     let first = Rect::from_points(points[0], points[0]);
     points.iter().fold(first, |all, p| all.union_pt(*p))
 }
+
+/// Canvas, lining, and batting of one outline are cut by one pattern, which has the notches and the letters
+/// of all. A pocket across the fold does not make the halves differ.
+#[test]
+fn one_outline_is_one_pattern() {
+    let design = evaluate("test.star", r#"
+def cloth(name):
+    return material(name, construction = "woven", usable_width = 1 * m, origin = given_by("test"))
+canvas, cotton = cloth("canvas"), cloth("cotton")
+def shape(name, fabric):
+    return panel(name, fabric = fabric, fold = "center",
+        points = {"a": (0 * cm, 0 * cm), "b": (12 * cm, 0 * cm), "c": (16 * cm, 30 * cm), "d": (0 * cm, 30 * cm)},
+        edges = {"bottom": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "center": line("d", "a")})
+outer, inner = shape("outer", canvas), shape("inner", cotton)
+front, back = piece("front", outer), piece("back", outer)
+lf, lb = piece("lining_front", inner), piece("lining_back", inner)
+pocket = piece("pocket", panel("pocket", fabric = cotton,
+    points = {"a": (0 * cm, 0 * cm), "b": (10 * cm, 0 * cm), "c": (10 * cm, 10 * cm), "d": (0 * cm, 10 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}))
+hem([pocket.bottom, pocket.right, pocket.top, pocket.left], depth = 1 * cm, folds = 1)
+for f, b, gap, name in [(front, back, None, "shell"), (lf, lb, (30 * pct, 70 * pct), "lining")]:
+    seam(name + "_r", f.side_r, b.side_l, allowance = 1 * cm)
+    seam(name + "_l", f.side_l, b.side_r, allowance = 1 * cm)
+    seam(name + "_base", f.bottom, b.bottom, allowance = 1 * cm, opening = gap)
+seam("rim_front", front.top, lf.top, allowance = 1 * cm)
+seam("rim_back", back.top, lb.top, allowance = 1 * cm)
+steps([work([pocket.bottom, pocket.right, pocket.top, pocket.left]),
+    sew_on(pocket, onto = front, at = (-5 * cm, 10 * cm), edges = [pocket.left, pocket.bottom, pocket.right])])
+"#).expect("it runs");
+    let patterns = cut_patterns(&design);
+    let find = |title: &str| {
+        patterns
+            .iter()
+            .find(|p| p.title == title)
+            .expect("a pattern")
+    };
+    let (outer, inner) = (find("outer"), find("inner"));
+    assert_eq!((patterns.len(), outer.pieces.len()), (3, 2));
+    assert!(outer.fold.is_some(), "{outer:?}");
+    assert_eq!(inner.same_as.as_deref(), Some("outer"));
+    assert_eq!(outer.twins[0].material, "cotton");
+    assert_eq!(
+        outer.all_pieces(),
+        ["back", "front", "lining_back", "lining_front"]
+    );
+    // The gap is in the lining only.
+    let letters = seam_letters(&design);
+    assert_eq!(outer.openings[0].letters, [letters["lining_base"].clone()]);
+    let gap = &letters["lining_base"];
+    assert!(outer.own_notches.iter().any(|(letter, _)| letter == gap));
+    let marks: Vec<&str> = outer.marks.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(marks, ["pocket, on front only"]);
+}
+
+/// A piece that is drawn as a half and printed whole has one letter and one name at the edge across the fold.
+#[test]
+fn an_edge_across_the_fold_is_named_once() {
+    let design = evaluate("test.star", r#"
+canvas = material("canvas", construction = "woven", usable_width = 1 * m, origin = given_by("test"))
+half = panel("half", fabric = canvas, fold = "center",
+    points = {"a": (0 * cm, 0 * cm), "b": (12 * cm, 0 * cm), "c": (16 * cm, 30 * cm), "d": (0 * cm, 30 * cm)},
+    edges = {"bottom": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "center": line("d", "a")})
+front, back = piece("front", half), piece("back", half)
+seam("base", front.bottom, back.bottom, allowance = 1 * cm)
+finish([front.side_l, back.side_l, back.side_r, back.top, front.top], "serged")
+hem(front.side_r, depth = 3 * cm)
+"#).expect("it runs");
+    let patterns = cut_patterns(&design);
+    let front = patterns
+        .iter()
+        .find(|p| p.title == "front")
+        .expect("a front");
+    assert!(front.fold.is_none() && front.is_uneven, "{front:?}");
+    let letter = &seam_letters(&design)["base"];
+    let base = front.labels.iter().filter(|l| l.texts[0] == *letter);
+    assert_eq!(base.count(), 1);
+    let mut names: Vec<&str> = front.edges.iter().map(|e| e.names[0].as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["bottom", "side_l", "side_r", "top"]);
+}

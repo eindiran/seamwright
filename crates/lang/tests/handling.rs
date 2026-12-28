@@ -598,12 +598,19 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             "a strap of heavy canvas on the hem of a bag",
             strap_on_a_hem("1.1 * mm"),
             4,
-            Difficult,
-            "7.7 mm of fabric",
+            Impossible,
+            "12.1 mm of fabric",
         ),
         (
             "a strap of light canvas on the hem of a bag",
             strap_on_a_hem("0.5 * mm"),
+            4,
+            Difficult,
+            "5.5 mm of fabric",
+        ),
+        (
+            "a strap of cotton poplin on the hem of a bag",
+            strap_on_a_hem("0.25 * mm"),
             4,
             Natural,
             "",
@@ -1113,4 +1120,59 @@ steps([sew("around"), turn(through = a.right), close("around")])
     let found = check(&design);
     let help = found[0].help.as_deref().unwrap_or_default();
     assert!(help.contains("through = \"around\""), "{found:?}");
+}
+
+/// A pad of 40 cm in a cover that is as large. A gap of a third of it is a squeeze, and a hand's width is not
+/// enough.
+#[test]
+fn a_pad_needs_a_way_in() {
+    let filled = |gap: &str, size: &str| {
+        let design = design(&format!(
+            r#"{START}
+shape = rectangle("shape", canvas, 40 * cm, 40 * cm)
+a, b = piece("a", shape), piece("b", shape, mirrored = True)
+def around(p):
+    return [p.bottom, p.right, p.top, p.left]
+seam("around", around(a), around(b), allowance = 5 * mm, opening = (2 * pct, 0.02 + {gap} / (160 * cm)))
+steps([sew("around"), turn(through = "around"), insert_pad("pad", through = "around"{size}), close("around")])
+"#
+        ));
+        rating(&design, 3)
+    };
+    assert_eq!(filled("26 * cm", "").0, Ease::Natural);
+    let (ease, why) = filled("14 * cm", "");
+    assert_eq!(ease, Ease::Difficult);
+    let instead = why[0].instead.as_ref().expect("another way");
+    assert!(instead.contains("leave 240 mm open"), "{instead}");
+    assert_eq!(filled("8 * cm", "").0, Ease::Impossible);
+    assert_eq!(
+        filled("14 * cm", ", size = (20 * cm, 30 * cm)").0,
+        Ease::Natural
+    );
+}
+
+/// Four layers of a strap are eight where its end is folded in.
+#[test]
+fn a_shut_end_of_a_strap_is_twice_as_thick() {
+    let attached = |ends: &str, finish: &str| {
+        let design = design(&format!(
+            r#"{START}
+base = panel("base", fabric = canvas, marks = {{"m": (20 * cm, 20 * cm)}},
+    points = {{"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
+p = piece("p", base)
+finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 5 * mm)
+tie = strap("tie", fabric = canvas, width = 2 * cm, length = 30 * cm, ends = ("{ends}", "square"))
+{finish}
+steps(tie.steps + [attach(tie.start, to = p, at = "m")])
+"#
+        ));
+        rating(&design, design.steps.len())
+    };
+    let (open, shut) = (
+        attached("open", "finish(tie.start, \"raw\", allowance = 0 * mm)"),
+        attached("square", ""),
+    );
+    assert_ne!(open.0, Ease::Impossible);
+    assert!(shut.0 > open.0, "{open:?} {shut:?}");
 }

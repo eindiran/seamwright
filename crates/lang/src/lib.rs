@@ -26,6 +26,7 @@ use starlark::syntax::{AstModule, Dialect};
 
 use crate::draft::Draft;
 use crate::load::{LIBRARY, Loader, SHAPES};
+use starlark::errors::Frame;
 
 pub use crate::load::library;
 
@@ -273,9 +274,10 @@ fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     if is_bare_number {
         found = found.with_help("give the plain number a unit, such as 18 * cm");
     }
-    let is_known = found.message.contains("there already is a");
-    if is_known && found.message.contains("a panel named") {
-        found = found.with_help("cut all pieces of one shape from one panel: piece(\"left\", shape) and piece(\"right\", shape). Another shape needs another name");
+    if found.message.contains("there already is a")
+        && let Some(help) = repeated(&found.message, error)
+    {
+        found = found.with_help(help);
     }
     let span = error.span();
     let Some(inside) = span.filter(|at| at.filename().starts_with(LIBRARY)) else {
@@ -285,11 +287,39 @@ fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     let calls = error.call_stack().frames.iter().rev();
     let mut calls = calls.filter_map(|frame| frame.location.as_ref());
     let own = calls.find(|at| !at.filename().starts_with(LIBRARY));
-    if is_known && inside.filename() != SHAPES {
-        found = found.with_help("to use a block twice, give each a name of its own: block(\"left\", ...) and block(\"right\", ...)");
-    }
     found.message = format!("{} (in {inside})", found.message);
     found.at(own.or(span).map(source_span))
+}
+
+/// What to do about a name that is given twice. A function that names things can run again in a block.
+fn repeated(message: &str, error: &starlark::Error) -> Option<String> {
+    let frames = &error.call_stack().frames;
+    // What a function calls lies in the file that it is written in. A shape takes its name from the
+    // caller.
+    let written_in = |inner: &Frame| {
+        let at = inner.location.as_ref();
+        at.map(|at| at.filename().to_owned())
+    };
+    let calls = frames.iter().zip(frames.iter().skip(1));
+    let mut calls = calls.filter(|(f, inner)| {
+        !matches!(f.name.as_str(), "block" | "None") && written_in(inner).as_deref() != Some(SHAPES)
+    });
+    let (twice, file) = calls
+        .next()
+        .map(|(f, inner)| (f.name.as_str(), written_in(inner)))
+        .unzip();
+    let is_builtin = file.flatten().is_some_and(|f| f.starts_with(LIBRARY));
+    let twice = twice.map(|name| {
+        format!("to use {name}() twice, give each a name of its own: block(\"left\", {name}, ...) and block(\"right\", {name}, ...)")
+    });
+    if is_builtin || !message.contains("a panel named") {
+        return twice;
+    }
+    let one = "cut all pieces of one shape from one panel: piece(\"left\", shape) and piece(\"right\", shape). Another shape needs another name";
+    Some(match twice {
+        Some(twice) => format!("{one}. Or, {twice}"),
+        None => one.to_owned(),
+    })
 }
 
 fn source_span(span: &starlark::codemap::FileSpan) -> SourceSpan {

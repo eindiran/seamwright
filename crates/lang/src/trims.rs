@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, bail};
+use seamwright_kernel::is_grainy;
 use seamwright_model::{
     Attached, BoughtKind, Bow, Curve, Design, Edge, Filling, Finish, Kind, Made, Operation, Panel,
     Piece, Point, Purchase, SourceSpan, Step, StripFold, Trim, Zipper, nearest,
@@ -17,8 +18,8 @@ use starlark::values::none::NoneType;
 use starlark::values::{UnpackValue, Value};
 
 use crate::api::{
-    allowance, edges_or_target, edit, insert as add_named, length, one_or_many, point, seam_name,
-    whole_edges, wrong,
+    Pair, allowance, edges_or_target, edit, insert as add_named, length, one_or_many, point,
+    seam_name, whole_edges, wrong,
 };
 use crate::item::{Item, ItemValue, TrimRef};
 use crate::number::{Dimension, Number};
@@ -544,13 +545,14 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'_, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let name = &named(eval, name);
-        let grams_per_liter = match firmness {
+        let fiber = match firmness {
             "soft" => 15.0,
             "medium" => 25.0,
             "firm" => 40.0,
             other => bail!("firmness is \"{other}\", but has to be soft, medium, or firm"),
         };
         edit(eval, |design, _| {
+            let grams_per_liter = (!is_grainy(name)).then_some(fiber);
             let filling = Filling { grams_per_liter };
             add_named(&mut design.fillings, "filling", name, filling)?;
             Ok(ItemValue::new(Item::Filling(name.to_owned())))
@@ -581,10 +583,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn insert_pad<'v>(
         what: String,
         #[starlark(require = named)] through: Value<'v>,
+        #[starlark(require = named)] size: Option<Pair<'v>>,
         #[starlark(require = named)] note: Option<String>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let through = edges_or_target(through, eval)?;
+        let size = size.map(|s| point(s, "the size of the pad")).transpose()?;
+        if size.is_some_and(|s| s.x_mm.min(s.y_mm) <= 0.0) {
+            bail!("the size of the pad has to be more than 0");
+        }
         let bought = Purchase {
             what: what.clone(),
             count: Some(1),
@@ -595,7 +602,11 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             Ok(())
         })?;
         Ok(ItemValue::step(
-            Operation::InsertPad { what, through },
+            Operation::InsertPad {
+                what,
+                through,
+                size_mm: size.map(|s| [s.x_mm, s.y_mm]),
+            },
             note,
         ))
     }
@@ -645,6 +656,39 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             thread: thread.to_owned(),
         };
         Ok(ItemValue::step(operation, note))
+    }
+
+    /// Stitches along marks of a piece that are lines, through all layers.
+    fn stitch<'v>(
+        piece: Value<'v>,
+        #[starlark(require = named)] along: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let piece = piece_name(piece)?;
+        let name = |value: Value| {
+            let name = value.unpack_str().map(str::to_owned);
+            name.ok_or_else(|| wrong(value, "the name of a mark"))
+        };
+        let marks = one_or_many(along).into_iter().map(name);
+        let marks: Vec<String> = marks.collect::<anyhow::Result<_>>()?;
+        edit(eval, |design, _| {
+            let panel = design.pieces.get(&piece);
+            let panel = panel.and_then(|p| design.panels.get(&p.panel));
+            for mark in &marks {
+                let line = panel.and_then(|p| p.marks.get(mark));
+                if line.is_some_and(|line| line.len() < 2) {
+                    bail!(
+                        "the mark \"{mark}\" of {piece} is a point, and stitch() goes along a line: marks = {{\"{mark}\": [(x, y), (x, y)]}}"
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        Ok(ItemValue::step(
+            Operation::StitchLine { piece, marks },
+            note,
+        ))
     }
 
     /// Lays pieces on each other, the first at the bottom, and bastes or quilts them together.

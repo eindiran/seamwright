@@ -260,7 +260,10 @@ fn patterns_are_shown_and_written() {
         "shop_for_designs",
         &json!({"files": both, "output_dir": to}),
     );
-    assert!(said.contains("  1. bunny\n  2. shirt, size M\n"), "{said}");
+    assert!(
+        said.contains("  1. bunny\n  2. shirt, size M. Not counted: size XS, S, L, XL\n"),
+        "{said}"
+    );
     assert!(to.join("cutting-layout-a4.pdf").is_file(), "{said}");
 
     let wrong = folder.path().join("wrong.star");

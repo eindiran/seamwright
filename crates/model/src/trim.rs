@@ -134,7 +134,8 @@ pub struct Bow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filling {
-    pub grams_per_liter: f64,
+    /// `None` for anything but fiber, whose weight nobody gave, such as rice.
+    pub grams_per_liter: Option<f64>,
 }
 
 /// Something to buy that the model knows no more about.

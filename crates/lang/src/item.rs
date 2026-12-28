@@ -265,6 +265,57 @@ pub(crate) struct ItemValue(#[allocative(skip)] pub Arc<Item>);
 starlark_simple_value!(ItemValue);
 
 impl ItemValue {
+    /// The edges of a piece one after the other, counterclockwise as its panel is drawn, or the other way
+    /// around. The first one is the one after those that are left out.
+    pub fn around(&self, left_out: &[String], is_backward: bool) -> anyhow::Result<Vec<Self>> {
+        let (Item::Panel { shape, .. } | Item::Piece { shape, .. }) = &*self.0 else {
+            return Ok(Vec::new());
+        };
+        // An edge that a dart or a fold splits is one, by the name that its author gave it.
+        let whole = |name: &String| {
+            let chains = shape.chains.iter().filter(|(_, parts)| {
+                let place = |edge: &String| shape.edges.iter().position(|(n, _)| n == edge);
+                let count = shape.edges.len();
+                let (Some(at), Some(first), Some(last)) = (
+                    place(name),
+                    parts.first().and_then(place),
+                    parts.last().and_then(place),
+                ) else {
+                    return false;
+                };
+                (at + count - first) % count <= (last + count - first) % count
+            });
+            let longest = chains.max_by_key(|(_, parts)| parts.len());
+            longest.map_or(name, |(chain, _)| chain).clone()
+        };
+        let mut names: Vec<String> = shape.edges.iter().map(|(name, _)| whole(name)).collect();
+        names.dedup();
+        if names.len() > 1 && names.first() == names.last() {
+            names.pop();
+        }
+        for name in left_out {
+            if !names.contains(name) {
+                let known = names.join(", ");
+                anyhow::bail!("{self} has no edge \"{name}\". It has {known}");
+            }
+        }
+        // From the edge after the last one that is left out.
+        let count = names.len();
+        let is_out = |i: usize| left_out.contains(&names[i % count]);
+        let start = (0..count).find(|i| is_out(i + count - 1) && !is_out(*i));
+        let start = start.unwrap_or(0);
+        let mut kept: Vec<String> = (start..start + count)
+            .filter(|i| !is_out(*i))
+            .map(|i| names[i % count].clone())
+            .collect();
+        if is_backward {
+            // Without a gap, the first one stays the first.
+            let fixed = usize::from(left_out.is_empty());
+            kept[fixed..].reverse();
+        }
+        Ok(kept.iter().filter_map(|name| self.edge(name)).collect())
+    }
+
     pub fn new(item: Item) -> Self {
         Self(Arc::new(item))
     }

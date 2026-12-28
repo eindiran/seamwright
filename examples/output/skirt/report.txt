@@ -16,7 +16,7 @@ Assumed, so ask the user:
   4. waist to hip is 200 mm: usual for an adult
   5. twill (weight, width): typical cotton twill
 Fabric:
-  1. twill: 70 / 75 / 80 / 85 / 90 / 95 cm of fabric that is 145 cm wide, laid out as in the PDF
+  1. twill: 70 / 75 / 80 / 85 / 90 / 95 cm of fabric that is 145 cm wide
 Buy, besides the fabric:
   1. invisible zip, 18 cm long, for seam "center_back"
 Cut:
@@ -29,14 +29,14 @@ Sew:
   3. Sew dart C (back_right.dart_center): fold back_right right sides together so that the two lines of the dart meet, and stitch 131 mm from the edge to the tip. Press the dart toward the center.
   4. Sew dart D (back_right.dart_side): fold back_right right sides together so that the two lines of the dart meet, and stitch 111 mm from the edge to the tip. Press the dart toward the center.
   5 and 6. The same as steps 3 and 4, with "left" for "right" in every name, dart E for dart C, dart F for dart D.
-  7. Sew seam G (center_back): back_right.center to back_left.center, right sides together, 15 mm allowance. Leave it open for the first 180 mm from the upper end of back_right.center.
+  7. Sew seam G (center_back): the center edge of back_right to the center edge of back_left, right sides together, 15 mm allowance. Leave it open for the first 180 mm from the upper end of the center edge of back_right, which is 190 mm from the cut edge.
   8. Sew the invisible zip into the opening of seam G (center_back), which is 180 mm long. Leave it partly open while the work still has to be turned.
-  9. Sew seam H (side_right): front.side_upper_l + front.side_lower_l to back_right.side_upper + back_right.side_lower, right sides together, 15 mm allowance.
-  10. Sew seam I (side_left): front.side_lower_r + front.side_upper_r to back_left.side_lower + back_left.side_upper, right sides together, 15 mm allowance.
-  11. Sew seam J (waist): waistband.skirt (0 to 96 / 96 / 96 / 96 / 96 / 97 percent) to back_right.waist + front.waist + back_left.waist, right sides together, 10 mm allowance.
-  12. Turn the work right side out through front.hem.
+  9. Sew seam H (side_right): the side_upper_l and side_lower_l edges of front to the side_upper and side_lower edges of back_right, right sides together, 15 mm allowance.
+  10. Sew seam I (side_left): the side_lower_r and side_upper_r edges of front to the side_lower and side_upper edges of back_left, right sides together, 15 mm allowance.
+  11. Sew seam J (waist): the skirt edge of waistband (0 to 96 / 96 / 96 / 96 / 96 / 97 percent) to the waist edges of back_right, front, and back_left, right sides together, 10 mm allowance.
+  12. Turn the work right side out through the hem edge of front.
   13. Fold the waistband along its line with right sides together, sew both ends shut, and turn it.
   14. Fold the inner edge of the waistband under, and stitch it down along the waist.
   15. Sew a hook or a button and buttonhole to the 3 cm overlap.
-  16. Hem front.hem + back_right.hem + back_left.hem: fold 20 mm to the wrong side twice, and stitch.
+  16. Hem the hem edges of front, back_right, and back_left: fold 20 mm to the wrong side twice, and stitch.
 skirt: ok, every requirement met in 6 of 6 sizes

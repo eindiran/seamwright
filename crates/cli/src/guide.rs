@@ -101,6 +101,10 @@ fn key(look: &Look, colors: &BTreeMap<String, Sides>, has_zip: bool, width: f64)
     let size = look.style.text.note.size;
     let mut samples: Vec<(Option<Rgb>, String)> = Vec::new();
     for (material, sides) in colors {
+        if sides.right == sides.wrong {
+            samples.push((Some(sides.right), material.clone()));
+            continue;
+        }
         samples.push((Some(sides.right), format!("{material}, right side")));
         samples.push((Some(sides.wrong), "wrong side".to_owned()));
     }

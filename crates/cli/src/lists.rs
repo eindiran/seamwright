@@ -75,7 +75,7 @@ pub fn cutting_list(patterns: &[CutPattern]) -> Vec<String> {
 }
 
 /// What a step stuffs in, as a weight in grams and a volume in liters.
-pub(crate) fn stuffing(design: &Design, step: usize) -> Option<(&str, f64, f64)> {
+pub(crate) fn stuffing(design: &Design, step: usize) -> Option<(&str, Option<f64>, f64)> {
     let Operation::Stuff {
         filling,
         volume_mm3,
@@ -87,7 +87,7 @@ pub(crate) fn stuffing(design: &Design, step: usize) -> Option<(&str, f64, f64)>
     let liters = volume_mm3.or_else(|| stuffed_volume_mm3(design, step))? / 1e6;
     Some((
         filling,
-        design.fillings[filling].grams_per_liter * liters,
+        design.fillings[filling].grams_per_liter.map(|g| g * liters),
         liters,
     ))
 }
@@ -123,7 +123,7 @@ pub fn fabric_list(designs: &[(&Design, &[CutPattern])]) -> Vec<String> {
     for (name, material) in materials {
         let mut text = match needs.iter().find(|n| n.material == *name) {
             Some(need) => format!(
-                "{name}: {} of fabric that is {} wide, laid out as in the PDF",
+                "{name}: {} of fabric that is {} wide",
                 centimeters((need.length_mm / 50.0).ceil() * 50.0),
                 centimeters(need.width_mm)
             ),
@@ -134,7 +134,7 @@ pub fn fabric_list(designs: &[(&Design, &[CutPattern])]) -> Vec<String> {
         {
             let _ = write!(
                 text,
-                ". Wash it before cutting: it shrinks by {:.0} percent along and {:.0} percent across, which is included",
+                ". It shrinks by {:.0} percent along and {:.0} percent across. That much more is in this length, so buy it, wash it, and then cut the pieces as printed",
                 warp * 100.0,
                 weft * 100.0
             );

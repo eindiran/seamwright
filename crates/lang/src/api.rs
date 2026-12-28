@@ -38,7 +38,7 @@ use crate::seams::{self, Written};
 /// Toys are for children up to this age. A larger number is most often one of months.
 const OLDEST_CHILD_YEARS: f64 = 14.0;
 
-type Pair<'v> = (Value<'v>, Value<'v>);
+pub(crate) type Pair<'v> = (Value<'v>, Value<'v>);
 
 /// Changes the design under construction, with the position of the call being evaluated.
 pub(crate) fn edit<T>(
@@ -1262,6 +1262,28 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             1.0
         };
         Ok(Number::new(value * scale, number.dimension).alloc(eval.heap()))
+    }
+
+    /// All edges of a piece, one after the other. `but` leaves out some, and the list starts after them.
+    fn edges<'v>(
+        piece: Value<'v>,
+        #[starlark(require = named)] but: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] backward: bool,
+    ) -> anyhow::Result<Vec<ItemValue>> {
+        let item = ItemValue::of(piece).filter(|i| matches!(&**i, Item::Piece { .. }));
+        let item = ItemValue(item.ok_or_else(|| wrong(piece, "a piece"))?);
+        let left_out = match but {
+            None => Vec::new(),
+            Some(value) => {
+                let name = |value: Value| {
+                    let name = value.unpack_str().map(str::to_owned);
+                    name.ok_or_else(|| wrong(value, "the name of an edge"))
+                };
+                let names = one_or_many(value).into_iter().map(name);
+                names.collect::<anyhow::Result<Vec<_>>>()?
+            }
+        };
+        item.around(&left_out, backward)
     }
 
     /// The combined length of edges.

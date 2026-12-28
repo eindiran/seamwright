@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use seamwright_kernel::{CutPattern, check, cut_patterns, layer_lengths};
-use seamwright_lang::{evaluate, library};
+use seamwright_lang::{evaluate, evaluate_fully, library};
 use seamwright_model::{Code, Design, Diagnostic};
 
 fn example(name: &str) -> String {
@@ -408,9 +408,13 @@ def pocket(name, x):
     assert!(pair.fold.is_some());
     let names: Vec<&str> = pair.marks.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["right_pocket / left_pocket"]);
-    for one in ["pocket(\"right\", 6 * cm)", "pocket(\"middle\", -6 * cm)"] {
+    // One in the middle is cut in two by the fold, and one at the side needs the whole pattern.
+    for (one, is_halved) in [
+        ("pocket(\"right\", 6 * cm)", false),
+        ("pocket(\"middle\", -6 * cm)", true),
+    ] {
         let one = front(one);
-        assert!(one.fold.is_none());
+        assert_eq!(one.fold.is_some(), is_halved);
         assert_eq!(one.marks.len(), 1);
     }
 }
@@ -420,7 +424,93 @@ fn a_block_without_a_name_is_used_once() {
     let twice = "load(\"@blocks/bag.star\", \"bag\")\nm = material(\"m\", construction = \"woven\", origin = given_by(\"t\"))\nfor i in range(2):\n    bag(m, 20 * cm, 20 * cm, 5 * cm)\n";
     let found = evaluate("test.star", twice).expect_err("two panels have one name");
     assert_eq!(found.source.expect("a place").line, 4);
-    assert!(found.help.expect("a hint").contains("block(\"left\""));
+    assert!(found.help.expect("a hint").contains("block(\"left\", bag"));
+}
+
+/// The help names the function that ran twice, whichever built-in one it uses for its shape.
+#[test]
+fn the_help_for_a_name_given_twice_names_the_function() {
+    let start = r#"
+load("@blocks/pocket.star", "patch_pocket")
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven", origin = given_by("test"))
+front = piece("front", rectangle("front", canvas, 60 * cm, 70 * cm))
+def side(name):
+    return piece(name, rectangle("side", canvas, 10 * cm, 10 * cm))
+def pocket(x):
+    return patch_pocket(canvas, front, (x, 20 * cm), 18 * cm, 18 * cm)
+"#;
+    let help = |twice: &str| {
+        let found =
+            evaluate("test.star", &format!("{start}{twice}\n")).expect_err("a repeated name");
+        found.help.expect("a hint")
+    };
+    let built_in = "patch_pocket(canvas, front, (5 * cm, 20 * cm), 18 * cm, 18 * cm)";
+    let hint = help(&format!("a = {built_in}\nb = {built_in}"));
+    assert!(hint.starts_with("to use patch_pocket() twice"), "{hint}");
+    // One shape for both pieces is the better way in a function that only cuts them.
+    let hint = help("a, b = side(\"a\"), side(\"b\")");
+    assert!(
+        hint.starts_with("cut all pieces of one shape") && hint.contains("block(\"left\", side, ")
+    );
+    let hint = help("a, b = [rectangle(\"side\", canvas, 1 * cm, 1 * cm) for i in range(2)]");
+    assert!(hint.starts_with("cut all pieces of one shape") && !hint.contains("block("));
+    assert!(help("a, b = pocket(5 * cm), pocket(35 * cm)").contains("block(\"left\", pocket, "));
+}
+
+#[test]
+fn the_edges_of_a_piece_are_listed_in_order() {
+    let source = r#"
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven", origin = given_by("test"))
+plain = piece("plain", rectangle("plain", canvas, 60 * cm, 70 * cm))
+folded = piece("folded", panel("folded", fabric = canvas, fold = "center",
+    points = {"a": (0 * cm, 0 * cm), "b": (30 * cm, 0 * cm), "c": (30 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"low": line("a", "b"), "side": line("b", "c"), "top": line("c", "d"), "center": line("d", "a")},
+    darts = {"d1": dart("top", at = 15 * cm, width = 2 * cm, depth = 9 * cm)}))
+def told(list):
+    return " ".join([str(e).split(" ")[1] for e in list])
+"#;
+    let told = |list: &str| {
+        let run = evaluate_fully("test.star", &format!("{source}print(told({list}))\n"));
+        run.printed.join("\n")
+    };
+    for (list, edges) in [
+        (
+            "edges(plain)",
+            "plain.bottom plain.right plain.top plain.left",
+        ),
+        (
+            "edges(plain, backward = True)",
+            "plain.bottom plain.left plain.top plain.right",
+        ),
+        (
+            "edges(plain, but = \"right\")",
+            "plain.top plain.left plain.bottom",
+        ),
+        (
+            "edges(plain, but = \"right\", backward = True)",
+            "plain.bottom plain.left plain.top",
+        ),
+        (
+            "edges(plain, but = [\"right\", \"top\"])",
+            "plain.left plain.bottom",
+        ),
+        // Parts at a fold and at a dart are one edge.
+        (
+            "edges(folded, but = \"low\")",
+            "folded.side_r folded.top folded.side_l",
+        ),
+    ] {
+        assert_eq!(told(list), edges, "{list}");
+    }
+    let wrong = format!("{source}edges(plain, but = \"hem\")\n");
+    let found = evaluate("test.star", &wrong).expect_err("no such edge");
+    assert!(
+        found
+            .message
+            .contains("has no edge \"hem\". It has bottom, right, top, left")
+    );
 }
 
 /// What a check finds in a built-in block is reported at the line that made the block.

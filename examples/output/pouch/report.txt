@@ -3,27 +3,27 @@ Assumed, so ask the user:
   2. canvas (weight, thickness, width, shrinkage): typical 10 oz cotton canvas
   3. cotton (weight, thickness, width, shrinkage): typical quilting cotton
 Fabric:
-  1. canvas: 25 cm of fabric that is 145 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 3 percent along and 2 percent across, which is included
-  2. cotton: 25 cm of fabric that is 110 cm wide, laid out as in the PDF. Wash it before cutting: it shrinks by 4 percent along and 3 percent across, which is included
+  1. canvas: 25 cm of fabric that is 145 cm wide. It shrinks by 3 percent along and 2 percent across. That much more is in this length, so buy it, wash it, and then cut the pieces as printed
+  2. cotton: 25 cm of fabric that is 110 cm wide. It shrinks by 4 percent along and 3 percent across. That much more is in this length, so buy it, wash it, and then cut the pieces as printed
 Cut:
   1. lining: cut 2 from cotton (300 mm across the grain, 200 mm along it): lining_back, lining_front
-  2. shell: cut 2 from canvas (300 mm across the grain, 200 mm along it): shell_back, shell_front. Its outline is that of lining
+  2. shell: cut 2 from canvas (300 mm across the grain, 200 mm along it): shell_back, shell_front. It has the same shape as lining: use that pattern
 Sew:
-  1. Sew seam A (shell_base): shell_front.base to shell_back.base, right sides together, 10 mm allowance.
-  2. Sew seam B (shell_right): shell_front.right to shell_back.left, right sides together, 10 mm allowance.
-  3. Sew seam C (shell_left): shell_front.left to shell_back.right, right sides together, 10 mm allowance.
-  4. Sew seam D (shell_corner_r): shell_back.box_l_base + shell_front.box_r_base to shell_back.box_l_side + shell_front.box_r_side, right sides together, 10 mm allowance.
-  5. Sew seam E (shell_corner_l): shell_front.box_l_base + shell_back.box_r_base to shell_front.box_l_side + shell_back.box_r_side, right sides together, 10 mm allowance.
-  6. Sew seam F (lining_base): lining_front.base to lining_back.base, right sides together, 10 mm allowance. Leave it open between the notches at 66 mm and 154 mm from the right end of lining_front.base.
-  7. Sew seam G (lining_right): lining_front.right to lining_back.left, right sides together, 10 mm allowance.
-  8. Sew seam H (lining_left): lining_front.left to lining_back.right, right sides together, 10 mm allowance.
-  9. Sew seam I (lining_corner_r): lining_back.box_l_base + lining_front.box_r_base to lining_back.box_l_side + lining_front.box_r_side, right sides together, 10 mm allowance.
-  10. Sew seam J (lining_corner_l): lining_front.box_l_base + lining_back.box_r_base to lining_front.box_l_side + lining_back.box_r_side, right sides together, 10 mm allowance.
-  11. Sew seam K (top_front): shell_front.top to lining_front.top, right sides together, 10 mm allowance.
-  12. Sew seam L (top_back): shell_back.top to lining_back.top, right sides together, 10 mm allowance.
+  1. Sew seam A (shell_base): the base edge of shell_front to the base edge of shell_back, right sides together, 10 mm allowance.
+  2. Sew seam B (shell_right): the right edge of shell_front to the left edge of shell_back, right sides together, 10 mm allowance.
+  3. Sew seam C (shell_left): the left edge of shell_front to the right edge of shell_back, right sides together, 10 mm allowance.
+  4. Sew seam D (shell_corner_r): the box_l_base edge of shell_back and the box_r_base edge of shell_front to the box_l_side edge of shell_back and the box_r_side edge of shell_front, right sides together, 10 mm allowance.
+  5. Sew seam E (shell_corner_l): the box_l_base edge of shell_front and the box_r_base edge of shell_back to the box_l_side edge of shell_front and the box_r_side edge of shell_back, right sides together, 10 mm allowance.
+  6. Sew seam F (lining_base): the base edge of lining_front to the base edge of lining_back, right sides together, 10 mm allowance. Leave it open between the notches at 66 mm and 154 mm from the right end of the base edge of lining_front.
+  7. Sew seam G (lining_right): the right edge of lining_front to the left edge of lining_back, right sides together, 10 mm allowance.
+  8. Sew seam H (lining_left): the left edge of lining_front to the right edge of lining_back, right sides together, 10 mm allowance.
+  9. Sew seam I (lining_corner_r): the box_l_base edge of lining_back and the box_r_base edge of lining_front to the box_l_side edge of lining_back and the box_r_side edge of lining_front, right sides together, 10 mm allowance.
+  10. Sew seam J (lining_corner_l): the box_l_base edge of lining_front and the box_r_base edge of lining_back to the box_l_side edge of lining_front and the box_r_side edge of lining_back, right sides together, 10 mm allowance.
+  11. Turn shell_front + shell_back right side out and put it into lining_front + lining_back, right sides together. Sew seam K (top_front): the top edge of shell_front to the top edge of lining_front, right sides together, 10 mm allowance.
+  12. Sew seam L (top_back): the top edge of shell_back to the top edge of lining_back, right sides together, 10 mm allowance.
   13. Turn the work right side out through seam F (lining_base).
   14. Sew the opening of seam F (lining_base) shut by hand, or close to the edge.
-  15. Push the lining into the shell.
+  15. Push lining_front + lining_back into shell_front + shell_back, wrong sides together.
   16. Press seam K (top_front).
   17. Press seam L (top_back).
 pouch: ok, 3 of 3 requirements met

@@ -5,12 +5,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kurbo::{Point, Vec2};
+use kurbo::{Line, ParamCurveNearest, Point, Vec2};
 use seamwright_model::{Code, Design, Diagnostic, Face, Kind, Layer, Panel, Seam};
 
 use crate::cut::SMOOTH_DEG;
 use crate::meet::{Groups, Stretch, ends_of, is_symmetric, joined_by};
-use crate::outline::{EdgeShape, corner_angles};
+use crate::outline::{EdgeShape, corner_angles, sewing_line};
 use crate::path::{Path, SAME_PLACE_MM, paths};
 
 pub(crate) fn check(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
@@ -143,6 +143,7 @@ fn corners_torn(design: &Design, all: &[Stretch]) -> (Vec<Diagnostic>, BTreeSet<
 
 /// A place of a strip where a seam of another piece starts, ends, or turns.
 struct Met {
+    seam: String,
     edge: String,
     position: Point,
     /// True when the other piece turns a corner there.
@@ -155,7 +156,7 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
     const SLACK_MM: f64 = 5.0;
     // For each strip and each piece on it: the edge of the strip, and where corners meet it.
     let mut met: BTreeMap<(&str, &str), Vec<Met>> = BTreeMap::new();
-    for end in all.iter().flat_map(|s| &s.ends) {
+    for (seam, end) in all.iter().flat_map(|s| s.ends.iter().map(|e| (s.seam, e))) {
         for side in end {
             let is_corner = side.corner(design).is_some_and(|corner| {
                 let angles = design.panel_of(side.piece).map_or_default(corner_angles);
@@ -165,6 +166,7 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
             });
             for strip in end.iter().filter(|p| p.piece != side.piece) {
                 met.entry((strip.piece, side.piece)).or_default().push(Met {
+                    seam: seam.to_owned(),
                     edge: strip.edge.to_owned(),
                     position: strip.position,
                     is_corner,
@@ -185,7 +187,13 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 continue;
             };
             let shares_edge = here.iter().any(|a| there.iter().any(|b| a.edge == b.edge));
-            if along.cross(other_way).abs() > 0.02 || shares_edge {
+            // Beside each other on one side of it, such as two ears, they may turn anywhere.
+            let across = |list: &[Met]| {
+                let sum: f64 = list.iter().map(|m| along.cross(m.position.to_vec2())).sum();
+                sum / f64::from(u32::try_from(list.len()).unwrap_or(u32::MAX))
+            };
+            let is_one_side = (across(here) - across(there)).abs() < SLACK_MM;
+            if along.cross(other_way).abs() > 0.02 || shares_edge || is_one_side {
                 continue;
             }
             let places = |list: &[Met]| {
@@ -203,6 +211,12 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 continue;
             }
             let start = a.iter().chain(&b).copied().fold(f64::INFINITY, f64::min);
+            let seams: BTreeSet<String> = here
+                .iter()
+                .chain(there.iter())
+                .map(|m| format!("seam \"{}\"", m.seam))
+                .collect();
+            let seams: Vec<String> = seams.into_iter().collect();
             let list = |places: &[f64]| {
                 let texts: Vec<String> =
                     places.iter().map(|p| format!("{:.0}", p - start)).collect();
@@ -213,14 +227,15 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 }
             };
             let message = format!(
-                "\"{first}\" and \"{second}\" turn their corners at different places along \"{strip}\", so the work is twisted: {}, and {}",
+                "\"{first}\" and \"{second}\" turn their corners at different places along \"{strip}\", so the work is twisted: {}, and {}. See {}",
                 list(&a),
-                list(&b)
+                list(&b),
+                seams.join(", ")
             );
             found.push(
                 Diagnostic::warning(Code::CornersApart, message)
                     .with_help("start both seams at the same corner, and check the order of the edges in the second one")
-                    .at(design.source(Kind::Piece, strip)),
+                    .at(design.source(Kind::Seam, &there[0].seam)),
             );
         }
     }
@@ -439,6 +454,56 @@ fn seen_from_above(design: &Design, seam: &Seam, layer: usize, path: &Path) -> V
         })
     };
     (0..=POINTS).map(at).collect()
+}
+
+/// Two pieces that a seam joins at the mouths of two tubes, one of which goes into the other: how far the
+/// outline of the second one misses that of the first one then, and how far it would when it were cut the
+/// other way around.
+pub(crate) fn misses_in_tube(design: &Design, seam: &Seam, layers: [usize; 2]) -> Option<[f64; 2]> {
+    let paths = paths(design, seam);
+    let pieces = layers.map(|i| {
+        let mut runs = seam.layers[i].runs.iter().map(|r| r.piece.as_str());
+        let first = runs.next()?;
+        runs.all(|p| p == first).then_some(first)
+    });
+    let [first, second] = [pieces[0]?, pieces[1]?];
+    if first == second {
+        return None;
+    }
+    // Right sides together, both are seen from above with one of them turned over.
+    let ends = |k: usize| {
+        let line = seen_from_above(design, seam, layers[k], &paths[layers[k]]);
+        let mut known = line.into_iter().flatten();
+        Some((known.next()?, known.next_back()?))
+    };
+    let (one, two) = (ends(0)?, ends(1)?);
+    let outline = |k: usize, piece: &str| -> Option<Vec<Point>> {
+        let mirrored = design.pieces.get(piece)?.mirrored;
+        let is_turned_over = (seam.layers[layers[k]].face == Face::Down) != mirrored;
+        let side = if is_turned_over { -1.0 } else { 1.0 };
+        let line = sewing_line(design.panel_of(piece)?).into_iter();
+        Some(line.map(|p| Point::new(side * p.x, p.y)).collect())
+    };
+    let (own, other) = (outline(0, first)?, outline(1, second)?);
+    let away = |p: Point| {
+        let next = own.iter().cycle().skip(1);
+        let sides = own.iter().zip(next);
+        let sides = sides.map(|(a, b)| Line::new(*a, *b).nearest(p, 1e-3).distance_sq);
+        sides.fold(f64::INFINITY, f64::min).sqrt()
+    };
+    // Along the line from one end of the seam to the other, and across it.
+    let along = |from: Point, to: Point| (to - from) / (to - from).hypot().max(1e-9);
+    let (here, there) = (along(one.0, one.1), along(two.0, two.1));
+    let (middle, from) = (one.0.midpoint(one.1), two.0.midpoint(two.1));
+    let miss = |way: f64| {
+        let lay = |p: &Point| {
+            let v = *p - from;
+            let across = Vec2::new(-here.y, here.x);
+            middle + here * (way * v.dot(there)) + across * there.cross(v)
+        };
+        other.iter().map(|p| away(lay(p))).fold(0.0, f64::max)
+    };
+    Some([miss(1.0), miss(-1.0)])
 }
 
 /// How far two lines are apart when one is moved and turned onto the other as well as possible,

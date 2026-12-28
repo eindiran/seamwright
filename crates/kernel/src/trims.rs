@@ -10,6 +10,7 @@ use seamwright_model::{
 
 use crate::cut::{Cover, SMOOTH_DEG, edge_covers};
 use crate::meet::{Groups, ends_of, joined_by, joints};
+use crate::order::{Work, facing};
 use crate::outline::{EdgeShape, corner_angles, crossing, outward, sewing_line, signed_area};
 use crate::path::{edge_names, paths};
 
@@ -574,6 +575,75 @@ pub fn finished_length_mm(design: &Design, edges: &[EdgeName]) -> f64 {
     edges.iter().filter_map(length).sum()
 }
 
+/// The length of a binding around some edges. Those that lie on each other, such as a cuff and its
+/// batting or a shell and the lining in it, are bound at once.
+#[must_use]
+pub fn bound_length_mm(design: &Design, edges: &[EdgeName]) -> f64 {
+    /// A lining is a little smaller than its shell.
+    const ALIKE: f64 = 0.9;
+    let joined = joined_by(design, design.seams.iter().map(|(n, s)| (n.as_str(), s)));
+    let mut single: Vec<EdgeName> = Vec::new();
+    for edge in edges {
+        if !single.iter().any(|e| are_layers(design, &joined, e, edge)) {
+            single.push(edge.clone());
+        }
+    }
+    let mut rings: Vec<(Vec<EdgeName>, f64)> = Vec::new();
+    for ring in chains(design, &single, &joined) {
+        let length = finished_length_mm(design, &ring);
+        let is_in = |(other, around): &&mut (Vec<EdgeName>, f64)| {
+            length.min(*around) > ALIKE * length.max(*around)
+                && are_inserted(design, &other[0].piece, &ring[0].piece)
+        };
+        if let Some(other) = rings.iter_mut().find(is_in) {
+            other.1 = other.1.max(length);
+        } else {
+            rings.push((ring, length));
+        }
+    }
+    rings.iter().map(|(_, length)| length).sum()
+}
+
+/// Whether two edges with the same corners lie on the same side of what a seam holds, so that they
+/// stay on each other once it is turned.
+fn are_layers(design: &Design, joined: &Groups, a: &EdgeName, b: &EdgeName) -> bool {
+    let [here, there] = [a, b].map(|e| corners(design, std::slice::from_ref(e)));
+    let (Some(here), Some(there)) = (here.first(), there.first()) else {
+        return false;
+    };
+    let is_same = |(a, b): (&String, &String)| a == b || joined.has_both(a, b);
+    let has_same_ends =
+        here.iter().zip(there).all(is_same) || here.iter().zip(there.iter().rev()).all(is_same);
+    a.piece != b.piece
+        && has_same_ends
+        && design.seams.values().any(|seam| {
+            let place = |piece: &str| {
+                let is_of = |l: &Layer| l.runs.iter().any(|r| r.piece == piece);
+                seam.layers.iter().position(is_of)
+            };
+            let sides = facing(design, seam);
+            let (Some(a), Some(b), Some([low, high])) = (place(&a.piece), place(&b.piece), sides)
+            else {
+                return false;
+            };
+            // In one layer they follow each other, as at the armhole of a shirt.
+            a != b && ((a <= low && b <= low) || (a >= high && b >= high))
+        })
+}
+
+/// Whether one of two pieces is in work that was put into the work of the other one.
+fn are_inserted(design: &Design, a: &str, b: &str) -> bool {
+    let mut work = Work::new(design);
+    design.steps.iter().any(|step| {
+        let is_it = matches!(&step.operation, Operation::Insert { piece, into } if {
+            let [piece, into] = [piece, into].map(|p| work.joined_to(p));
+            (piece.contains(&a) && into.contains(&b)) || (piece.contains(&b) && into.contains(&a))
+        });
+        work.apply(&step.operation);
+        is_it
+    })
+}
+
 /// The two corners of each edge, as the names of places.
 pub(crate) fn corners(design: &Design, edges: &[EdgeName]) -> Vec<[String; 2]> {
     let of = |name: &EdgeName| {
@@ -697,9 +767,15 @@ fn tunnels(design: &Design) -> Vec<Diagnostic> {
 fn reaches(name: &str, length: f64, tunnel: f64, kind: BoughtKind) -> Option<Diagnostic> {
     /// Common elastic reaches about twice its length, and holds well at 0.75 to 0.95.
     const TIGHTEST: f64 = 0.55;
+    /// Two ends that a cord lock or a knot holds.
+    const TIED_MM: f64 = 80.0;
     let message = match kind {
         BoughtKind::Cord if length < tunnel => format!(
             "\"{name}\" is {length:.0} mm long, but its hem is {tunnel:.0} mm around, so its ends are lost inside"
+        ),
+        BoughtKind::Cord if length < tunnel + TIED_MM => format!(
+            "\"{name}\" is {length:.0} mm long, and its hem {tunnel:.0} mm around, which leaves {:.0} mm to pull and to tie",
+            length - tunnel
         ),
         BoughtKind::Elastic if length > tunnel - 1.0 => format!(
             "\"{name}\" is {length:.0} mm long, and its hem only {tunnel:.0} mm, so it does not hold"

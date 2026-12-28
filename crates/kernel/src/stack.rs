@@ -6,13 +6,15 @@
 
 use std::collections::BTreeSet;
 
-use kurbo::{Rect, Vec2};
+use kurbo::{Point, Rect, Vec2};
 use seamwright_model::{
-    Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam,
+    Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam, SeamKind,
 };
 
+use crate::check::reach_outside;
 use crate::order::Work;
 use crate::outline::{sewing_line, signed_area};
+use crate::toy::is_felt;
 
 /// A layer of a stack.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,13 +34,28 @@ pub fn is_batting(design: &Design, piece: &str) -> bool {
     if !is_filling(design, piece) {
         return false;
     }
-    let is_fabric = |l: &&Layer| l.runs.iter().all(|r| !is_filling(design, &r.piece));
-    let joins = |s: &&Seam| s.layers.iter().filter(is_fabric).count() >= 2;
-    let layers = design.seams.values().filter(joins).flat_map(|s| &s.layers);
+    let layers = design.seams.values().flat_map(|s| padding_of(design, s));
     let own = layers.flat_map(|l| &l.runs).filter(|r| r.piece == piece);
     let held: BTreeSet<&str> = own.map(|r| r.edge.as_str()).collect();
     let panel = design.panel_of(piece);
     panel.is_some_and(|p| p.outline.iter().all(|edge| held.contains(edge.as_str())))
+}
+
+/// The layers of a seam that only pad the others. Felt pads two layers of cloth, and is the cloth
+/// where batting pads it.
+fn padding_of<'a>(design: &Design, seam: &'a Seam) -> Vec<&'a Layer> {
+    let pads = |without_felt: bool| -> Option<Vec<&Layer>> {
+        let is_pad = |l: &&Layer| {
+            l.runs.iter().all(|r| {
+                let material = design.panel_of(&r.piece).map(|p| &p.material);
+                let is_felt = material.is_some_and(|m| is_felt(m));
+                is_filling(design, &r.piece) && !(without_felt && is_felt)
+            })
+        };
+        let pads: Vec<&Layer> = seam.layers.iter().filter(is_pad).collect();
+        (pads.len() + 2 <= seam.layers.len()).then_some(pads)
+    };
+    pads(false).or_else(|| pads(true)).unwrap_or_default()
 }
 
 /// The layers of a seam that have a right side, with their places in it. All of them when batting
@@ -53,6 +70,34 @@ pub fn fabric_layers<'a>(design: &Design, seam: &'a Seam) -> Vec<(usize, &'a Lay
     } else {
         fabrics
     }
+}
+
+/// A seam whose layers all lie the same way up. Where it opens, a wrong side comes beside a right one.
+pub(crate) fn all_one_way(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    let is_flat = matches!(
+        seam.kind,
+        SeamKind::Plain | SeamKind::French | SeamKind::FlatFelled
+    );
+    if !is_flat || seam.zip.is_some() {
+        return None;
+    }
+    let fabrics = fabric_layers(design, seam);
+    let (_, first) = fabrics.first()?;
+    if !fabrics.iter().all(|(_, l)| l.face == first.face) {
+        return None;
+    }
+    let pieces: Vec<String> = fabrics
+        .iter()
+        .map(|(_, l)| format!("\"{}\"", l.runs[0].piece))
+        .collect();
+    let side = if first.face == Face::Up { "up" } else { "down" };
+    let message = format!(
+        "all layers of seam \"{name}\" lie with their right side {side}: {}. When it is opened, one of them shows its wrong side",
+        pieces.join(" and ")
+    );
+    Some(Diagnostic::warning(Code::Stacking, message).with_help(
+        "leave face = out for right sides together. For one layer on top of the other, kind = \"lapped\"",
+    ))
 }
 
 /// Batting that a seam holds between two right sides, which ends up outside.
@@ -126,7 +171,48 @@ fn layers<'a>(design: &Design, pieces: &[&'a str], sewn: &BTreeSet<&str>) -> Vec
             (pieces[host], place(design, pieces[i], pieces[host]))
         }),
     };
-    (0..pieces.len()).map(layer).collect()
+    let mut layers: Vec<StackLayer> = (0..pieces.len()).map(layer).collect();
+    lay_beside(design, &mut layers);
+    layers
+}
+
+/// Loose layers that are together as wide or as high as the piece below them lie beside each other, in
+/// the order in which they are listed: from the left, or from the bottom.
+fn lay_beside(design: &Design, layers: &mut [StackLayer]) {
+    const SLACK_MM: f64 = 12.0;
+    let hosts: BTreeSet<&str> = layers.iter().filter_map(|l| Some(l.on?.0)).collect();
+    let is_near = |a: f64, b: f64| (a - b).abs() < SLACK_MM;
+    for host in hosts {
+        let Some(below) = bounds(design, host) else {
+            continue;
+        };
+        let mut on: Vec<&mut StackLayer> = layers
+            .iter_mut()
+            .filter(|l| l.on.is_some_and(|(h, _)| h == host))
+            .collect();
+        let sizes: Vec<Rect> = on.iter().filter_map(|l| bounds(design, l.piece)).collect();
+        if on.len() < 2 || sizes.len() < on.len() {
+            continue;
+        }
+        let (wide, high) = (Rect::width, Rect::height);
+        let fills = |along: fn(&Rect) -> f64, across: fn(&Rect) -> f64| {
+            is_near(sizes.iter().map(along).sum(), along(&below))
+                && sizes.iter().all(|s| is_near(across(s), across(&below)))
+        };
+        let is_across = fills(wide, high);
+        if !is_across && !fills(high, wide) {
+            continue;
+        }
+        let mut corner = below.origin();
+        for (layer, size) in on.iter_mut().zip(&sizes) {
+            layer.on = Some((host, corner - size.origin()));
+            if is_across {
+                corner.x += size.width();
+            } else {
+                corner.y += size.height();
+            }
+        }
+    }
 }
 
 /// Which pieces of a stack nothing else holds. When that is so for all of them, only batting and the
@@ -294,7 +380,66 @@ pub(crate) fn check(
     if found.is_empty() && !is_bare {
         found.extend(too_short(work, design, &layers));
     }
+    if found.is_empty() {
+        found.extend(unlike(work, design, &layers, is_bare));
+    }
     found
+}
+
+/// Batting that is as wide and as high as the piece it lies on, but has another outline, such as a
+/// square on a round mat.
+fn unlike(
+    work: &Work,
+    design: &Design,
+    layers: &[StackLayer],
+    is_bare: bool,
+) -> Option<Diagnostic> {
+    /// Rounded corners are cut or left bare by this much without a thought.
+    const LOOSE_MM: f64 = 20.0;
+    let hosts: BTreeSet<&str> = layers.iter().filter_map(|l| Some(l.on?.0)).collect();
+    let line = |piece: &str| Some(sewing_line(design.panel_of(piece)?));
+    hosts.into_iter().find_map(|host| {
+        let on = || {
+            let on = layers.iter().filter_map(|l| Some((l.piece, l.on?)));
+            on.filter(|(_, (h, _))| *h == host)
+                .map(|(piece, (_, at))| (piece, at))
+        };
+        if work.beside(host).len() > 1 {
+            return None;
+        }
+        let below = design.panel_of(host)?;
+        let over = on().filter_map(|(piece, at)| {
+            let moved: Vec<Point> = line(piece)?.iter().map(|p| *p + at).collect();
+            Some((piece, reach_outside(below, &moved)))
+        });
+        let (first, over) = over.max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let bare = |p: &Point| {
+            let from = |(piece, at): (&str, Vec2)| {
+                let panel = design.panel_of(piece);
+                panel.map_or(f64::INFINITY, |panel| reach_outside(panel, &[*p - at]))
+            };
+            on().map(from).fold(f64::INFINITY, f64::min)
+        };
+        let bare = line(host)?.iter().map(bare).fold(0.0, f64::max);
+        let what = if over > allowance(design, host) + LOOSE_MM {
+            format!("reaches up to {over:.0} mm over the edge of \"{host}\"")
+        } else if bare > LOOSE_MM && !is_bare {
+            format!("leaves up to {bare:.0} mm at the edge of \"{host}\" bare")
+        } else {
+            return None;
+        };
+        let message = format!("\"{first}\" has another outline, and {what}");
+        Some(Diagnostic::warning(Code::Stacking, message).with_help(
+            "cut the batting by the same outline: a panel of the same shape, in the batting",
+        ))
+    })
+}
+
+/// The widest allowance of a piece in its seams.
+fn allowance(design: &Design, piece: &str) -> f64 {
+    let seams = design.seams.values().flat_map(|s| &s.layers);
+    let here = seams.filter(|l| l.runs.iter().any(|r| r.piece == piece));
+    here.map(|l| l.allowance_mm).fold(0.0, f64::max)
 }
 
 /// Batting that does not reach the edges of the work.
@@ -316,7 +461,7 @@ fn too_short(work: &Work, design: &Design, layers: &[StackLayer]) -> Vec<Diagnos
                 names.join(" and ")
             );
             Diagnostic::warning(Code::Stacking, message).with_help(
-                "make the batting as large as the finished work. Where a part stays without it, say which: stack([...], bare_for = \"the flap\")",
+                "make the batting as large as the finished work, or list parts that lie side by side in one stack(). Where a part stays without it, say which: stack([...], bare_for = \"the flap\")",
             )
         })
     });
@@ -337,10 +482,7 @@ fn size(work: &Work, design: &Design, piece: &str, host: &str) -> Option<Diagnos
     let beside: Vec<&str> = work.beside(host);
     let whole: f64 = beside.iter().map(|p| area(p)).sum();
     let (own, below) = (bounds(design, piece)?, bounds(design, host)?);
-    let seams = design.seams.values().flat_map(|s| &s.layers);
-    let here = seams.filter(|l| l.runs.iter().any(|r| r.piece == host));
-    let allowance = here.map(|l| l.allowance_mm).fold(0.0, f64::max);
-    let room = 2.0 * (allowance + OVER_MM);
+    let room = 2.0 * (allowance(design, host) + OVER_MM);
     let fits = |wide: f64, high: f64| own.width() <= wide + room && own.height() <= high + room;
     let sizes = |r: Rect| format!("{:.0} x {:.0} mm", r.width(), r.height());
     let (wide, high) = (below.width(), below.height());

@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from cloth import vertex_normals
+from cloth import merged, vertex_normals
+from covers import Covers, covers
 from form import (
     Flat,
     blown_up,
@@ -23,7 +24,7 @@ from form import (
     surface,
 )
 from play import Play, Way
-from poses import Indices, Points, about, carry, ease_in_out, fit_space, loop, through
+from poses import Indices, Points, about, carry, ease_in_out, fit, fit_space, loop, through
 from work import Rows, Work
 
 # Work that is shown in its finished form: only what is stuffed, or also what has no open edge in
@@ -33,6 +34,11 @@ STUFFED, CLOSED, ALL = "stuffed", "closed", "all"
 LIMP = 0.45
 # Where the side that a step is about is turned to: toward the camera and up.
 SEEN = np.array([0.0, 0.42, 0.91])
+# How much of its width a lining loses on its way into the shell, and by how much it is smaller than
+# the shell in the end.
+NARROWED, SMALLER = 0.5, 0.03
+# How far the edge of a lining stays away from that of the shell, as a share of a triangle.
+INWARD = 0.25
 # Limbs that point to all sides, such as two arms, do not say which way is down, nor does one alone.
 SIDEWAYS = 0.25
 
@@ -61,6 +67,10 @@ class Body:
     full: Points
     # The direction in which it gets thinner while it is limp.
     thin: Points
+    # The covers of one of its pieces, and its form before it is turned, where they lie in another
+    # order.
+    over: Covers | None = None
+    into: Points | None = None
     hung: list[Hung] = field(default_factory=list)
     # The pieces that are sewn to it and stand in its form.
     here: set[int] = field(default_factory=set)
@@ -113,6 +123,11 @@ class Bodies(Play):
         """
         if part not in self._bodies:
             work = self.work
+            over = None if work.parts[part].kind else covers(work, part)
+            if over:
+                found = self._body(over.parts, None, over)
+                self._bodies.update(dict.fromkeys(over.parts, found))
+                return found
             parts = surface(work, part)
             is_piece, is_plain = not work.parts[part].kind, not is_pleated(work, parts)
             is_shut = is_piece and is_plain and is_closed(work, parts)
@@ -138,15 +153,22 @@ class Bodies(Play):
         """
         return [part for part in body.whole() if part in self.shown]
 
-    def _body(self, parts: list[int], flat: Flat | None) -> Body:
-        work = self.work
+    def _body(self, parts: list[int], flat: Flat | None, over: Covers | None = None) -> Body:
+        work, into = self.work, None
         points = work.points_of(parts)
-        full, above = (flat.at, flat.above) if flat else (blown_up(work, parts), parts)
+        if over:
+            is_full = self.is_stuffed(parts)
+            full, into = (over.form(work, is_full=is_full, is_out=i) for i in (True, False))
+            flat = None if is_full else Flat(full, list(over.places))
+        elif not flat:
+            full = blown_up(work, parts)
+        full, above = (flat.at, flat.above) if flat else (full, parts)
         index = np.full(len(work.at), -1)
         index[points] = np.arange(len(points))
         sizes = {i: np.ptp(work.rest[work.parts[i].points], axis=0).prod() for i in parts}
         large = [i for i in parts if sizes[i] > 0.8 * max(sizes.values())]
         first = max(large, key=lambda i: ("front" in work.parts[i].name, i in above, sizes[i]))
+        drawn_up = full
         mine = work.parts[first].points
         if len(parts) > 1 or not flat:
             drawn = np.column_stack([work.rest[mine], np.zeros(len(mine))])
@@ -162,7 +184,9 @@ class Bodies(Play):
             full = full @ np.column_stack([np.cross(up, ahead), up, ahead])
             full -= (full.min(axis=0) + full.max(axis=0)) / 2
         thin = np.linalg.eigh(np.cov(full.T))[1][:, 0]
-        body = Body(parts, points, full, thin, is_flat=flat is not None)
+        if into is not None:
+            into = fit_space(drawn_up, full).of(into)
+        body = Body(parts, points, full, thin, over, into, is_flat=flat is not None)
         body.is_folded = flat is not None and flat.is_folded
         # Its cloth is looked at once, as it is when it is full.
         before = work.at.copy()
@@ -197,7 +221,8 @@ class Bodies(Play):
             owner = work.owner[rows]
             if owner[0, 0] in parts and rows.shape[1] > 2:
                 held = {tuple(surface(work, i)) for i in np.unique(owner[:, 1:-1]).tolist()}
-                held = {limb for limb in held if len(limb) > 1}
+                # Nothing stands on ears that are not stuffed.
+                held = {limb for limb in held if len(limb) > 1 and self.is_stuffed(list(limb))}
                 if held:
                     limbs.append((normal[index[rows[:, 0]]] + normal[index[rows[:, -1]]]) / 2)
                     known |= held
@@ -228,8 +253,9 @@ class Bodies(Play):
         at, normal = work.at.copy(), np.zeros_like(work.at)
         # Limbs that are inside do not let it get thin.
         is_wide = not body.is_out and any(len(hung.parts) > 1 for hung in body.hung)
-        deep = body.full @ body.thin
-        shape = body.full - np.outer(deep * (0 if is_wide else 1 - body.fill), body.thin)
+        full = body.full if body.is_out or body.into is None else body.into
+        deep = full @ body.thin
+        shape = full - np.outer(deep * (0 if is_wide else 1 - body.fill), body.thin)
         whole = np.zeros_like(at)
         whole[body.points] = shape
         normal = vertex_normals(whole, work.faces_of(body.parts))
@@ -272,10 +298,18 @@ class Bodies(Play):
         whole = goal[self.work.points_of([p for p in self.present(body) if p in body.parts])]
         middle = (whole.min(axis=0) + whole.max(axis=0)) / 2
         out = goal - middle
-        if points is None or body.is_flat:
+        # Into an open bag, the camera looks from above, and its handles stand up.
+        if points is None or body.is_flat or body.mouth is not None:
             return out
         long = np.linalg.eigh(np.cov(whole.T))[1][:, 2]
         way = out[points].mean(axis=0)
+        if body.over:
+            # Not from its edge, but from the side where one cover lies over the other.
+            sides = [
+                self.work.points_of(parts) for parts in (list(body.over.places), [body.over.base])
+            ]
+            face = np.subtract(*(goal[side].mean(axis=0) for side in sides))
+            way += face * np.linalg.norm(way) / max(float(np.linalg.norm(face)), 1e-12)
         way -= long * float(way @ long)
         toward = SEEN - long * float(SEEN @ long)
         if np.linalg.norm(way) < 0.02 * np.ptp(whole, axis=0).max():
@@ -368,7 +402,7 @@ class Bodies(Play):
         if not body.is_flat:
             self.solid.update(parts)
 
-    def face(self, points: Indices) -> None:
+    def face(self, points: Indices, most: float = 2.4) -> None:
         """
         Roll a body until some points of it are in front, or go around other work.
         """
@@ -377,7 +411,7 @@ class Bodies(Play):
         if body and part in body.here:
             self.show(body, points, 18)
         else:
-            super().face(points)
+            super().face(points, most)
 
     def join(self, body: Body, seam: str, rows: Rows, groups: list[list[int]]) -> None:
         """
@@ -427,7 +461,7 @@ class Bodies(Play):
         axis = (door - middle) / max(float(np.linalg.norm(door - middle)), 1e-12)
         depth = np.clip((door - start) @ axis, 0, None)
         depth = np.minimum(depth / depth[mine].max(), 1.0)
-        before = self.pressed(parts)
+        before = self.hidden_by_turning(parts)
         body.is_out = True
         self.outside.update(body.here)
         end = self._seen(body, self.pose(body), None)
@@ -523,11 +557,16 @@ class Bodies(Play):
         fixed = np.isin(mine, rim)
         # Inside, it has a little less room than the shell takes, and none is needed at the rim.
         narrow = 0.06 * np.minimum(1.0, 10 * depth)[:, None]
+        inside = self._inside_shell(body, mine, depth)
         for i in range(1, 41):
             now = through(start[mine], depth, door, axis, i / 40, end=0.9)
             side = now - door
             side -= np.outer(side @ axis, axis)
-            now -= narrow * i / 40 * (side - side.mean(axis=0))
+            # On its way it is crumpled, so that a thumb gets through as well.
+            passing = NARROWED * math.sin(math.pi * i / 40) * np.minimum(1.0, 5 * depth)[:, None]
+            now -= (narrow * i / 40 + passing) * (side - side.mean(axis=0))
+            if inside is not None:
+                now += (inside - now) * ease_in_out(max(0.0, i / 20 - 1))
             work.at[mine] = np.where(fixed[:, None], start[mine], now)
             self.snap()
             if i == 20:
@@ -545,6 +584,51 @@ class Bodies(Play):
         for i in range(1, 13):
             self.rise = rise + (0.5 - rise) * ease_in_out(i / 12)
             self.snap()
+
+    def _inside_shell(self, body: Body, mine: Indices, depth: Points) -> Points | None:
+        """
+        Where the points of a lining are when each of its pieces lies on the wrong side of the piece
+        of the shell that it is sewn to. `None` when a piece is not sewn to the shell, or is larger.
+        """
+        work = self.work
+        parts = np.unique(work.owner[mine]).tolist()
+        pairs = np.concatenate([outer(work, seam) for seam in work.scene["seams"]])
+        index = np.full(len(work.at), -1)
+        index[mine] = np.arange(len(mine))
+        own_seams = index[pairs[np.isin(pairs, mine).all(axis=1)]]
+        pairs = np.concatenate([pairs, pairs[:, ::-1]])
+        pairs = pairs[np.isin(work.owner[pairs[:, 0]], parts)]
+        pairs = pairs[np.isin(work.owner[pairs[:, 1]], sorted(set(body.parts) - set(parts)))]
+        drawn = np.column_stack([work.rest, np.zeros(len(work.rest))])
+        goal = np.zeros((len(mine), 3))
+        room = 0.012 * work.size(body.parts) * np.minimum(1.0, 10 * depth)
+        for part in parts:
+            here = pairs[work.owner[pairs[:, 0]] == part]
+            hosts, counts = np.unique(work.owner[here[:, 1]], return_counts=True)
+            if not len(hosts) or counts.max() < 3:
+                return None
+            host = int(hosts[np.argmax(counts)])
+            here = here[work.owner[here[:, 1]] == host]
+            lay, miss = fit(drawn[here[:, 0]], drawn[here[:, 1]], flip=True)
+            own = np.isin(mine, work.parts[part].points)
+            places = lay.of(drawn[mine[own]])[:, :2]
+            middle = work.rest[work.parts[host].points].mean(axis=0)
+            places += SMALLER * np.minimum(1.0, 10 * depth[own])[:, None] * (middle - places)
+            rider = work.on(host, places)
+            if miss > 0.03 * work.size([host]) or rider.shares.min() < -4.0:
+                return None
+            # Not at the very edge, where it would show between the two sides of the shell.
+            rider.shares = np.maximum(
+                rider.shares, INWARD * np.minimum(1.0, 10 * depth[own])[:, None]
+            )
+            rider.shares /= rider.shares.sum(axis=1)[:, None]
+            rider.above = -room[own][:, None]
+            goal[own] = rider.place(work.at)
+        # Its own seams stay closed.
+        whole = merged(len(mine), own_seams)
+        count = np.maximum(np.bincount(whole), 1)
+        middle = np.column_stack([np.bincount(whole, goal[:, i]) / count for i in range(3)])
+        return middle[whole]
 
     def lines_of(self, points: Indices) -> list[Indices]:
         """
@@ -603,7 +687,18 @@ def _strap(work: Work, hung: Hung, at: Points, away: Points, mouth: Points | Non
     }
     if mouth is not None:
         away = mouth
-    if len(ends) == 2:
+    wide = float(np.ptp(rest[:, 1]))
+    ring = work.parts[int(work.owner[hung.seam[0]])].ring
+    k = int(np.flatnonzero(ring == hung.seam[0])[0])
+    # The way in which the seam goes on there.
+    seam = at[ring[(k + 1) % len(ring)]] - at[ring[k - 1]]
+    if len(ends) == 2 and np.linalg.norm(ends["end"] - ends["start"]) < wide:
+        # Folded in half, with both ends in one place.
+        apart = np.cross(seam, away)
+        apart *= 0.12 * wide / max(float(np.linalg.norm(apart)), 1e-12)
+        line = loop(ends["start"] - apart, ends["start"] + apart, away, long)
+        beside = np.tile(seam, (len(line), 1))
+    elif len(ends) == 2:
         line = loop(ends["start"], ends["end"], away, long)
         across = np.cross(ends["end"] - ends["start"], away)
         beside = np.cross(across, np.gradient(line, axis=0))
@@ -617,10 +712,7 @@ def _strap(work: Work, hung: Hung, at: Points, away: Points, mouth: Points | Non
             aside /= max(float(np.linalg.norm(aside)), 1e-12)
             way = -way + 0.05 * long * np.minimum(1.0, np.linspace(0, 12, 200))[:, None] * aside
         line = place + (way if "start" in ends else way[::-1])
-        # As wide as the seam goes on there.
-        ring = work.parts[int(work.owner[hung.seam[0]])].ring
-        k = int(np.flatnonzero(ring == hung.seam[0])[0])
-        beside = np.tile(at[ring[(k + 1) % len(ring)]] - at[ring[k - 1]], (len(line), 1))
+        beside = np.tile(seam, (len(line), 1))
     beside = beside / np.maximum(np.linalg.norm(beside, axis=1), 1e-12)[:, None]
     spots, whole = rest[:, 0] / long * (len(line) - 1), np.arange(len(line))
     middle, side = (

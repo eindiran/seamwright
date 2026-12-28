@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use seamwright_kernel::{
-    Ring, StackLayer, is_batting, obstacles, rings, seam_letters, stack_layers,
+    Ring, StackLayer, insertion, is_batting, obstacles, rings, seam_letters, stack_layers,
+    stitched_down,
 };
 use seamwright_model::{
     Construction, Dart, Design, Ease, EdgeName, Face, Finish, Machine, Operation, Panel, Point,
@@ -71,6 +72,10 @@ struct SceneStep<'a> {
     lies: Option<Vec<Point>>,
     /// For pieces that are laid on each other: how each lies, from the bottom.
     layers: Vec<SceneLayer<'a>>,
+    /// The pieces that go into others.
+    inner: Vec<&'a str>,
+    /// A hem that is not stitched yet.
+    is_pressed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -155,6 +160,8 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
                 operation => lies(design, &rings, operation),
             },
             layers: layers(design, &rings, i),
+            is_pressed: stitched_down(design, i).is_some(),
+            inner: insertion(design, i).map_or(Vec::new(), |parts| parts.inner),
         }
     });
     let steps = steps.collect();
@@ -305,14 +312,15 @@ def mat(name):
 front, middle, back = mat("front"), mat("middle"), mat("back")
 def edges(p, names):
     return [p.edge(n) for n in names]
-seam("around", edges(back, ["bottom", "left", "top", "right"]), layer(edges(middle, ["bottom", "right", "top", "left"]), face = "up"),
-     edges(front, ["bottom", "right", "top", "left"]), kind = "bound", allowance = 0 * mm)
+seam("around", edges(back, ["bottom", "left", "top"]), layer(edges(middle, ["bottom", "right", "top"]), face = "up"),
+     edges(front, ["bottom", "right", "top"]), kind = "bound", allowance = 0 * mm)
+finish([front.left, middle.left, back.right], "raw", allowance = 0 * mm)
 steps([stack([back, middle, front]), sew("around")])
 "#;
         let design = seamwright_lang::evaluate("test.star", source).expect("a design");
         let full = &instructions(&design)[1];
         assert!(
-            full.chars().count() > 240 && full.contains("front.bottom"),
+            full.chars().count() > 240 && full.contains("top edges of front"),
             "{full}"
         );
         let [short, long] = &captions(&design)[..] else {
@@ -323,6 +331,6 @@ steps([stack([back, middle, front]), sew("around")])
             long.contains("back (right side down), then middle (right side up)"),
             "{long}"
         );
-        assert!(!long.contains("front.bottom"), "{long}");
+        assert!(!long.contains("edges of front"), "{long}");
     }
 }

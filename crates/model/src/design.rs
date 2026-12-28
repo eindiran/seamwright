@@ -339,6 +339,15 @@ impl Design {
             }
             Operation::InsertPad { through, .. } => target(through),
             Operation::Embroider { piece, .. } => self.piece_error(piece),
+            Operation::StitchLine { piece, marks } => {
+                let known = self.panel_of(piece).map(|p| &p.marks);
+                let mut missing = marks
+                    .iter()
+                    .filter(|m| known.is_some_and(|k| !k.contains_key(*m)));
+                let mark = missing.next().zip(known);
+                let mark = mark.map(|(m, k)| unknown_of("a step", "mark", piece, m, k.keys()));
+                self.piece_error(piece).or(mark)
+            }
             Operation::Manual => None,
         }
     }

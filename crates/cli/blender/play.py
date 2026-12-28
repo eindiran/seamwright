@@ -92,7 +92,7 @@ class Play:
         self.outside: set[int] = set()
         # Where the parts lay before they stood up.
         self.lying: dict[int, Points] = {}
-        # Other views of the finished work, which are not in the film.
+        # Other views, of the finished work and of what a seam covers, which are not in the film.
         self.views: dict[str, Frame] = {}
         self.is_long = False
         self.stand, self.rise, self.turn = 0.0, SOLID_RISE, SOLID_TURN
@@ -405,9 +405,9 @@ class Play:
         self.solid -= set(group)
         self.fixed.update(group)
 
-    def face(self, points: Indices) -> None:
+    def face(self, points: Indices, most: float = 2.4) -> None:
         """
-        Go around a body until some points of it are in front.
+        Go around a body until some points of it are in front, but not further than to an angle.
         """
         if self.stand < 0.5:
             return
@@ -418,7 +418,7 @@ class Play:
         turn = self.home
         if math.hypot(way[0], way[1]) > 0.035 * work.size(self.shown):
             turn = math.atan2(way[0], -way[1])
-            turn = max(-2.4, min(2.4, 0.85 * turn))
+            turn = max(-most, min(most, 0.85 * turn))
         if abs(turn - self.turn) > 0.15:
             self.move({}, 14, turn=turn)
 
@@ -445,10 +445,8 @@ class Play:
             self.picture()
             return
         last = self.frames[-1]
-        self.views = {
-            "side": replace(last, step=FINISHED, look=(0.22, 0.0)),
-            "above": replace(last, step=FINISHED, look=(1.4, 0.0)),
-        }
+        self.views["side"] = replace(last, step=FINISHED, look=(0.22, 0.0))
+        self.views["above"] = replace(last, step=FINISHED, look=(1.4, 0.0))
         begin = self.turn
         for i in range(1, frames + 1):
             self.turn = begin + 2 * math.pi * ease_in_out(i / frames)
@@ -459,7 +457,8 @@ class Play:
     def sides_seen(self) -> dict[int, tuple[float, float]]:
         """
         How much of the right side and of the wrong side of each part is seen from around the work,
-        or from above when it lies on the table.
+        or from above when it lies on the table. The inside of open work, which is seen through its
+        opening, does not count.
         """
         work = self.work
         parts = [i for i in self.shown if i not in self.fillings()]
@@ -477,9 +476,16 @@ class Play:
         for way in ways if self.stand > 0.5 else [np.array([0.0, 0.0, 1.0])]:
             facing = cross[some] @ way
             for face, much in zip(some.tolist(), facing.tolist(), strict=True):
-                start = Vector(middle[face] + 1e-3 * size * way)
-                if cloth.ray_cast(start, Vector(way))[0] is None:
-                    seen[int(owner[face])][0 if much > 0 else 1] += abs(much)
+                away = 1e-3 * size * way
+                if cloth.ray_cast(Vector(middle[face] + away), Vector(way))[0] is not None:
+                    continue
+                if much < 0 and self.stand > 0.5:
+                    # Across from the inside of open work lies its other wall.
+                    out = -cross[face] / max(float(np.linalg.norm(cross[face])), 1e-12)
+                    start = Vector(middle[face] + 1e-3 * size * out)
+                    if cloth.ray_cast(start, Vector(out))[0] is not None:
+                        continue
+                seen[int(owner[face])][0 if much > 0 else 1] += abs(much)
         return {part: (float(sides[0]), float(sides[1])) for part, sides in seen.items()}
 
     def doubt(self) -> str | None:
@@ -653,6 +659,19 @@ class Play:
             for key, goal in out.items()
             if key[0] in group and self.folded.get(key, 0.0) < 1.5
         }
+
+    def hidden_by_turning(self, group: list[int]) -> Flaps:
+        """
+        The allowances that are inside once the work is turned: those of its seams, and bits at
+        corners between two of them.
+        """
+        sewn = np.unique(self.work.pairs())
+        out = self.pressed(group)
+        for part in group:
+            is_sewn = np.isin(self.work.parts[part].ring, sewn)
+            between = np.flatnonzero(is_sewn & np.roll(is_sewn, -1))
+            out |= {(part, i): 2.0 for i in between.tolist()}
+        return out
 
     def strips_at(self, points: Indices) -> list[tuple[int, int]]:
         """

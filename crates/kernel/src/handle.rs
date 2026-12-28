@@ -10,14 +10,14 @@ use std::f64::consts::PI;
 use kurbo::{Point, Rect, Vec2};
 use seamwright_model::{
     Attached, Construction, Design, Ease, EdgeName, Face, Finish, Layer, Machine, Made, Obstacle,
-    Operation, Seam, SeamKind, StripFold, Target,
+    Operation, Seam, SeamKind, StripFold, Target, TrimEnd,
 };
 
 use crate::check::open_length;
 use crate::cut::SMOOTH_DEG;
 use crate::hem::{self, stretch_along};
 use crate::meet::{Groups, ends_of, joined_by, joints};
-use crate::order::Work;
+use crate::order::{Work, stitched_down};
 use crate::outline::{EdgeShape, corner_angles, distance_to, outward, sewing_line, signed_area};
 use crate::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
 use crate::spread::{Outlines, Side, Spread};
@@ -38,7 +38,11 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
             work: &work,
             outlines: &outlines,
         };
-        let mut found = handling.of(&step.operation);
+        // A hem that is only pressed is rated when it is stitched down.
+        let mut found = match stitched_down(design, i) {
+            Some(_) => Vec::new(),
+            None => handling.of(&step.operation),
+        };
         found.extend(handling.quilt(&step.operation, step.note.as_deref()));
         out.extend(found.into_iter().map(|(ease, reason, instead)| Obstacle {
             step: i,
@@ -49,6 +53,24 @@ pub fn obstacles(design: &Design, machine: &Machine) -> Vec<Obstacle> {
         work.apply(&step.operation);
     }
     out
+}
+
+/// A width in millimeters, with a decimal where it is only a few.
+fn narrow(mm: f64) -> String {
+    if mm < 9.95 {
+        format!("{mm:.1}")
+    } else {
+        format!("{mm:.0}")
+    }
+}
+
+/// The longer and the shorter side of the box around a piece, without its allowance.
+fn extent(design: &Design, piece: &str) -> Option<(f64, f64)> {
+    let line = sewing_line(design.panel_of(piece)?);
+    let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
+    let bounds = bounds.reduce(|a, b| a.union(b))?;
+    let (width, height) = (bounds.width(), bounds.height());
+    Some((width.max(height), width.min(height)))
 }
 
 /// The fingers of a hand fit through this, and it is told to leave so much for one.
@@ -209,6 +231,10 @@ impl<'a> Handling<'a, '_> {
             } => self.topstitch(seam),
             Operation::Turn { through } => self.turn(through).into_iter().collect(),
             Operation::Stuff { through, .. } => self.stuff(through).into_iter().collect(),
+            Operation::InsertPad {
+                through, size_mm, ..
+            } => self.pad(through, *size_mm).into_iter().collect(),
+            Operation::StitchLine { piece, marks } => self.stitch_line(piece, marks),
             Operation::SewOn {
                 piece,
                 onto,
@@ -270,9 +296,10 @@ impl<'a> Handling<'a, '_> {
                 g if g < SHUT_MM => Ease::Impossible,
                 g if g < NARROW_MM => Ease::Difficult,
                 _ if !is_edge => return self.reach_in(way.piece, gap, place),
-                _ => return None,
+                _ => return self.pull_through(way.piece),
             };
-            let reason = format!("the work is turned through {gap:.0} mm at {place}");
+            let gap = narrow(gap);
+            let reason = format!("the work is turned through {gap} mm at {place}");
             let instead = if !is_edge && self.far_end(way.piece).is_some() {
                 format!("leave {HAND} open")
             } else {
@@ -285,11 +312,12 @@ impl<'a> Handling<'a, '_> {
             s if s < LEAST => Ease::Impossible,
             s if s < EASY => Ease::Difficult,
             _ if !is_edge => return self.reach_in(way.piece, gap, place),
-            _ => return None,
+            _ => return self.pull_through(way.piece),
         };
         let enough = (PI / 2.0 * bundle * EASY.sqrt() / 5.0).ceil() * 5.0;
+        let gap = narrow(gap);
         let reason = format!(
-            "the work is turned through {gap:.0} mm at {place}, which open to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
+            "the work is turned through {gap} mm at {place}, which opens to a hole of {wide:.0} mm. Pulled together, its fabric is a bundle about {bundle:.0} mm across"
         );
         let instead = match (is_edge, ease) {
             (true, Ease::Impossible) => {
@@ -309,12 +337,31 @@ impl<'a> Handling<'a, '_> {
         if gap >= HAND_MM {
             return None;
         }
-        let long = self.far_end(piece)?;
+        let Some(long) = self.far_end(piece) else {
+            return self.pull_through(piece);
+        };
+        let gap = narrow(gap);
         let reason = format!(
-            "the work is {long:.0} mm long and is turned through {gap:.0} mm at {place}, where no hand reaches in to pull out the far end"
+            "the work is {long:.0} mm long and is turned through {gap} mm at {place}, where no hand reaches in to pull out the far end"
         );
         let instead = format!("leave {HAND} open. Or push it out with a long blunt stick");
         Some((Ease::Difficult, reason, Some(instead)))
+    }
+
+    /// A long tube that is too narrow for a hand is pulled through itself.
+    fn pull_through(&self, piece: &'a str) -> Option<Found> {
+        const NARROW_MM: f64 = 60.0;
+        const TIMES: f64 = 10.0;
+        let joined = self.work.joined_to(piece).into_iter();
+        let sizes = joined.filter_map(|name| extent(self.design, name));
+        let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        (wide < NARROW_MM && long > TIMES * wide).then(|| {
+            let reason = format!(
+                "a tube {wide:.0} mm wide and {long:.0} mm long is turned right side out, and no hand reaches in"
+            );
+            let instead = "pull it through with a loop turner, or with a cord that is caught in its closed end. As a strap(), fold = \"in_four\" is not turned";
+            (Ease::Difficult, reason, Some(instead.to_owned()))
+        })
     }
 
     /// How long the work of a piece is, when a hand has to pull its far end out.
@@ -323,13 +370,8 @@ impl<'a> Handling<'a, '_> {
         const FAR_MM: f64 = 400.0;
         /// A narrower tube is turned with a tool anyway.
         const WIDE_MM: f64 = 100.0;
-        let sizes = self.work.joined_to(piece).into_iter().filter_map(|name| {
-            let line = sewing_line(self.design.panel_of(name)?);
-            let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
-            let bounds = bounds.reduce(|a, b| a.union(b))?;
-            let (width, height) = (bounds.width(), bounds.height());
-            Some((width.max(height), width.min(height)))
-        });
+        let joined = self.work.joined_to(piece).into_iter();
+        let sizes = joined.filter_map(|name| extent(self.design, name));
         let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
         (long >= FAR_MM && wide >= WIDE_MM).then_some(long)
     }
@@ -366,6 +408,38 @@ impl<'a> Handling<'a, '_> {
         Some((4.0 * most / PI).sqrt())
     }
 
+    /// A pad is folded in half and pushed in. Without its size, it is as large as its cover.
+    fn pad(&self, through: &'a Target, size: Option<[f64; 2]>) -> Option<Found> {
+        /// Shares of the shorter side of the pad. A foam pad gives way less than a soft one.
+        const EASY: f64 = 0.6;
+        const LEAST: f64 = 0.25;
+        let (way, _) = self.work.way(through)?;
+        let short = if let Some([a, b]) = size {
+            a.min(b)
+        } else {
+            let form = self.work.form_of(way.piece).into_iter();
+            let sides = form.filter_map(|p| extent(self.design, p));
+            sides.map(|(a, b)| a.min(b)).fold(0.0, f64::max)
+        };
+        let gap = way.gap_mm;
+        let ease = match gap / short.max(1.0) {
+            share if share < LEAST => Ease::Impossible,
+            share if share < EASY => Ease::Difficult,
+            _ => return None,
+        };
+        let known = if size.is_some() { "" } else { " about" };
+        let gap = narrow(gap);
+        let reason = format!(
+            "a pad{known} {short:.0} mm wide goes through {gap} mm at {}",
+            way.place
+        );
+        let instead = format!(
+            "leave {:.0} mm open, or close the cover with a zip or an overlap",
+            (EASY * short / 10.0).ceil() * 10.0
+        );
+        Some((ease, reason, Some(instead)))
+    }
+
     fn stuff(&self, through: &'a Target) -> Option<Found> {
         /// Stuffing goes in pinch by pinch with a stick, down to this width.
         const LEAST_MM: f64 = 8.0;
@@ -383,9 +457,10 @@ impl<'a> Handling<'a, '_> {
             _ => return None,
         };
         let liters = volume.filter(|v| *v > 1e5);
-        let liters = liters.map_or(String::new(), |v| format!(", about {:.1} liters", v / 1e6));
+        let liters = liters.map_or(String::new(), |v| format!(", about {:.1} liters,", v / 1e6));
+        let gap = narrow(gap);
         let reason = format!(
-            "the stuffing{liters} goes through {gap:.0} mm at {}",
+            "the stuffing{liters} goes through {gap} mm at {}",
             way.place
         );
         let instead = if is_large {
@@ -831,7 +906,7 @@ impl<'a> Handling<'a, '_> {
         /// A roll that is held by hand is not wound tightly.
         const LOOSE: f64 = 1.5;
         /// A roll of this share of the opening is steered without a thought.
-        const SMALL: f64 = 1.0 / 3.0;
+        const SMALL: f64 = 0.5;
         /// One that is a little larger is squeezed through.
         const SQUEEZED: f64 = 1.2;
         let (reach, height) = (self.machine.reach, self.machine.height);
@@ -975,6 +1050,18 @@ impl<'a> Handling<'a, '_> {
         Some(self.thickness_of(name)? * layers)
     }
 
+    /// The end of a strap, which is folded in before the strap is folded when it is sewn shut.
+    fn end_thickness(&self, name: &str, end: Option<TrimEnd>) -> Option<Stack> {
+        let is_shut = end.is_some_and(|end| self.is_shut(name, end));
+        let times = if is_shut { 2.0 } else { 1.0 };
+        Some(self.strap_thickness(name)? * times)
+    }
+
+    fn is_shut(&self, name: &str, end: TrimEnd) -> bool {
+        let made = &self.design.trims[name].made;
+        matches!(made, Made::Fabric { closed, .. } if closed[end as usize])
+    }
+
     /// `thinner` is what helps when it does not fit under the foot.
     fn thickness(&self, stack: Option<Stack>, what: &str, thinner: &str) -> Option<Found> {
         let (stack, machine) = (stack?, self.machine);
@@ -1035,7 +1122,7 @@ impl<'a> Handling<'a, '_> {
                 .copied()
         };
         // A lining is folded over together with the shell that it was put into.
-        let nested = self.work.nested.iter().filter_map(|[inner, outer]| {
+        let nested = self.work.nested.iter().filter_map(|([inner, outer], _)| {
             let (inside, around) = (thickest(Some(inner))?, thickest(Some(outer))?);
             Some((inside.0 + around.0, around.1))
         });
@@ -1333,6 +1420,23 @@ impl<'a> Handling<'a, '_> {
         narrow.fold(0.0, f64::max)
     }
 
+    /// A line of stitches on a piece, through what lies below it.
+    fn stitch_line(&self, piece: &str, marks: &[String]) -> Vec<Found> {
+        let lines = self.design.panel_of(piece).map(|p| &p.marks);
+        let lines = marks.iter().filter_map(|m| lines?.get(m)).flatten();
+        let places: Vec<Point> = lines.map(|p| Point::new(p.x_mm, p.y_mm)).collect();
+        let quoted: Vec<String> = marks.iter().map(|m| format!("\"{m}\"")).collect();
+        let named = format!("the line {}", quoted.join(" and "));
+        let mut found = self.onto_tube(&named, piece, &places);
+        let stacks = places.iter().filter_map(|p| self.thickness_at(piece, *p));
+        found.extend(self.thickness(
+            stacks.reduce(Stack::max),
+            &format!("the stitching along {named}"),
+            "use a thinner fabric, or leave the stitches out",
+        ));
+        found
+    }
+
     /// The end of a strap, or something else, at a marked place.
     fn attach(&self, what: &Attached, piece: &str, mark: &str) -> Vec<Found> {
         // A form is sewn on by hand.
@@ -1351,7 +1455,12 @@ impl<'a> Handling<'a, '_> {
         }
         let named = format!("\"{name}\"");
         let mut found = self.onto_tube(&named, piece, &places);
-        let strap = matches!(what, Attached::Trim { .. }).then(|| self.strap_thickness(name));
+        let is_shut =
+            matches!(what, Attached::Trim { end: Some(end), .. } if self.is_shut(name, *end));
+        let strap = match what {
+            Attached::Trim { end, .. } => Some(self.end_thickness(name, *end)),
+            _ => None,
+        };
         let below = places.iter().filter_map(|p| self.thickness_at(piece, *p));
         let below = below.reduce(Stack::max);
         let stack = strap
@@ -1359,7 +1468,11 @@ impl<'a> Handling<'a, '_> {
             .zip(below)
             .map(|(strap, below)| strap + below);
         let what = format!("the end of {named}");
-        let thinner = "use a thinner fabric for the strap, or sew it on beside the hem";
+        let thinner = if is_shut {
+            "leave this end \"open\", zigzag over its raw edge, and stitch it down flat, or use a thinner fabric for the strap"
+        } else {
+            "use a thinner fabric for the strap, or sew it on beside the hem"
+        };
         found.extend(self.thickness(stack, &what, thinner));
         found
     }

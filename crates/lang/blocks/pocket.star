@@ -7,7 +7,8 @@ def patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * 
 
     The sizes are finished ones. `onto` is the piece, and `at` the place of the pocket's lower left
     corner on it. `mouth` is the depth of the hem at the opening, which is folded twice, and
-    `turn_in` what is folded in once on the other sides.
+    `turn_in` what is folded in once on the other sides. For a second pocket, make each in a block of its
+    own: `block("left", patch_pocket, ...)`.
 
     Returns `pocket` and `steps`. The steps come before the piece is lined, or sewn to a tube.
     """
@@ -17,7 +18,7 @@ def patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * 
     hem(sewn, depth = turn_in, folds = 1)
     return struct(pocket = pocket, steps = [
         work(pocket.top),
-        work(sewn, note = "press only, the stitches come later"),
+        work(sewn),
         sew_on(pocket, onto = onto, at = at, edges = sewn, note = "sew a small triangle at both ends of the mouth"),
     ])
 

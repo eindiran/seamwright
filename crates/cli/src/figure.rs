@@ -3,12 +3,16 @@
 //! The upper layers are cut away, so that those below are seen. The full color is the right side of
 //! a fabric, and the pale one its wrong side.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Affine, Point, Rect, Vec2};
-use seamwright_kernel::{PleatLines, pleats, seam_letters, stack_layers, strap_on_line};
+use seamwright_kernel::{
+    PleatLines, fabric_layers, insertion, pleats, seam_letters, stack_layers, stitched_down,
+    strap_on_line,
+};
 use seamwright_model::{
-    Attached, Design, EdgeName, Face, Finish, Operation, Seam, SeamKind, Target,
+    Attached, Design, EdgeName, Face, Finish, Made, Operation, Seam, SeamKind, StripFold, Target,
 };
 
 use crate::drawing::{Drawing, Look};
@@ -28,6 +32,8 @@ pub(crate) struct Figures<'a> {
     table: Table<'a>,
     /// The width of a drawing, and its height at most.
     size: Vec2,
+    /// The first pass of a French seam shows each piece from its other side.
+    is_inverted: Cell<bool>,
 }
 
 impl<'a> Figures<'a> {
@@ -43,6 +49,7 @@ impl<'a> Figures<'a> {
             letters: seam_letters(design),
             table: Table::new(design),
             size,
+            is_inverted: Cell::new(false),
         }
     }
 
@@ -76,15 +83,25 @@ impl<'a> Figures<'a> {
 
     fn parts(&self, step: usize, operation: &Operation) -> Option<Vec<Part>> {
         match operation {
-            Operation::Sew { seam } => self.sew(seam),
+            Operation::Sew { seam } => {
+                let kind = self.table.design.seams[seam].kind;
+                self.is_inverted.set(kind == SeamKind::French);
+                let parts = self.sew(seam);
+                self.is_inverted.set(false);
+                parts
+            }
+            Operation::Make { trim } => self.strap(trim),
+            Operation::Insert { .. } => self.insert(step),
             Operation::Topstitch {
                 target: Target::Seam { seam },
             } if self.table.design.seams[seam].zip.is_some() => self.beside_zip(seam),
             Operation::Topstitch {
                 target: Target::Seam { seam },
-            } => self.beside_seam(seam, false),
-            Operation::Zip { seam, .. } => self.beside_seam(seam, true),
-            Operation::Finish { edges } => self.finish(edges),
+            } => self.beside_seam(seam, false, step),
+            Operation::Zip { seam, .. } => self.beside_seam(seam, true, step),
+            Operation::Finish { edges } => {
+                self.finish(edges, stitched_down(self.table.design, step).is_none())
+            }
             Operation::SewOn { piece, onto, .. } => self.sew_on(operation, piece, onto),
             Operation::Turn { through } => self.through(through, Some(1.0), false),
             Operation::Stuff { through, .. } | Operation::InsertPad { through, .. } => {
@@ -98,6 +115,7 @@ impl<'a> Figures<'a> {
                 let is_on_line = strap_on_line(self.table.design, operation).is_some();
                 self.attach(what, piece, mark, is_on_line)
             }
+            Operation::StitchLine { piece, marks } => self.stitch_lines(piece, marks),
             Operation::Embroider { piece, at, .. } => {
                 self.dotted(piece, Point::new(at.x_mm, at.y_mm))
             }
@@ -109,10 +127,10 @@ impl<'a> Figures<'a> {
         let panel = self.table.design.panel_of(&self.table.rings[piece].piece);
         let sides = panel.and_then(|p| self.colors.get(&p.material)).copied();
         let sides = sides.unwrap_or_else(|| Sides::new(Paint(None)));
-        if is_right_up {
-            sides.right
-        } else {
+        if is_right_up == self.is_inverted.get() {
             sides.wrong
+        } else {
+            sides.right
         }
     }
 
@@ -602,8 +620,24 @@ impl<'a> Figures<'a> {
 
     /// The two sides of a seam opened out, with a line of stitches beside it, or a zip in its
     /// opening.
-    fn beside_seam(&self, name: &str, is_zip: bool) -> Option<Vec<Part>> {
-        let mut join = Join::Stacked(vec![self.table.opened(name)?]);
+    fn beside_seam(&self, name: &str, is_zip: bool, step: usize) -> Option<Vec<Part>> {
+        let mut opened = self.table.opened(name)?;
+        // A lining that was put into its shell is behind it.
+        let behind = self.behind(step);
+        let design = self.table.design;
+        let layers = fabric_layers(design, &design.seams[name]).into_iter();
+        let layers: Vec<usize> = layers.map(|(i, _)| i).collect();
+        let is_seen = |layer: &usize| {
+            let own = self.table.layer(name, *layer);
+            own.iter()
+                .all(|p| opened.contains_key(p) && !behind.contains(p))
+        };
+        let seen = layers.iter().copied().find(is_seen);
+        if seen.is_some() {
+            opened.retain(|piece, _| !behind.contains(piece));
+        }
+        let layer = seen.unwrap_or(layers[0]);
+        let mut join = Join::Stacked(vec![opened]);
         self.level(&mut join);
         let Join::Stacked(flats) = &join else {
             return None;
@@ -611,8 +645,10 @@ impl<'a> Figures<'a> {
         let flat = &flats[0];
         let mut out = Vec::new();
         self.lay(flat, None, None, &mut out);
-        let line = self.table.line(name, 0, flat);
-        let inward = self.inward(name, flat, &line);
+        let line = self.table.line(name, layer, flat);
+        let middle = place_on(&line, 0.37);
+        let is_left = middle.is_none_or(|(at, along)| self.is_left(flat, at, along));
+        let inward = if is_left { 1.0 } else { -1.0 };
         let length = long(&line);
         if is_zip {
             let (from, to) = self.table.design.seams[name].opening?;
@@ -629,8 +665,109 @@ impl<'a> Figures<'a> {
         Some(out)
     }
 
+    /// The pieces that were put into others before a step.
+    fn behind(&self, step: usize) -> BTreeSet<usize> {
+        let design = self.table.design;
+        let inner = (0..step).filter_map(|i| insertion(design, i));
+        let names = inner.flat_map(|parts| parts.inner);
+        names.filter_map(|name| self.table.number(name)).collect()
+    }
+
+    /// The two parts of the work opened out at the seam between them, with an arrow from the one that goes
+    /// in to the other one.
+    fn insert(&self, step: usize) -> Option<Vec<Part>> {
+        let parts = insertion(self.table.design, step).filter(|parts| parts.is_joined)?;
+        let numbers = |names: &[&str]| -> BTreeSet<usize> {
+            let numbers = names.iter().filter_map(|name| self.table.number(name));
+            numbers.collect()
+        };
+        let (inner, outer) = (numbers(&parts.inner), numbers(&parts.outer));
+        let joins = |name: &&&str| {
+            let layers = 0..self.table.design.seams[**name].layers.len();
+            let own: Vec<usize> = layers.flat_map(|l| self.table.layer(name, l)).collect();
+            own.iter().any(|p| inner.contains(p)) && own.iter().any(|p| outer.contains(p))
+        };
+        let seam = self.table.sewn.iter().find(joins)?;
+        let mut join = Join::Stacked(vec![self.table.opened(seam)?]);
+        self.level(&mut join);
+        let Join::Stacked(flats) = &join else {
+            return None;
+        };
+        let flat = &flats[0];
+        let mut out = Vec::new();
+        self.lay(flat, None, None, &mut out);
+        let middle = |of: &BTreeSet<usize>| {
+            let here = flat.iter().filter(|(p, _)| of.contains(p));
+            bounds(here.flat_map(|(p, lay)| self.table.outline(*p, *lay))).center()
+        };
+        let (from, to) = (middle(&inner), middle(&outer));
+        out.push(Part::Arrow {
+            at: from.lerp(to, 0.35),
+            way: (to - from) * 0.45,
+        });
+        Some(out)
+    }
+
+    /// The strip that a strap is made of, with the lines that it is folded along, and the strap below it.
+    fn strap(&self, name: &str) -> Option<Vec<Part>> {
+        /// A longer one is drawn shorter.
+        const LONG: f64 = 11.0;
+        let trim = &self.table.design.trims[name];
+        let piece = self.table.number(name)?;
+        let Made::Fabric {
+            fold, allowance_mm, ..
+        } = &trim.made
+        else {
+            return None;
+        };
+        let wide = trim.width_mm;
+        let is_in_four = *fold == StripFold::InFour;
+        let strip = if is_in_four {
+            4.0 * wide
+        } else {
+            2.0 * (wide + allowance_mm)
+        };
+        let half = trim.length_mm.min(LONG * wide) / 2.0;
+        let level = |y: f64| vec![Point::new(-half, y), Point::new(half, y)];
+        let sheet = |low: f64, high: f64, is_right_up: bool| Part::Fabric {
+            points: vec![
+                Point::new(-half, low),
+                Point::new(half, low),
+                Point::new(half, high),
+                Point::new(-half, high),
+            ],
+            color: self.color(piece, is_right_up),
+            cut: None,
+        };
+        let arrow = |x: f64, from: f64, to: f64| Part::Arrow {
+            at: Point::new(x, f64::midpoint(from, to)),
+            way: Vec2::new(0.0, to - from),
+        };
+        let edge = strip / 2.0;
+        let mut out = vec![sheet(-edge, edge, false), Part::Hidden(level(0.0))];
+        if is_in_four {
+            out.push(Part::Hidden(level(wide)));
+            out.push(Part::Hidden(level(-wide)));
+            for x in [-0.55 * half, 0.55 * half] {
+                out.push(arrow(x, 1.9 * wide, 0.1 * wide));
+                out.push(arrow(x, -1.9 * wide, -0.1 * wide));
+            }
+        } else {
+            out.push(arrow(0.0, 0.9 * edge, -0.9 * edge));
+            out.push(Part::Stitches(level(allowance_mm - edge)));
+        }
+        let (low, high) = (-edge - 2.0 * wide, -edge - wide);
+        out.push(sheet(low, high, true));
+        if is_in_four {
+            out.push(Part::Stitches(level(low + 0.12 * wide)));
+            out.push(Part::Stitches(level(high - 0.12 * wide)));
+        }
+        Some(out)
+    }
+
     /// Edges with a hem or another finish, from the wrong side.
-    fn finish(&self, edges: &[EdgeName]) -> Option<Vec<Part>> {
+    /// `is_stitched` is false for a hem that is only pressed by now.
+    fn finish(&self, edges: &[EdgeName], is_stitched: bool) -> Option<Vec<Part>> {
         let parts = |edge: &EdgeName| self.table.edge_parts(&edge.piece, &edge.edge);
         let folded: Vec<(usize, usize)> = edges.iter().flat_map(parts).collect();
         let pieces: BTreeSet<usize> = folded.iter().map(|p| p.0).collect();
@@ -681,7 +818,9 @@ impl<'a> Figures<'a> {
                     points,
                     color: self.color(number, true),
                 });
-                out.push(Part::Stitches(shifted(&line, -1.0, 0.86 * depth_mm)));
+                if is_stitched {
+                    out.push(Part::Stitches(shifted(&line, -1.0, 0.86 * depth_mm)));
+                }
             } else {
                 out.push(Part::Edge(line));
             }
@@ -728,6 +867,28 @@ impl<'a> Figures<'a> {
     }
 
     /// A piece with a place on it.
+    /// A piece with stitches along some of its marks.
+    fn stitch_lines(&self, piece: &str, marks: &[String]) -> Option<Vec<Part>> {
+        let number = self.table.number(piece)?;
+        let flat = Flat::from([(number, Affine::IDENTITY)]);
+        let flat = self.in_a_row(&[flat], &[]).pop()?;
+        let way = if self.table.design.pieces[piece].mirrored {
+            -1.0
+        } else {
+            1.0
+        };
+        let known = &self.table.design.panel_of(piece)?.marks;
+        let mut out = Vec::new();
+        self.lay(&flat, None, None, &mut out);
+        for line in marks.iter().filter_map(|mark| known.get(mark)) {
+            let line = line
+                .iter()
+                .map(|p| flat[&number] * Point::new(way * p.x_mm, p.y_mm));
+            out.push(Part::Stitches(line.collect()));
+        }
+        Some(out)
+    }
+
     fn dotted(&self, piece: &str, at: Point) -> Option<Vec<Part>> {
         let number = self.table.number(piece)?;
         let flat = Flat::from([(number, Affine::IDENTITY)]);

@@ -1,5 +1,6 @@
 //! Pictures and a film of the steps. Scripts inside Blender move the work and draw it.
 
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -12,10 +13,11 @@ use seamwright_model::{Design, Machine};
 use crate::scene::scene;
 
 /// The first one is started, and reads the others.
-const SCRIPTS: [(&str, &str); 9] = [
+const SCRIPTS: [(&str, &str); 10] = [
     ("film.py", include_str!("../blender/film.py")),
     ("bodies.py", include_str!("../blender/bodies.py")),
     ("cloth.py", include_str!("../blender/cloth.py")),
+    ("covers.py", include_str!("../blender/covers.py")),
     ("form.py", include_str!("../blender/form.py")),
     ("play.py", include_str!("../blender/play.py")),
     ("poses.py", include_str!("../blender/poses.py")),
@@ -29,6 +31,8 @@ pub(crate) const FINISHED: &str = "finished.png";
 /// The finished work from two fixed sides, when it is a body.
 pub(crate) const VIEWS: [&str; 2] = ["side.png", "above.png"];
 pub(crate) const MOVIE: &str = "steps.mp4";
+/// After the number of a step whose seam covers something: a second picture, of what lies between.
+pub(crate) const BETWEEN: &str = "-between";
 
 /// How often a running Blender is looked at, and how often the caller hears how far it is.
 const LOOK: Duration = Duration::from_millis(50);
@@ -44,6 +48,8 @@ pub struct Film<'a> {
     blender: PathBuf,
     /// Also a film, and not only pictures.
     pub has_film: bool,
+    /// How long it waited until another film was done.
+    pub waited: Cell<Duration>,
     watch: &'a dyn Watch,
 }
 
@@ -72,7 +78,7 @@ pub struct Progress {
 }
 
 /// A step whose picture is missing or may be wrong.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doubt {
     /// Its number in the instructions, which count from 1, or 0 for the finished work.
     pub step: usize,
@@ -92,6 +98,7 @@ impl<'a> Film<'a> {
         Ok(Self {
             blender,
             has_film,
+            waited: Cell::default(),
             watch,
         })
     }
@@ -102,9 +109,13 @@ impl<'a> Film<'a> {
         let path = std::env::temp_dir().join(LOCK);
         let file = File::create(&path).with_context(|| format!("making {}", path.display()))?;
         let mut told = Told::new();
+        let begin = Instant::now();
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(file),
+                Ok(()) => {
+                    self.waited.set(self.waited.get() + begin.elapsed());
+                    return Ok(file);
+                }
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => {
                     return Err(error).with_context(|| format!("locking {}", path.display()));
@@ -307,7 +318,8 @@ fn replace_pictures(from: &Path, to: &Path) -> std::io::Result<()> {
         for entry in std::fs::read_dir(to)? {
             let path = entry?.path();
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let is_step = stem.len() >= 2 && stem.bytes().all(|b| b.is_ascii_digit());
+            let number = stem.strip_suffix(BETWEEN).unwrap_or(&stem);
+            let is_step = number.len() >= 2 && number.bytes().all(|b| b.is_ascii_digit());
             if is_step && path.extension().is_some_and(|e| e == "png") {
                 std::fs::remove_file(&path)?;
             }

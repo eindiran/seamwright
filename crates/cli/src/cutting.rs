@@ -19,13 +19,17 @@ const TAPE_MM: f64 = 100.0;
 /// Room for the arrow beside the fabric.
 const ARROW_MM: f64 = 8.0;
 
-/// The pages, for some designs together in one size each. None when no fabric has a known width.
+/// The pages, for some designs together in one size each. No fabric is drawn whose width is not known.
+/// `above` is a page with other text and what of its height is free, which comes first.
 pub(crate) fn pages(
     designs: &[&Sized],
     look: &Look,
     colors: &BTreeMap<String, Sides>,
     size: Vec2,
+    above: Option<(Drawing, f64)>,
 ) -> Vec<Drawing> {
+    /// With this share of a page left, the layout goes on below the text.
+    const SHARED: f64 = 0.55;
     let all: Vec<_> = designs
         .iter()
         .map(|s| (&s.design, &s.patterns[..]))
@@ -34,11 +38,20 @@ pub(crate) fn pages(
     // Lengths of a tape follow each other, and need no drawing.
     layouts.retain(|layout| layout.width_mm > TAPE_MM);
     if layouts.is_empty() {
-        return Vec::new();
+        return above.map(|(page, _)| page).into_iter().collect();
     }
     let width = size.x - 2.0 * MARGIN_MM;
-    let mut page = Drawing::default();
-    let mut y = size.y - MARGIN_MM - look.capital(Role::Title);
+    let full = size.y - 2.0 * MARGIN_MM;
+    let mut out = Vec::new();
+    let (mut page, mut y) = match above {
+        Some((page, y)) if y > SHARED * full => (page, y),
+        Some((page, _)) => {
+            out.push(page);
+            (Drawing::default(), size.y - MARGIN_MM)
+        }
+        None => (Drawing::default(), size.y - MARGIN_MM),
+    };
+    y -= look.capital(Role::Title);
     let title = Point::new(MARGIN_MM, y);
     page.text(look, Role::Title, title, Anchor::Start, 0.0, "Lay out");
     y -= 3.0;
@@ -67,15 +80,20 @@ pub(crate) fn pages(
         );
     }
     y -= GAP_MM;
-    let full = size.y - 2.0 * MARGIN_MM;
-    let mut out = Vec::new();
-    for layout in &layouts {
+    for (i, layout) in layouts.iter().enumerate() {
         let material = |s: &&Sized| s.design.materials.get(&layout.material).cloned();
         let one_way = designs.iter().find_map(material).is_some_and(|m| m.one_way);
         let names = |piece: &Lain| {
             let own = designs[piece.design];
-            let title = &own.patterns[piece.pattern].title;
-            let has_it = |s: &&&Sized| s.patterns.iter().any(|p| p.title == *title);
+            let pattern = &own.patterns[piece.pattern];
+            let is_turned = |name: &&String| pattern.mirrored.contains(name);
+            let mut names = pattern.pieces.iter();
+            let alike = |n: &&String| is_turned(n) == piece.is_turned_over;
+            let alike: Vec<&String> = names.by_ref().filter(alike).collect();
+            let title = alike
+                .get(piece.copy % alike.len().max(1))
+                .map_or(&pattern.title, |name| *name);
+            let has_it = |s: &&&Sized| s.design.pieces.contains_key(title);
             if designs.iter().filter(has_it).count() > 1 {
                 format!("{title}, {}", own.design.name)
             } else {
@@ -86,7 +104,8 @@ pub(crate) fn pages(
         let sides = sides.unwrap_or_else(|| Sides::new(Paint(None)));
         // The first one lies below the text when most of the page is left for it.
         let rest = y - MARGIN_MM;
-        let high = if out.is_empty() && rest > 0.7 * full {
+        let is_first = i == 0 && rest > 0.35 * full;
+        let high = if is_first || (out.is_empty() && rest > 0.7 * full) {
             rest
         } else {
             full
@@ -164,7 +183,11 @@ fn fabric(
         } else {
             sides.right
         };
-        lay(look, outline, color, &name(piece), &thin, &mut out);
+        let name = name(piece);
+        let is_told = piece.is_turned_over && sides.right != sides.wrong;
+        let turned = is_told.then(|| format!("{name}, turned over"));
+        let names = turned.into_iter().chain([name]);
+        lay(look, outline, color, names, &thin, &mut out);
     }
 
     // Which way the grain runs, and the pile or print when there is one.
@@ -192,16 +215,32 @@ fn fabric(
     out
 }
 
-/// One piece, with its name along its longer side where that fits.
-fn lay(look: &Look, outline: Vec<Point>, color: Rgb, name: &str, line: &Line, out: &mut Drawing) {
+/// One piece, with the first of its names that fits along its longer side.
+fn lay(
+    look: &Look,
+    outline: Vec<Point>,
+    color: Rgb,
+    mut names: impl Iterator<Item = String>,
+    line: &Line,
+    out: &mut Drawing,
+) {
     let first = Rect::from_points(outline[0], outline[0]);
     let around = outline.iter().fold(first, |all, p| all.union_pt(*p));
     out.area(outline.clone(), "lain", Paint(Some(color)));
     out.line(outline, true, "cut", line);
     let (width, height) = (around.width(), around.height());
     let capital = look.capital(Role::Note);
-    let needed = look.width(Role::Note, name) / 0.9;
-    if needed > width.max(height) || width.min(height) < 2.5 * capital {
+    let needed = |name: &String| look.width(Role::Note, name) / 0.9;
+    // Turned by a quarter, only the name itself is worth it.
+    let fits = |name: &String| {
+        let is_long = name.contains(", turned over");
+        needed(name) <= if is_long { width } else { width.max(height) }
+    };
+    let Some(name) = names.find(fits) else {
+        return;
+    };
+    let needed = needed(&name);
+    if width.min(height) < 2.5 * capital {
         return;
     }
     let angle = if needed <= width { 0.0 } else { FRAC_PI_2 };
@@ -214,5 +253,5 @@ fn lay(look: &Look, outline: Vec<Point>, color: Rgb, name: &str, line: &Line, ou
         ink.style.text.note.color = Paint(Some(WHITE));
     }
     let place = around.center() + down;
-    out.text(&ink, Role::Note, place, Anchor::Middle, angle, name);
+    out.text(&ink, Role::Note, place, Anchor::Middle, angle, &name);
 }

@@ -28,6 +28,9 @@ CAPTION = 0.21
 # above a rating. A long text gets smaller letters.
 TEXT, WRAP, LINES = 0.0225, 84, 3
 SMALLER = (1.0, 0.86, 0.75, 0.67, 0.6)
+# What reaches further than the first share of the work's size beyond it is a tie, of which only the
+# second share has to be in the picture.
+HANDLE, TIE = 0.8, 0.25
 # It hangs this close to the camera, in meters, so that nothing gets in between.
 CAPTION_AWAY = 0.015
 EASES = {
@@ -123,7 +126,15 @@ class Stage:
                 order = FABRICS[i % len(FABRICS) :] + FABRICS[: i % len(FABRICS)]
                 colors[name] = _unlike(order, [colors[n] for n in fabrics if n in colors])
             cloth[name] = _cloth(name, colors[name])
-        self.pieces = [self._piece(part, cloth[part.fabric]) for part in work.parts]
+        # A strap is folded, so that its wrong side is inside.
+        straps = {
+            name: _plain(name, _linear(colorsys.hsv_to_rgb(*colors[name])))
+            for name in {part.fabric for part in work.parts if part.kind in ("ribbon", "bow")}
+        }
+        self.pieces = [
+            self._piece(part, (straps if part.kind in ("ribbon", "bow") else cloth)[part.fabric])
+            for part in work.parts
+        ]
         self.flaps = [self._flap(part, cloth[part.fabric]) for part in work.parts]
         self.thread = self._curve("thread", _flat("thread", THREAD))
         self.glow = self._curve("glow", _flat("glow", (1.0, 0.62, 0.02)))
@@ -318,8 +329,12 @@ class Stage:
         if pieces:
             # A long tie may leave the picture, and a handle may not.
             low, high = (way(frame.at[np.concatenate(pieces)], axis=0) for way in (np.min, np.max))
-            room = 0.8 * float((high - low).max())
-            points = np.clip(points, low - room, high + room)
+            size = float((high - low).max())
+            room = [
+                np.where(over > HANDLE * size, TIE * size, over)
+                for over in (low - points.min(axis=0), points.max(axis=0) - high)
+            ]
+            points = np.clip(points, low - room[0], high + room[1])
         rise, turn = frame.look
         toward = np.array(
             [math.cos(rise) * math.sin(turn), -math.cos(rise) * math.cos(turn), math.sin(rise)]
@@ -503,11 +518,14 @@ def _strips(
     out = np.cross(along, normal)
     # What is folded further than that lies inside the work.
     gone = share > 1.5
+    ready = np.clip(share, 0.0, 1.0)
     share = np.where(gone, 1.0, share) * math.pi
     way = np.cos(share)[:, None] * out - np.sin(share)[:, None] * normal
     # Neighbors that lie flat meet at the corner between them.
     before, after = np.roll(way, 1, axis=0), np.roll(way, -1, axis=0)
     width = np.where(gone, 0.0, part.allowance)[:, None]
+    # The second fold comes along with the first one.
+    width += (part.band[:, None] - width) * np.where(gone, 0.0, ready)[:, None]
     first, last = (
         _miter(before, way, np.roll(width, 1, axis=0), width),
         _miter(after, way, np.roll(width, -1, axis=0), width),
@@ -657,6 +675,14 @@ def _flat(name: str, color: tuple[float, float, float]) -> bpy.types.Material:
     return material
 
 
+def _linear(color: tuple[float, float, float]) -> tuple[float, float, float]:
+    """
+    A color as Blender counts it.
+    """
+    red, green, blue = (part**2.2 for part in color)
+    return red, green, blue
+
+
 def _cloth(name: str, color: tuple[float, float, float]) -> bpy.types.Material:
     """
     The right side in full color, and the wrong side pale.
@@ -668,8 +694,8 @@ def _cloth(name: str, color: tuple[float, float, float]) -> bpy.types.Material:
     nodes, links = material.node_tree.nodes, material.node_tree.links
     side, mix = nodes.new("ShaderNodeNewGeometry"), nodes.new("ShaderNodeMix")
     mix.data_type = "RGBA"
-    mix.inputs["A"].default_value = (*(c**2.2 for c in right), 1)
-    mix.inputs["B"].default_value = (*(c**2.2 for c in wrong), 1)
+    mix.inputs["A"].default_value = (*_linear(right), 1)
+    mix.inputs["B"].default_value = (*_linear(wrong), 1)
     links.new(side.outputs["Backfacing"], mix.inputs["Factor"])
     links.new(mix.outputs["Result"], nodes["Principled BSDF"].inputs["Base Color"])
     return material

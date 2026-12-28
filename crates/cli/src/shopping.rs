@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seamwright_kernel::{bought, finished_length_mm, layer_lengths, zip_length_mm};
+use seamwright_kernel::{bought, bound_length_mm, layer_lengths, zip_length_mm};
 use seamwright_model::{BoughtKind, Design, EdgeName, Finish, Operation, SeamKind};
 
 use crate::describe::length;
@@ -30,7 +30,8 @@ struct Needs {
     strips: Named<Vec<f64>>,
     zips: Named<usize>,
     /// Grams, liters, and grams for each liter.
-    fillings: BTreeMap<String, (f64, f64, f64)>,
+    /// Grams, liters, and grams in a liter. Only liters of what is no fiber.
+    fillings: BTreeMap<String, (f64, f64, Option<f64>)>,
     is_guess: bool,
     binding_mm: f64,
     threads: BTreeSet<String>,
@@ -57,17 +58,14 @@ fn zips(design: &Design) -> impl Iterator<Item = String> {
 
 /// The length of all edges that a binding goes around.
 fn binding_mm(design: &Design) -> f64 {
-    let mut binding = 0.0;
-    for (name, piece) in &design.pieces {
+    let edges = design.pieces.iter().flat_map(|(name, piece)| {
         let bound = piece.finishes.iter().filter(|(_, f)| **f == Finish::Bound);
-        let edges: Vec<EdgeName> = bound
-            .map(|(edge, _)| EdgeName {
-                piece: name.clone(),
-                edge: edge.clone(),
-            })
-            .collect();
-        binding += finished_length_mm(design, &edges);
-    }
+        bound.map(|(edge, _)| EdgeName {
+            piece: name.clone(),
+            edge: edge.clone(),
+        })
+    });
+    let binding = bound_length_mm(design, &edges.collect::<Vec<_>>());
     let seams = design.seams.values().filter(|s| s.kind == SeamKind::Bound);
     let seams = seams.filter_map(|s| layer_lengths(design, s).first().map(|l| l.first_mm));
     binding + seams.sum::<f64>()
@@ -119,7 +117,7 @@ impl Needs {
         for step in 0..design.steps.len() {
             if let Some((name, grams, liters)) = stuffing(design, step) {
                 let sum = self.fillings.entry(name.to_owned()).or_default();
-                sum.0 += times * grams;
+                sum.0 += times * grams.unwrap_or_default();
                 sum.1 += times * liters;
                 sum.2 = design.fillings[name].grams_per_liter;
             }
@@ -165,11 +163,16 @@ impl Needs {
             } else {
                 ""
             };
-            out.push(format!(
-                "{name}: about {} g for {} liters, at {density:.0} g per liter{guess}",
-                about(grams),
-                about(liters),
-            ));
+            let liters = about(liters);
+            out.push(match density {
+                Some(density) => format!(
+                    "{name}: about {} g for {liters} liters, at {density:.0} g per liter{guess}",
+                    about(grams)
+                ),
+                None => format!(
+                    "{name}: about {liters} liters{guess}. Its weight depends on what it is"
+                ),
+            });
         }
         if self.binding_mm > 0.0 {
             out.push(format!(

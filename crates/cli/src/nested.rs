@@ -110,6 +110,12 @@ pub(crate) fn nested(
     sketch.labels(smallest);
     sketch.notch_owners(smallest);
     sketch.openings(smallest);
+    // The gap of each other size, where there is room beside its own line.
+    for ((_, _, shape), own) in shapes.iter().zip(&looks).skip(1) {
+        sketch.look = own;
+        sketch.more_openings(shape, smallest);
+    }
+    sketch.look = look;
     if look.style.show.marks && look.style.show.notes {
         sketch.mark_names(smallest);
     }

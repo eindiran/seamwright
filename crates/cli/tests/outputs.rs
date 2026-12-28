@@ -108,7 +108,11 @@ fn the_pdf_is_at_true_size_on_both_papers() {
             .zip(cuts)
             .filter_map(|(p, cut)| Some((p, cut?)))
             .collect();
-        assert_eq!(tiles.len(), 4, "two patterns, each on two {paper} pages");
+        assert_eq!(
+            tiles.len(),
+            2,
+            "one pattern for both fabrics, on two {paper} pages"
+        );
         // The pattern moves left by one step from a page to its neighbor, and the crosses stay.
         for pair in tiles.chunks(2) {
             let (left, right) = (pair[0].1[0], pair[1].1[0]);
@@ -276,10 +280,11 @@ fn the_pouchs_notches_are_symmetric() {
             patterns.last_mut().unwrap().1.push(points(line)[1]);
         }
     }
-    // The lining has two marks at its opening instead of one in the middle of the base.
+    // The lining has two marks at its opening instead of one in the middle of the base. The first pattern is
+    // for both, and has all three.
     assert_eq!(
         patterns.iter().map(|p| p.1.len()).collect::<Vec<_>>(),
-        [5, 4]
+        [6, 4]
     );
     for (center, notches) in &patterns {
         for (x, y) in notches {
@@ -328,15 +333,14 @@ steps([sew("ruffle"), sew("band")])
 "#,
     );
     assert!(
-        text.contains("Gather 900 mm of ruffle.top to 600 mm."),
+        text.contains("Gather 900 mm of the top edge of ruffle to 600 mm."),
         "{text}"
     );
     assert!(
-        text.contains("lay skirt.top under band.bottom, right sides up, overlapping by 20 mm"),
+        text.contains("lay the top edge of skirt under the bottom edge of band, right sides up, overlapping by 20 mm"),
         "{text}"
     );
-    let gap =
-        "Leave it open between the notches at 120 mm and 240 mm from the right end of skirt.top.";
+    let gap = "Leave it open between the notches at 120 mm and 240 mm from the right end of the top edge of skirt.";
     assert!(text.contains(gap), "{text}");
 }
 
@@ -584,7 +588,10 @@ steps(loop.steps + [sew("edge"), sew("back"), turn(through = skirt.top), work([s
     );
     assert!(text.contains("wrong sides together"), "{text}");
     assert!(text.contains("with its middle 30 mm from the "), "{text}");
-    assert!(text.contains(" end of backing.top and the rest"), "{text}");
+    let on = "Catch both ends of loop, folded in half as a loop, on outer, with its middle";
+    assert!(text.contains(on), "{text}");
+    let end = " end of the top edge of backing and the rest of it lying inward. Once bound, fold it outward";
+    assert!(text.contains(end), "{text}");
     assert!(
         text.contains("Step 7 pulls band through it, through a gap of 4 cm"),
         "{text}"
@@ -946,8 +953,9 @@ fn instructions_say_how_the_layers_lie() {
         "{}",
         line("(top)")
     );
-    assert!(!line("(top)").contains("back_upper.top, right sides together"));
-    assert!(line("(right_middle)").contains("back_lower.left (0 to 42 percent) (right side down)"));
+    assert!(!line("(top)").contains("back_upper, right sides together"));
+    let lower = "the left edge of back_lower (0 to 42 percent) (right side down)";
+    assert!(line("(right_middle)").contains(lower));
 }
 
 /// The solver runs a file many times. Only the last run prints, with the values it settled on.
@@ -1018,7 +1026,7 @@ fn a_zip_is_bought_and_its_place_is_told() {
         let line = text.lines().find(|l| l.contains(name));
         line.unwrap_or_else(|| panic!("{name}: {text}")).to_owned()
     };
-    let layers = "front.top (right side up), then closure.left (right side down), then lining_front.top (right side down), 7 mm allowance";
+    let layers = "the top edge of front (right side up), then closure.left (right side down), then the top edge of lining_front (right side down), 7 mm allowance";
     assert!(line("Sew seam A (zip_front)").contains(layers), "{text}");
     assert!(
         line("(around)").contains("At both ends it crosses closure"),
@@ -1128,7 +1136,8 @@ fn the_pdf_rates_the_steps_and_says_what_comes_out() {
     assert!(before.contains("finished length: 210 mm"), "{before}");
     let layout = text(3);
     let cut = layout.contains("canvas: 10 cm of a width of 145 cm");
-    assert!(cut && layout.matches("outside").count() == 2, "{layout}");
+    let named = ["back", "front", "lining_back", "lining_front"];
+    assert!(cut && named.iter().all(|n| layout.contains(n)), "{layout}");
     let guide = text(4) + &text(5);
     let after = |start: &str| guide.split_once(start).expect(start).1;
     assert!(after("Sew seam C (around)").contains("Take care: 5.6 mm of fabric"));
@@ -1167,7 +1176,7 @@ steps([sew("around"), turn(through = "around"), insert_pad("cushion pad 40 x 40 
     );
 }
 
-/// A lining that was drawn a second time prints as many pages again.
+/// A lining that was drawn a second time needs no pages of its own.
 #[test]
 fn a_second_panel_of_one_outline_is_named() {
     let mat = r#"
@@ -1183,12 +1192,12 @@ steps([sew("around"), turn(through = "around"), close("around")])
     let text = check_rectangles(mat);
     for part in [
         "lining: cut 1 from canvas, with the pattern turned over (",
-        "outer. Its outline is that of lining. With one panel for both, the PDF has fewer pages",
+        "outer. It has the same shape as lining: use that pattern",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
     let other = mat.replace("shape(\"lining\")", "shape(\"lining\", high = 13 * cm)");
-    assert!(!check_rectangles(&other).contains("Its outline is that of"));
+    assert!(!check_rectangles(&other).contains("It has the same shape as"));
 }
 
 /// A script finds each pattern by its name in the SVG, and its lines in the JSON.
@@ -1294,12 +1303,12 @@ fn a_cutting_service_gets_one_whole_outline_in_each_file() {
         }
         widths.insert(fields[0].to_owned(), (reach(10), fields[3].to_owned()));
     }
-    let (front, count) = &widths["front-twill-cut-1.dxf"];
-    let (back, _) = &widths["back-twill-cut-1.dxf"];
+    let (front, count) = &widths["skirt-38-front-twill-cut-1.dxf"];
+    let (back, _) = &widths["skirt-38-back-twill-cut-1.dxf"];
     assert!(*front > 1.8 * back, "{front} and {back}");
     assert_eq!(count, "1");
     assert!(
-        widths.contains_key("back-turned-over-twill-cut-1.dxf"),
+        widths.contains_key("skirt-38-back-turned-over-twill-cut-1.dxf"),
         "{list}"
     );
     assert!(!said.contains("washed"), "{said}");
@@ -1345,7 +1354,7 @@ steps([work([mat.bottom, mat.right, mat.top, mat.left])])
         })
         .collect();
     names.sort();
-    assert_eq!(names, ["mat-linen-cut-3.dxf", "parts.csv"]);
+    assert_eq!(names, ["mat-mat-linen-cut-3.dxf", "parts.csv"]);
 }
 
 /// One block for each piece in each size, with its lines on their layers.
@@ -1385,4 +1394,345 @@ fn a_garment_program_gets_all_sizes_in_layers() {
             .all(|n| n.iter().any(|(code, _)| *code == 50))
     );
     assert!(count("LINE", "8") > 5 * notches.len());
+}
+
+/// A service gets the files without their folder, so all sizes have names of their own. Two shapes with the
+/// same corners in another order are both cut.
+#[test]
+fn every_shape_and_size_has_its_own_file() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let export = |name: &str, source: &str| -> (Vec<String>, String) {
+        let file = dir.path().join(format!("{name}.star"));
+        std::fs::write(&file, source).expect("a writable directory");
+        let paths = [&file, &dir.path().join(name)].map(|p| p.to_str().unwrap().to_owned());
+        let out = seamwright(&["export", &paths[0], "-o", &paths[1], "--dxf", "parts"]);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        let folder = dir.path().join(name).join(format!("{name}-parts"));
+        let files = std::fs::read_dir(&folder).expect("the parts");
+        let mut files: Vec<String> = files
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter(|f| f != "parts.csv")
+            .collect();
+        files.sort();
+        let list = std::fs::read_to_string(folder.join("parts.csv")).expect("the list");
+        (files, list)
+    };
+    let sizes = r#"
+load("@blocks/shapes.star", "rectangle")
+design("bag")
+t = sizes(["S", "S+", "S++"], base = "S", origin = given_by("test"), width = [10 * cm, 12 * cm, 14 * cm])
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 1 * mm, origin = given_by("test"))
+p = piece("bag", rectangle("bag", felt, t.width, 20 * cm))
+finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
+"#;
+    let (files, list) = export("bag", sizes);
+    let names = ["bag-s-bag", "bag-splus-bag", "bag-splusplus-bag"];
+    assert_eq!(files, names.map(|n| format!("{n}-felt-cut-1.dxf")));
+    assert_eq!(list.lines().count(), 4, "{list}");
+    let flags = r#"
+design("flags")
+felt = material("felt", construction = "nonwoven", usable_width = 1 * m, thickness = 1 * mm, origin = given_by("test"))
+corners = {"a": (0 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 20 * cm), "d": (0 * cm, 20 * cm), "m": (10 * cm, 10 * cm)}
+def flag(name, order):
+    names = ["e%d" % i for i in range(len(order))]
+    p = piece(name, panel(name, fabric = felt, points = corners,
+        edges = {n: line(order[i], order[(i + 1) % len(order)]) for i, n in enumerate(names)}))
+    finish([p.edge(n) for n in names], "raw", allowance = 0 * mm)
+flag("top", ["a", "b", "c", "m", "d"])
+flag("right", ["a", "b", "m", "c", "d"])
+"#;
+    let (files, list) = export("flags", flags);
+    // One is the other one turned by a quarter, which is another shape on the grain.
+    assert_eq!(files.len(), 2, "{list}");
+}
+
+/// Each size is bought and cut. Without a choice, the answer says which ones are not in it.
+#[test]
+fn the_sizes_of_a_kit_are_added_up() {
+    let skirt = "examples/skirt.star";
+    let shop = |more: &[&str]| {
+        let out = seamwright(&[&["shop", skirt, "examples/pouch.star"], more].concat());
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        (
+            out.status.success(),
+            said + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (is_ok, one) = shop(&[]);
+    assert!(is_ok, "{one}");
+    assert!(
+        one.contains("skirt, size 38. Not counted: size 34, 36, 40, 42, 44"),
+        "{one}"
+    );
+    let (is_ok, three) = shop(&["--sizes", "34,38,44"]);
+    assert!(is_ok, "{three}");
+    assert!(
+        three.contains("skirt, size 44. Not counted: size 36, 40, 42"),
+        "{three}"
+    );
+    for size in ["34", "38", "44"] {
+        assert!(
+            three.contains(&format!("skirt {size}, front: cut 1")),
+            "{size}: {three}"
+        );
+    }
+    let twill = |said: &str| -> f64 {
+        let line = said
+            .lines()
+            .find(|l| l.contains("twill: "))
+            .expect("the twill");
+        let amount = line
+            .split("twill: ")
+            .nth(1)
+            .and_then(|l| l.split(' ').next());
+        amount.expect("an amount").parse().expect("a number")
+    };
+    assert!(twill(&three) > 1.8 * twill(&one), "{three}\n{one}");
+    let (is_ok, unknown) = shop(&["--sizes", "38,XXL"]);
+    assert!(
+        !is_ok && unknown.contains("none of these designs has a size \"XXL\""),
+        "{unknown}"
+    );
+}
+
+/// Fiber is bought by weight. What else a toy is filled with weighs something else.
+#[test]
+fn only_fiber_has_a_weight() {
+    let toy = |filling: &str| {
+        check_rectangles(&format!(
+            r#"
+a, b = rectangle("a", 20 * cm, 20 * cm), rectangle("b", 20 * cm, 20 * cm)
+seam("around", [a.bottom, a.right, a.top, a.left], [b.bottom, b.left, b.top, b.right], allowance = 5 * mm, opening = (5 * pct, 20 * pct))
+steps([sew("around"), turn(through = "around"), stuff(through = "around", filling = filling("{filling}")), close("around")])
+"#
+        ))
+    };
+    assert!(toy("wool").contains("at 25 g per liter"));
+    let rice = toy("rice");
+    assert!(
+        rice.contains("rice: about ") && rice.contains(" liters. A rough guess"),
+        "{rice}"
+    );
+    assert!(!rice.contains(" g for ") && !rice.contains(" g."), "{rice}");
+}
+
+/// A cuff and the batting behind it, or a shell and the lining in it, are bound at once. A front and a back
+/// that meet at both ends of a neck are not on each other.
+#[test]
+fn a_binding_goes_around_layers_once() {
+    let bound = |source: &str| -> Vec<String> {
+        let said = check_rectangles(source);
+        let lines = said
+            .lines()
+            .filter(|l| l.contains("of binding") || l.contains("Binding: "));
+        lines.map(str::to_owned).collect()
+    };
+    let mitt = r#"
+f, b, p, q = [rectangle(n, 20 * cm, 30 * cm) for n in ("front", "back", "pad_front", "pad_back")]
+def around(x):
+    return [x.right, x.top, x.left]
+seam("around", around(p), around(f), layer(around(b)[::-1], face = "down"), layer(around(q)[::-1], face = "down"), allowance = 1 * cm)
+cuff = [f.bottom, b.bottom, p.bottom, q.bottom]
+finish(cuff, "bound", allowance = 0 * mm)
+steps([sew("around"), turn(through = f.bottom), work(cuff)])
+"#;
+    let lines = bound(mitt);
+    assert!(lines[0].contains("Binding: 40 cm of edges"), "{lines:?}");
+    assert!(
+        lines[1].contains("in one go: 400 mm of binding"),
+        "{lines:?}"
+    );
+    let bag = r#"
+def bag(name):
+    f, b = rectangle(name + "_front", 20 * cm, 30 * cm), rectangle(name + "_back", 20 * cm, 30 * cm)
+    seam(name, [f.left, f.bottom, f.right], [b.right, b.bottom, b.left], allowance = 1 * cm)
+    finish([f.top, b.top], "bound", allowance = 0 * mm)
+    return f, b
+shell, lining = bag("shell"), bag("lining")
+rim = [p.top for p in shell + lining]
+steps([sew("shell"), sew("lining"), turn(through = shell[0].top), insert(lining[0], into = shell[0]), work(rim)])
+"#;
+    let lines = bound(bag);
+    assert!(lines[0].contains("Binding: 40 cm of edges"), "{lines:?}");
+    assert!(
+        lines[1].contains("in one go: 400 mm of binding"),
+        "{lines:?}"
+    );
+}
+
+/// A bag is turned and put into its lining before the rim is sewn, and the lining is pushed into the bag at
+/// the end.
+#[test]
+fn the_steps_say_which_sides_meet() {
+    let source = r#"
+def bag(name, opening):
+    f, b = rectangle(name + "_front", 20 * cm, 30 * cm), rectangle(name + "_back", 20 * cm, 30 * cm)
+    seam(name, [f.left, f.bottom, f.right], [b.right, b.bottom, b.left], allowance = 1 * cm, opening = opening)
+    return f, b
+s, l = bag("shell", None), bag("lining", (40 * pct, 60 * pct))
+seam("rim", [s[0].top, s[1].top], [l[0].top, l[1].top], allowance = 1 * cm)
+steps([sew("shell"), sew("lining"), sew("rim"), turn(through = "lining"), close("lining"), insert(l[0], into = s[0])])
+"#;
+    let (shell, lining) = ("shell_front + shell_back", "lining_front + lining_back");
+    let both = check_rectangles(source);
+    let before = format!(
+        "Turn {shell} right side out and put it into {lining}, right sides together. Sew seam C"
+    );
+    assert!(both.contains(&before), "{both}");
+    let after = format!("Push {lining} into {shell}, wrong sides together.");
+    assert!(both.contains(&after), "{both}");
+    let turned = source.replace(
+        "sew(\"rim\"), ",
+        "turn(through = s[0].top), insert(s[0], into = l[0]), sew(\"rim\"), ",
+    );
+    let said = check_rectangles(&turned);
+    let put = format!("Put {shell} into {lining}, right sides together.");
+    assert!(
+        said.contains(&put) && !said.contains("together. Sew"),
+        "{said}"
+    );
+}
+
+/// Instructions are read by a person, who does not know the names in the file by heart.
+#[test]
+fn steps_read_like_instructions() {
+    let text = check_rectangles(
+        r#"
+front, back = rectangle("front", 40 * cm, 40 * cm), rectangle("back", 40 * cm, 40 * cm)
+pocket = rectangle("pocket", 12 * cm, 14 * cm)
+hem(pocket.top, depth = 2 * cm, folds = 2)
+sewn = [pocket.left, pocket.bottom, pocket.right]
+hem(sewn, depth = 1 * cm, folds = 1)
+seam("side", front.right, back.left, allowance = 1 * cm, opening = (0.955, 0.995), open_for = "the cord")
+finish([front.left, front.bottom, back.right, back.bottom], "bound", allowance = 0 * mm)
+hem([front.top, back.top], depth = 2 * cm, folds = 2)
+steps([work(pocket.top), work(sewn), sew_on(pocket, onto = front, at = (4 * cm, 4 * cm), edges = sewn), sew("side"),
+       work([front.left, front.bottom, back.right, back.bottom]), work([front.top, back.top])])
+"#,
+    );
+    for part in [
+        "Hem the top edge of pocket: fold 20 mm to the wrong side twice, and stitch.",
+        // The pocket is stitched down when it is sewn on.
+        "Fold 10 mm to the wrong side once at the left, bottom, and right edges of pocket, and press. Step 3 stitches it down.",
+        "Bind the left and bottom edges of front and the right and bottom edges of back in one go: 1600 mm of binding",
+        "Hem the top edges of front and back: fold",
+        // The cord goes in below the hem, and the hem is 40 mm of cloth.
+        ", which is 42 mm and 58 mm from the cut edge",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+/// On its right side, the left end of a mirrored piece is on the right of its panel. Batting is not what the
+/// ends are named by.
+#[test]
+fn ends_are_named_as_they_are_seen() {
+    let text = |mirrored: &str| {
+        check_rectangles(&format!(
+            r#"
+shape = panel("shape", fabric = canvas, points = {{"a": (0 * mm, 0 * mm), "b": (30 * cm, 0 * mm), "c": (30 * cm, 20 * cm), "d": (0 * mm, 20 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
+front, back = piece("front", shape, mirrored = {mirrored}), rectangle("back", 30 * cm, 20 * cm)
+seam("top", front.top, back.top, allowance = 1 * cm, opening = (10 * pct, 30 * pct))
+finish([front.left, front.bottom, front.right, back.left, back.bottom, back.right], "raw", allowance = 5 * mm)
+steps([sew("top")])
+"#
+        ))
+    };
+    let (plain, turned) = (text("False"), text("True"));
+    let ends = [
+        "left end of the top edge of front",
+        "right end of the top edge of front",
+    ];
+    assert!(ends.iter().any(|e| plain.contains(e)), "{plain}");
+    for end in ends {
+        assert_ne!(plain.contains(end), turned.contains(end), "{end}: {turned}");
+    }
+}
+
+/// The gap for a cord is somewhere else in each size, and is marked in each. The letters on the patterns
+/// have a key.
+#[test]
+fn every_size_has_its_gap_and_every_letter_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sack.star");
+    let source = r#"
+design("sack")
+t = sizes(["S", "L"], base = "S", origin = given_by("test"), height = [20 * cm, 30 * cm])
+cloth = material("cloth", construction = "woven", usable_width = 140 * cm, origin = given_by("test"))
+side = panel("side", fabric = cloth,
+    points = {"a": (0 * mm, 0 * mm), "b": (18 * cm, 0 * mm), "c": (18 * cm, t.height), "d": (0 * mm, t.height)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+front, back = piece("front", side), piece("back", side)
+gap = 1 - 2 * cm / t.height
+seam("cord side", front.right, back.left, allowance = 1 * cm, opening = (gap, gap + 1.5 * cm / t.height), open_for = "the cord")
+seam("rest", [front.left, front.bottom], [back.right, back.bottom], allowance = 1 * cm)
+hem([front.top, back.top], depth = 2 * cm, folds = 2)
+steps([sew("cord side"), sew("rest"), turn(through = front.top), work([front.top, back.top])])
+"#;
+    std::fs::write(&file, source).unwrap();
+    let out = dir.path().join("out");
+    let paths = [&file, &out].map(|p| p.to_str().unwrap().to_owned());
+    let run = seamwright(&["export", &paths[0], "-o", &paths[1]]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let svg = std::fs::read_to_string(out.join("sack.svg")).unwrap();
+    assert_eq!(svg.matches("aria-label=\"leave open").count(), 2);
+    let pdf = Document::load(out.join("sack-a4.pdf")).unwrap();
+    let lists = pdf.extract_text(&[2]).unwrap().replace('\n', " ");
+    assert!(
+        lists.contains("A cord side (step 1); B rest (step 2)"),
+        "{lists}"
+    );
+}
+
+/// Stitches along a mark are a step of their own: in the instructions, and rated.
+#[test]
+fn a_marked_line_is_stitched() {
+    let source = |thickness: &str, along: &str| {
+        format!(
+            r#"
+load("@blocks/shapes.star", "rectangle")
+design("apron")
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm, thickness = {thickness} * mm, origin = given_by("test"))
+front = piece("front", rectangle("front", canvas, 60 * cm, 70 * cm))
+lines = {{"divider": [(16 * cm, 0 * cm), (16 * cm, 20 * cm)], "dot": (5 * cm, 5 * cm)}}
+pocket = piece("pocket", rectangle("pocket", canvas, 32 * cm, 20 * cm, marks = lines))
+sides = edges(pocket, but = "top")
+hem([front.bottom, front.right, front.top, front.left, pocket.top], depth = 1 * cm, folds = 2)
+hem(sides, depth = 1 * cm, folds = 1)
+steps([work(edges(front)), work(pocket.top), work(sides),
+       sew_on(pocket, onto = front, at = (14 * cm, 30 * cm), edges = sides),
+       stitch(pocket, along = "{along}")])
+"#
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("apron.star");
+    let checked = |thickness: &str, along: &str| {
+        std::fs::write(&file, source(thickness, along)).unwrap();
+        let run = seamwright(&["check", file.to_str().unwrap()]);
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let told = checked("0.6", "divider");
+    assert!(
+        told.contains("5. Stitch along the line \"divider\" of pocket, through all layers."),
+        "{told}"
+    );
+    assert!(!told.contains("cannot-sew"), "{told}");
+    let thick = checked("5", "divider");
+    assert!(
+        thick.contains("the stitching along the line \"divider\""),
+        "{thick}"
+    );
+    assert!(checked("0.6", "dot").contains("the mark \"dot\" of pocket is a point"));
+    let unknown = checked("0.6", "dividr");
+    assert!(
+        unknown.contains("did you mean \"pocket.divider\"?"),
+        "{unknown}"
+    );
 }

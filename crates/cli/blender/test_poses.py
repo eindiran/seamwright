@@ -6,6 +6,7 @@ import math
 import sys
 import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -18,6 +19,9 @@ from poses import carry, closed, fit, fit_space, fold_between, through, wrapped
 from stage import SMALLER, fitted
 from steps import Steps, along
 from work import MM, Work
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
 
@@ -152,6 +156,8 @@ def test_a_band_that_is_folded_back_in_places_is_twisted() -> None:
                 "allowance_mm": [0.0] * len(ring),
                 "creases": [],
                 "marks": {},
+                "edges": ["edge"] * len(ring),
+                "finishes": {},
             }
         )
     last = 2 * count + 1
@@ -336,7 +342,176 @@ def test_an_open_seam_and_cloth_that_goes_through_cloth_are_told() -> None:
     assert said is not None and "goes through" in said
 
 
+def test_the_inside_of_an_open_tube_is_no_wrong_side() -> None:
+    """
+    It is seen through the opening. A tube that is inside out shows its wrong side.
+    """
+    corners = [(0.0, 0.0), (120.0, 0.0), (120.0, 40.0), (0.0, 40.0)]
+    scene = {"seams": {}, "trims": {}, "bows": {}, "on_top": [], "steps": []}
+    work = Work({"step_mm": 4.0, "pieces": [_ring(corners, "tube")], **scene})
+    played = Steps(work)
+    played.shown, played.stand = [0], 1.0
+    angle, height = 2 * math.pi * work.rest[:, 0] / (120.0 * MM), work.rest[:, 1]
+    radius = 120.0 * MM / (2 * math.pi)
+    shares = []
+    for way in (1, -1):
+        x, z = radius * np.sin(way * angle), radius * np.cos(angle)
+        work.at = np.column_stack([x, height, z])
+        right, wrong = played.sides_seen()[0]
+        shares.append(wrong / (right + wrong))
+    assert min(shares) < 0.02
+    assert max(shares) > 0.7
+
+
 ARCH_PLACES = 11
+
+
+def test_an_envelope_has_two_backs_over_each_other() -> None:
+    """
+    A cushion whose two backs overlap in the middle, with a pad pushed in between them.
+    """
+    side, n = SIDE, PARTS
+    way = [side * i / n for i in range(n)]
+
+    def sheet(high: float, rows: int) -> list[tuple[float, float]]:
+        up = [high * i / rows for i in range(rows)]
+        around = [(x, 0.0) for x in way] + [(side, y) for y in up]
+        return around + [(side - x, high) for x in way] + [(0.0, high - y) for y in up]
+
+    front, back = sheet(side, n), sheet(0.6 * side, 6)
+
+    def on(low: float, i: int) -> list[int]:
+        # Both backs lie on the front with their left and right exchanged.
+        x, y = front[i]
+        found = [k for k, (a, b) in enumerate(back) if np.allclose((side - x, y), (a, b + low))]
+        return found[:1]
+
+    places = [
+        [[0, i], *([1, k] for k in on(0.4 * side, i)), *([2, k] for k in on(0.0, i))]
+        for i in range(len(front))
+    ]
+    faces = [{"face": "up"}, {"face": "down"}, {"face": "down"}]
+    runs: dict[str, Sequence[int]] = {
+        "top": range(20, 31),
+        "bottom": range(11),
+        "low": range(10, 15),
+        "high": range(16, 21),
+        "other_high": range(30, 35),
+        "other_low": (36, 37, 38, 39, 0),
+        "middle": range(14, 17),
+        "other": range(34, 37),
+    }
+    seams = {}
+    for name, run in runs.items():
+        rows = [places[i] for i in run]
+        if name not in ("middle", "other"):
+            # Of two backs at a corner of the overlap, the one that goes on belongs to this seam.
+            part = 1 if "high" in name or name == "top" else 2
+            rows = [[row[0], *(p for p in row if p[0] == part)] for row in rows]
+        seams[name] = {
+            "kind": "plain",
+            "caught": [],
+            "zip": None,
+            "opening": None,
+            "places": rows,
+            "at": np.linspace(0, 1, len(rows)).tolist(),
+            "layers": faces[: len(rows[0])],
+        }
+    pieces = [_ring(front, "front"), _ring(back, "upper"), _ring(back, "lower")]
+    through = {"on": "edges", "edges": [{"piece": "upper", "edge": "edge"}]}
+    operations: list[dict] = [{"type": "sew", "seam": name} for name in seams]
+    operations += [{"type": "turn", "through": through}, {"type": "insert_pad", "through": through}]
+    steps = [{"operation": o, "lies": None, "layers": []} for o in operations]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    work = Work({**scene, "steps": steps, "on_top": []})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    cushion = played.body_of(0)
+    assert cushion is not None and cushion.over is not None
+    assert cushion.over.base == 0
+    # In the middle, the upper one is outside once the cushion is turned, and inside before.
+    center = np.array([[50.0, 50.0], [50.0, 10.0], [50.0, 50.0]]) * MM
+    spots = [
+        part.points[np.argmin(np.linalg.norm(work.rest[part.points] - place, axis=1))]
+        for part, place in zip(work.parts[:3], center, strict=True)
+    ]
+    for is_out in (True, False):
+        cushion.is_out = is_out
+        at = played.pose(cushion)
+        upper, lower = (float(np.linalg.norm(at[spots[0]] - at[spots[i]])) for i in (1, 2))
+        assert (upper > lower) == is_out, (upper, lower)
+
+
+def test_a_lining_lies_in_its_shell_and_a_pair_side_by_side() -> None:
+    """
+    Two bags with a pocket at one side, of which only the outline tells where the lining has to go.
+    """
+    outline = [(x, 0.0) for x in range(0, 60, 10)] + [(60.0, y) for y in range(0, 40, 10)]
+    outline += [(x, 40.0) for x in range(60, 90, 10)] + [(90.0, y) for y in range(40, 70, 10)]
+    outline += [(x, 70.0) for x in range(90, 60, -10)] + [(60.0, y) for y in range(70, 100, 10)]
+    outline += [(x, 100.0) for x in range(60, 0, -10)] + [(0.0, y) for y in range(100, 0, -10)]
+    ring = [(float(x), float(y)) for x, y in outline]
+    turned = [(-x, y) for x, y in ring[:1] + ring[:0:-1]]
+    count = len(ring)
+    pieces, seams, operations = [], {}, []
+    faces = [{"face": "up"}, {"face": "down"}]
+    for side in ("left", "right"):
+        first = len(pieces)
+        for kind, fabric in (("shell", "canvas"), ("lining", "cotton")):
+            shapes = (ring, turned) if kind == "shell" else (turned, ring)
+            for half, shape in zip(("front", "back"), shapes, strict=True):
+                pieces.append(_ring(shape, f"{side}_{kind}_{half}", fabric))
+        mouth = [(i, (count - i) % count) for i in range(7)]
+        around = [(i, (count - i) % count) for i in [*range(6, count), 0]]
+        for name, a, b, places in (
+            ("shell", 0, 1, around),
+            ("lining", 2, 3, around),
+            ("front", 0, 2, mouth),
+            ("back", 1, 3, mouth),
+        ):
+            is_drawn = a != 0 and name != "shell"
+            rows = [[[first + a, i], [first + b, j]] for i, j in places]
+            if is_drawn:
+                rows = [[[first + a, j], [first + b, i]] for i, j in places]
+            seams[f"{side}_{name}"] = {
+                "kind": "plain",
+                "caught": [],
+                "zip": None,
+                "opening": [0.4, 0.6] if name == "lining" else None,
+                "places": rows,
+                "at": np.linspace(0, 1, len(rows)).tolist(),
+                "layers": faces,
+            }
+            operations.append({"operation": {"type": "sew", "seam": f"{side}_{name}"}})
+        through = {"on": "seam", "seam": f"{side}_lining"}
+        operations += [
+            {"operation": {"type": "turn", "through": through}},
+            {"operation": {"type": "close", "seam": f"{side}_lining"}},
+            {
+                "operation": {
+                    "type": "insert",
+                    "piece": f"{side}_lining_front",
+                    "into": f"{side}_shell_front",
+                },
+                "inner": [f"{side}_lining_front", f"{side}_lining_back"],
+            },
+        ]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    steps = [{"lies": None, "layers": [], **step} for step in operations]
+    work = Work({**scene, "steps": steps, "on_top": []})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    assert sorted(played.shown) == list(range(8))
+    left, right = (work.at[work.points_of(list(range(k, k + 4)))] for k in (0, 4))
+    assert left[:, 0].max() < right[:, 0].min()
+    # The pocket of the lining is in that of the shell, and nothing of it is outside.
+    for k in (0, 4):
+        shell, lining = (work.at[work.points_of([k + i, k + i + 1])] for i in (0, 2))
+        assert (lining.min(axis=0) > shell.min(axis=0) - 0.001).all()
+        assert (lining.max(axis=0) < shell.max(axis=0) + 0.001).all()
+        assert np.ptp(lining[:, 0]) > 0.8 * np.ptp(shell[:, 0])
 
 
 def _arched(high: float) -> list[tuple[float, float]]:
@@ -454,6 +629,25 @@ def test_embroidery_stays_on_its_piece() -> None:
     # The film shows the step for about as long as it takes to read it.
     shown = sum(1 + played.holds.get(i, 0) for i, f in enumerate(played.frames) if f.step == 0)
     assert 6 * 24 < shown < 7 * 24
+
+
+def test_stitches_run_along_a_marked_line() -> None:
+    """
+    They lie on the cloth where the mark is, from its first point to its last one.
+    """
+    pieces = [_ring([(0.0, 0.0), (90.0, 0.0), (90.0, 60.0), (0.0, 60.0)], "pocket")]
+    pieces[0]["marks"] = {"divider": [{"x_mm": 30.0, "y_mm": 0.0}, {"x_mm": 30.0, "y_mm": 60.0}]}
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": {}, "trims": {}, "bows": {}, "on_top": []}
+    divide = {"type": "stitch_line", "piece": "pocket", "marks": ["divider"]}
+    work = Work({**scene, "steps": [{"operation": divide, "lies": [], "text": "Divide it."}]})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    (line,) = played.frames[-1].lines
+    sewn = work.at[line.points] - work.at[work.parts[0].points[0]]
+    assert np.allclose(sewn[:, 0], 30.0 * MM, atol=0.2 * MM)
+    assert np.allclose(sewn[[0, -1], 1], (0.0, 60.0 * MM), atol=0.2 * MM)
+    assert line.share == 1.0 and not line.is_active
 
 
 def test_a_strap_follows_the_line_that_it_is_stitched_onto() -> None:

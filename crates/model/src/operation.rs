@@ -128,6 +128,9 @@ pub enum Operation {
     InsertPad {
         what: String,
         through: Target,
+        /// Its width and height, when the author gave them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size_mm: Option<[f64; 2]>,
     },
     /// Embroider something by hand, or with the machine, at a place on a piece's panel.
     Embroider {
@@ -135,6 +138,12 @@ pub enum Operation {
         piece: String,
         at: Point,
         thread: String,
+    },
+    /// Stitch along lines that are marks of a piece, through all that lies on each other there, such as
+    /// between the parts of a pocket.
+    StitchLine {
+        piece: String,
+        marks: Vec<String>,
     },
     /// Work that the model does not describe. The step's note says what to do.
     Manual,
