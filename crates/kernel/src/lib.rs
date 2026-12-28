@@ -46,6 +46,7 @@ pub use stack::{StackLayer, bare_sides, fabric_layers, is_batting, left_bare, st
 pub use stop::stops;
 pub use toy::is_grainy;
 pub use trims::{
-    Bought, LAP_MM, StrapLines, bought, catching, finished_length_mm, is_tunnel_closed,
-    strap_on_line, tunnel_length_mm, uncut_length_mm, zip_length_mm, zips_crossed,
+    Bought, LAP_MM, StrapLines, bought, bound_length_mm, catching, finished_length_mm,
+    is_tunnel_closed, strap_on_line, tunnel_length_mm, uncut_length_mm, zip_length_mm,
+    zips_crossed,
 };

@@ -1507,3 +1507,47 @@ steps([sew("around"), turn(through = "around"), stuff(through = "around", fillin
     );
     assert!(!rice.contains(" g for ") && !rice.contains(" g."), "{rice}");
 }
+
+/// A cuff and the batting behind it, or a shell and the lining in it, are bound at once. A front and a back
+/// that meet at both ends of a neck are not on each other.
+#[test]
+fn a_binding_goes_around_layers_once() {
+    let bound = |source: &str| -> Vec<String> {
+        let said = check_rectangles(source);
+        let lines = said
+            .lines()
+            .filter(|l| l.contains("of binding") || l.contains("Binding: "));
+        lines.map(str::to_owned).collect()
+    };
+    let mitt = r#"
+f, b, p, q = [rectangle(n, 20 * cm, 30 * cm) for n in ("front", "back", "pad_front", "pad_back")]
+def around(x):
+    return [x.right, x.top, x.left]
+seam("around", around(p), around(f), layer(around(b)[::-1], face = "down"), layer(around(q)[::-1], face = "down"), allowance = 1 * cm)
+cuff = [f.bottom, b.bottom, p.bottom, q.bottom]
+finish(cuff, "bound", allowance = 0 * mm)
+steps([sew("around"), turn(through = f.bottom), work(cuff)])
+"#;
+    let lines = bound(mitt);
+    assert!(lines[0].contains("Binding: 40 cm of edges"), "{lines:?}");
+    assert!(
+        lines[1].contains("in one go: 400 mm of binding"),
+        "{lines:?}"
+    );
+    let bag = r#"
+def bag(name):
+    f, b = rectangle(name + "_front", 20 * cm, 30 * cm), rectangle(name + "_back", 20 * cm, 30 * cm)
+    seam(name, [f.left, f.bottom, f.right], [b.right, b.bottom, b.left], allowance = 1 * cm)
+    finish([f.top, b.top], "bound", allowance = 0 * mm)
+    return f, b
+shell, lining = bag("shell"), bag("lining")
+rim = [p.top for p in shell + lining]
+steps([sew("shell"), sew("lining"), turn(through = shell[0].top), insert(lining[0], into = shell[0]), work(rim)])
+"#;
+    let lines = bound(bag);
+    assert!(lines[0].contains("Binding: 40 cm of edges"), "{lines:?}");
+    assert!(
+        lines[1].contains("in one go: 400 mm of binding"),
+        "{lines:?}"
+    );
+}

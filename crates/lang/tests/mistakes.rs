@@ -945,3 +945,26 @@ steps([sew("around"), turn(through = front.top), insert_pad("pad", through = fro
         Code::Stuffing,
     );
 }
+
+/// A cuff can be one ring that is folded, or two rings that are sewn along their rims. The work stays open
+/// through both.
+#[test]
+fn a_cuff_of_two_rings_keeps_the_work_open() {
+    let bag = r#"
+front, back = piece("front", square), piece("back", square, mirrored = True)
+band = rectangle("cuff", 80 * cm, 10 * cm)
+out, lining = piece("cuff_out", band), piece("cuff_in", band)
+seam("bag", [front.left, front.bottom, front.right], [back.left, back.bottom, back.right], allowance = 1 * cm)
+seam("ring", out.left, out.right, allowance = 1 * cm)
+seam("ring_in", lining.left, lining.right, allowance = 1 * cm)
+seam("rim", out.top, lining.top, allowance = 1 * cm)
+seam("join", [front.top, back.top], layer(out.bottom, face = "down"), layer(lining.bottom, face = "up"), allowance = 1 * cm)
+steps([sew("bag"), turn(through = front.top), sew("ring"), sew("ring_in"), sew("rim"), turn(through = out.bottom), sew("join")])
+"#;
+    mistake(
+        bag,
+        r#"turn(through = front.top), sew("ring")"#,
+        r#"sew("ring")"#,
+        Code::NoWayToTurn,
+    );
+}

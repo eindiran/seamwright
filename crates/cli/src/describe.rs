@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use seamwright_kernel::{
-    LAP_MM, LayerLength, Pressed, bare_sides, bends, edge_around, edge_names, fabric_layers,
-    finished_length_mm, is_folded_late, is_tunnel_closed, layer_lengths, left_bare, pressed,
-    run_names, seam_ends, seam_letters, stack_layers, stops, strap_on_line, tunnel_length_mm,
-    worked_on, zips_crossed,
+    LAP_MM, LayerLength, Pressed, bare_sides, bends, bound_length_mm, edge_around, edge_names,
+    fabric_layers, is_folded_late, is_tunnel_closed, layer_lengths, left_bare, pressed, run_names,
+    seam_ends, seam_letters, stack_layers, stops, strap_on_line, tunnel_length_mm, worked_on,
+    zips_crossed,
 };
 use seamwright_model::{
     Attached, BoughtKind, Bow, Caught, Construction, Design, EdgeName, Face, Finish, HeldZip,
@@ -722,7 +722,7 @@ fn step(design: &Design, letters: &BTreeMap<String, String>, i: usize) -> String
                 ),
                 Some(Finish::Serged { .. }) => format!("Serge {name}"),
                 Some(Finish::Bound) => {
-                    let total = rounded(finished_length_mm(design, edges));
+                    let total = rounded(bound_length_mm(design, edges));
                     format!(
                         "Bind {name} in one go: {total} of binding, and some more to join or finish its ends"
                     )

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seamwright_kernel::{bought, finished_length_mm, layer_lengths, zip_length_mm};
+use seamwright_kernel::{bought, bound_length_mm, layer_lengths, zip_length_mm};
 use seamwright_model::{BoughtKind, Design, EdgeName, Finish, Operation, SeamKind};
 
 use crate::describe::length;
@@ -58,17 +58,14 @@ fn zips(design: &Design) -> impl Iterator<Item = String> {
 
 /// The length of all edges that a binding goes around.
 fn binding_mm(design: &Design) -> f64 {
-    let mut binding = 0.0;
-    for (name, piece) in &design.pieces {
+    let edges = design.pieces.iter().flat_map(|(name, piece)| {
         let bound = piece.finishes.iter().filter(|(_, f)| **f == Finish::Bound);
-        let edges: Vec<EdgeName> = bound
-            .map(|(edge, _)| EdgeName {
-                piece: name.clone(),
-                edge: edge.clone(),
-            })
-            .collect();
-        binding += finished_length_mm(design, &edges);
-    }
+        bound.map(|(edge, _)| EdgeName {
+            piece: name.clone(),
+            edge: edge.clone(),
+        })
+    });
+    let binding = bound_length_mm(design, &edges.collect::<Vec<_>>());
     let seams = design.seams.values().filter(|s| s.kind == SeamKind::Bound);
     let seams = seams.filter_map(|s| layer_lengths(design, s).first().map(|l| l.first_mm));
     binding + seams.sum::<f64>()

@@ -80,7 +80,7 @@ fn face_to_face(design: &Design, seam: &Seam) -> Option<[usize; 2]> {
 }
 
 /// The same for two sides of either kind, right sides first.
-fn facing(design: &Design, seam: &Seam) -> Option<[usize; 2]> {
+pub(crate) fn facing(design: &Design, seam: &Seam) -> Option<[usize; 2]> {
     let layers = fabric_layers(design, seam);
     let apart = || {
         let pair = layers.windows(2).find(|w| w[0].1.face != w[1].1.face)?;
@@ -906,23 +906,58 @@ impl<'a> Work<'a> {
         })]
     }
 
-    /// Pieces that are folded double with both edges in one seam at the end of the work, such as a rib
-    /// cuff. The work stays open through their fold.
+    /// Pieces that are double with both edges in one seam at the end of the work, such as a rib cuff
+    /// that is folded, or the two rings of a brim. The work stays open through them.
     pub fn folded_bands(&self, work: &[&'a str]) -> BTreeSet<&'a str> {
-        let bands = self.sewn.iter().filter_map(|name| self.band_of(name));
+        let bands = self.sewn.iter().flat_map(|name| self.band_of(name));
         bands.filter(|band| work.contains(band)).collect()
     }
 
-    fn band_of(&self, seam: &str) -> Option<&'a str> {
+    /// The pieces of the band that a seam holds by both edges. None in most seams.
+    fn band_of(&self, seam: &str) -> BTreeSet<&'a str> {
         let layers = &self.design.seams[seam].layers;
-        let is_of = |l: &Layer, piece: &str| l.runs.iter().all(|r| r.piece == piece);
-        self.pieces_of(seam).into_iter().find(|piece| {
-            let own: Vec<bool> = layers.iter().map(|l| is_of(l, piece)).collect();
+        let is_band = |band: &BTreeSet<&str>| {
+            let is_own = |l: &Layer| l.runs.iter().all(|r| band.contains(r.piece.as_str()));
+            let own: Vec<bool> = layers.iter().map(is_own).collect();
             let is_beside = own.windows(2).any(|pair| pair == [true, true]);
             // Between two other layers it is a flap.
             let is_outside = own.first() != own.last();
-            is_beside && is_outside && own.iter().filter(|o| **o).count() == 2
-        })
+            let is_apart = layers
+                .iter()
+                .zip(&own)
+                .all(|(l, own)| *own || !l.runs.iter().any(|r| band.contains(r.piece.as_str())));
+            is_beside && is_outside && is_apart && own.iter().filter(|o| **o).count() == 2
+        };
+        let single = self
+            .pieces_of(seam)
+            .into_iter()
+            .map(|p| BTreeSet::from([p]));
+        let double = [layers.first(), layers.last()].into_iter().flatten();
+        let double = double.filter_map(|layer| self.ring_around(seam, layer));
+        single.chain(double).find(is_band).unwrap_or_default()
+    }
+
+    /// The pieces of a layer, when they are sewn to a ring, with all that hangs on them but for `seam`.
+    fn ring_around(&self, seam: &str, layer: &'a Layer) -> Option<BTreeSet<&'a str>> {
+        let ring: BTreeSet<&str> = layer.runs.iter().map(|r| r.piece.as_str()).collect();
+        let others = || self.sewn.iter().filter(|n| **n != seam);
+        let seams = others().map(|n| self.pieces_of(n));
+        if seams.filter(|pieces| pieces.is_subset(&ring)).count() < ring.len() {
+            return None;
+        }
+        let mut all = ring;
+        loop {
+            let count = all.len();
+            for name in others() {
+                let pieces = self.pieces_of(name);
+                if !pieces.is_disjoint(&all) {
+                    all.extend(pieces);
+                }
+            }
+            if all.len() == count {
+                return Some(all);
+            }
+        }
     }
 
     /// Edges that are not sewn all along. The ends of a strap are no way into the work.
@@ -1011,7 +1046,7 @@ impl<'a> Work<'a> {
         const TIP_DEG: f64 = 100.0;
         let mut turns: BTreeMap<[&str; 2], (f64, BTreeSet<&'a str>)> = BTreeMap::new();
         // A folded band turns away from the work by itself.
-        for name in among.iter().filter(|n| self.band_of(n).is_none()).copied() {
+        for name in among.iter().filter(|n| self.band_of(n).is_empty()).copied() {
             let seam = &self.design.seams[name];
             let Some([below, above]) = facing(self.design, seam) else {
                 continue;
@@ -1178,7 +1213,14 @@ impl<'a> Work<'a> {
                 let bands = self.folded_bands(&self.joined_to(&edges[0].piece));
                 let gap = if gap < 0.5 && edges.iter().all(|e| bands.contains(e.piece.as_str())) {
                     // Through the fold of a band, which is as wide as its edge when it lies flat.
-                    edges.iter().map(whole).sum::<f64>() / 2.0
+                    let layer = self.sewn.iter().flat_map(|n| &self.design.seams[*n].layers);
+                    let is_own = |r: &EdgeRun, e: &EdgeName| r.piece == e.piece && r.edge == e.edge;
+                    let mut layer = layer.filter(|l| l.runs.iter().any(|r| is_own(r, &edges[0])));
+                    let runs = layer.next().map_or_default(|l| &l.runs[..]);
+                    let around = runs
+                        .iter()
+                        .map(|r| open_length(self.design, &r.piece, &r.edge, &BTreeSet::new()));
+                    around.sum::<f64>().max(edges.iter().map(whole).sum()) / 2.0
                 } else {
                     gap
                 };
