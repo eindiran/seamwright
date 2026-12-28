@@ -166,7 +166,7 @@ impl<'a> Handling<'a, '_> {
             } => {
                 let mut found = self.topstitch(seam);
                 found.extend(thickness(
-                    self.pressed_thickness(self.work.pieces_of(seam)),
+                    self.pressed_thickness(&paths(self.design, &self.design.seams[seam])),
                     &format!("the stitching along seam \"{seam}\""),
                     "leave this stitching out, or put the padding in after it",
                 ));

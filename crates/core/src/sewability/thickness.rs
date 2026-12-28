@@ -91,7 +91,7 @@ impl<'a> Handling<'a, '_> {
             let material = &self.design.panel_of(name)?.material;
             self.design.materials.get(material)?.thickness_mm
         };
-        let layers = self.layered_with([piece]);
+        let layers = self.layered_with(piece);
         if layers.len() == 1 {
             return thick(piece);
         }
@@ -101,18 +101,41 @@ impl<'a> Handling<'a, '_> {
         Some(volume.sum::<Option<f64>>()? / self.widest(&layers))
     }
 
-    /// The same for the pieces of a seam, under the foot.
-    pub(super) fn pressed_thickness(&self, pieces: BTreeSet<&'a str>) -> Option<Stack> {
-        let layers = self.layered_with(pieces);
-        let volume = layers
-            .iter()
-            .map(|name| Some(self.thickness_of(name)? * self.area(name)));
-        Some(volume.sum::<Option<Stack>>()? * (1.0 / self.widest(&layers)))
+    /// All that lies under the foot beside a seam, where it is most. Pieces that follow each other in one
+    /// layer of the seam do not lie on each other.
+    pub(super) fn pressed_thickness(&self, paths: &[Path]) -> Option<Stack> {
+        let joints = paths.iter().flat_map(Path::joints);
+        let mut stops: Vec<f64> = joints.chain([0.0, 1.0]).collect();
+        stops.sort_by(f64::total_cmp);
+        let mut most = Stack::default();
+        for stop in stops.windows(2) {
+            let mut counted: BTreeSet<&str> = BTreeSet::new();
+            let mut total = Stack::default();
+            for path in paths {
+                let piece = path
+                    .leg_at(f64::midpoint(stop[0], stop[1]))?
+                    .run
+                    .piece
+                    .as_str();
+                // One stack can hold several layers of the seam.
+                if counted.contains(piece) {
+                    continue;
+                }
+                let layers = self.layered_with(piece);
+                let volume = layers
+                    .iter()
+                    .map(|name| Some(self.thickness_of(name)? * self.area(name)));
+                total = total + volume.sum::<Option<Stack>>()? * (1.0 / self.widest(&layers));
+                counted.extend(layers);
+            }
+            most = most.max(total);
+        }
+        Some(most)
     }
 
-    /// Some pieces, with all that a stack lays on them.
-    fn layered_with<'p>(&'p self, pieces: impl IntoIterator<Item = &'p str>) -> BTreeSet<&'p str> {
-        let mut layers: BTreeSet<&str> = pieces.into_iter().collect();
+    /// A piece, with all that a stack lays on it.
+    fn layered_with<'p>(&'p self, piece: &'p str) -> BTreeSet<&'p str> {
+        let mut layers = BTreeSet::from([piece]);
         // Interfacing can lie on a piece that is in a stack.
         for _ in 0..2 {
             let whole = self.work.layered.iter();

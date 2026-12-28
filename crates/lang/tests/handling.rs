@@ -612,6 +612,20 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             "",
         ),
         (
+            "the rim of a mat of two padded halves, which lie beside each other",
+            padded_halves(4),
+            8,
+            Difficult,
+            "5.2 mm of fabric",
+        ),
+        (
+            "the same with half of the padding",
+            padded_halves(2),
+            8,
+            Natural,
+            "",
+        ),
+        (
             "an opening in the middle of one side",
             mat("30 * pct, 45 * pct"),
             3,
@@ -977,6 +991,27 @@ straps = [strap("s" + str(i), fabric = canvas, width = 4 * mm, length = 20 * cm,
 seam("top", a.top, b.top, allowance = 1 * cm, caught = [(s.start, x * cm) for s, x in zip(straps, {places})])
 raw([a.bottom, a.left, a.right, b.bottom, b.left, b.right])
 steps([sew("top")])
+"#
+    )
+}
+
+/// The halves of a mat, each with some layers of batting, are joined before the lining is sewn to them.
+fn padded_halves(layers: u32) -> String {
+    format!(
+        r#"{START}
+batting = material("batting", construction = "nonwoven", usable_width = 140 * cm, thickness = 3 * mm)
+square, pad = rectangle("square", canvas, 40 * cm, 40 * cm), rectangle("pad", batting, 40 * cm, 40 * cm)
+low, high, low_lining, high_lining = [piece(n, square) for n in ["low", "high", "low_lining", "high_lining"]]
+pads = [[piece("%s_pad_%d" % (n, i), pad) for i in range({layers})] for n in ["low", "high"]]
+for p in pads[0] + pads[1]:
+    finish(edges(p), "raw")
+seam("shell", low.top, high.bottom, allowance = 1 * cm)
+seam("lining", low_lining.top, high_lining.bottom, allowance = 1 * cm)
+seam("rim", edges(low, but = "top") + edges(high, but = "bottom"),
+    edges(low_lining, but = "top", backward = True) + edges(high_lining, but = "bottom", backward = True),
+    allowance = 1 * cm, opening = (20 * pct, 30 * pct))
+steps([stack(pads[0] + [low]), stack(pads[1] + [high]), sew("shell"), sew("lining"), sew("rim"),
+    turn(through = "rim"), close("rim"), topstitch("rim")])
 "#
     )
 }
