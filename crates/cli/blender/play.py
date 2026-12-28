@@ -5,6 +5,7 @@ Moves the work and collects frames: how parts come to the table, lie on each oth
 import math
 from collections.abc import Callable
 from dataclasses import replace
+from itertools import combinations
 
 import numpy as np
 from mathutils import Vector
@@ -14,7 +15,7 @@ from cloth import Cloth, neighbors
 from form import FLAT
 from poses import Indices, Mask, Points, about, carry, ease_in_out, fit, fold_between
 from stage import Frame, Line
-from work import Rows, Work
+from work import MM, Rows, Work
 
 FLAT_LOOK = (0.98, 0.12)
 # Work on the table that is so many times as long as wide is seen from its long side, until it is
@@ -41,11 +42,23 @@ FEW = 5
 # down below the other share. It is twisted when more than a few places lie down while others stand.
 STANDS, LIES_DOWN, PLACES = 0.5, 0.2, 0.05
 
+# A seam is open when a tenth of it is apart by more than this share of the work's size. Cloth goes
+# through other cloth when so many triangles of a piece do, and more than the other share.
+OPEN, CUT_FACES, CUT = 0.045, 20, 0.08
+
 # The number of the view after the last step.
 FINISHED = -1
 
 Way = Callable[[float], Points]
 Flaps = dict[tuple[int, int], float]
+
+
+class InOnePlace(str):
+    """
+    A doubt about one place of the work, while the rest of it may be right.
+    """
+
+    __slots__ = ()
 
 
 class Play:
@@ -489,14 +502,64 @@ class Play:
                 for part in parts:
                     if self.is_twisted(part, work.rows(seam)):
                         return f'"{work.parts[part].name}" is twisted'
-        pairs = work.pairs(list(work.sewn))
-        pairs = pairs[np.isin(work.owner[pairs], parts).all(axis=1)]
-        if len(pairs):
-            gaps = np.linalg.norm(work.at[pairs[:, 0]] - work.at[pairs[:, 1]], axis=1)
-            widest = float(np.percentile(gaps, 95)) / work.size(parts)
-            if widest > 2 * CLOSE:
-                return f"seams are open by {100 * widest:.0f} percent of the size of the work"
+        return self.doubt_of_seams()
+
+    def doubt_of_seams(self) -> str | None:
+        """
+        What is wrong with the pieces that are shown together: a seam that is open, or cloth that
+        goes through other cloth.
+        """
+        work = self.work
+        hidden = self.fillings()
+        parts = [i for i in self.shown if not work.parts[i].kind and i not in hidden]
+        if len(parts) < 2:
+            return None
+        gap, seam = self.widest_gap(parts)
+        if gap > OPEN * work.size(parts):
+            return InOnePlace(f'seam "{seam}" is open by {gap / MM:.0f} mm')
+        count, share, names = self.most_cut(parts)
+        if count >= CUT_FACES and share > CUT:
+            return InOnePlace(f'"{names[0]}" goes through "{names[1]}"')
         return None
+
+    def widest_gap(self, parts: list[int]) -> tuple[float, str]:
+        """
+        How far the seam that is open most is open along a tenth of its length, and its name. On the
+        table, layers may lie on each other.
+        """
+        work, found = self.work, (0.0, "")
+        for seam in work.sewn:
+            pairs = work.pairs([seam])
+            pairs = pairs[np.isin(work.owner[pairs], parts).all(axis=1)]
+            if len(pairs):
+                apart = work.at[pairs[:, 0]] - work.at[pairs[:, 1]]
+                if self.stand < 0.5:
+                    apart = apart[:, :2]
+                gap = float(np.percentile(np.linalg.norm(apart, axis=1), 90))
+                found = max(found, (gap, seam))
+        return found
+
+    def most_cut(self, parts: list[int]) -> tuple[int, float, tuple[str, str]]:
+        """
+        The two pieces of which most triangles go through each other: how many of the smaller one,
+        as a count and as a share, and their names. Triangles at a seam touch and do not count.
+        """
+        work = self.work
+        at_seam = np.zeros(len(work.at), dtype=bool)
+        at_seam[work.pairs().ravel()] = True
+        places, trees = work.at.tolist(), {}
+        for part in parts:
+            faces = work.parts[part].faces
+            faces = faces[~at_seam[faces].any(axis=1)]
+            if len(faces):
+                trees[part] = BVHTree.FromPolygons(places, faces.tolist()), len(faces)
+        found = (0, 0.0, ("", ""))
+        for a, b in combinations(trees, 2):
+            hits = trees[a][0].overlap(trees[b][0])
+            count = min(len({hit[i] for hit in hits}) for i in (0, 1))
+            share = count / min(trees[a][1], trees[b][1])
+            found = max(found, (count, share, (work.parts[a].name, work.parts[b].name)))
+        return found
 
     def doubt_of(self, part: int, *, is_body: bool) -> str | None:
         """

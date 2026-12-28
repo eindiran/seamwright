@@ -129,9 +129,8 @@ fn layers<'a>(design: &Design, pieces: &[&'a str], sewn: &BTreeSet<&str>) -> Vec
     (0..pieces.len()).map(layer).collect()
 }
 
-/// Which pieces of a stack nothing else holds, or only as batting between other layers. When that is so
-/// for all of them, only batting and the like is loose. A piece with a hem is no filling, such as a
-/// pocket.
+/// Which pieces of a stack nothing else holds. When that is so for all of them, only batting and the
+/// like is loose. A piece with a hem is no filling, such as a pocket.
 fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
     let is_held = |piece: &str| {
         let runs = design.seams.values().flat_map(|s| &s.layers);
@@ -139,7 +138,7 @@ fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
         let is_stitched =
             |o: &Operation| matches!(o, Operation::SewOn { piece: p, .. } if p == piece);
         let is_worked = |f: &Finish| !matches!(f, Finish::Raw { .. });
-        runs.any(|r| r.piece == piece) && !is_batting(design, piece)
+        runs.any(|r| r.piece == piece)
             || design.steps.iter().any(|s| is_stitched(&s.operation))
             || design.pieces[piece].finishes.values().any(is_worked)
     };

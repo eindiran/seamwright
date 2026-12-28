@@ -12,7 +12,16 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloth import vertex_normals
-from form import blown_up, flat_form, is_closed, is_pleated, outer, surface
+from form import (
+    Flat,
+    blown_up,
+    flat_form,
+    is_closed,
+    is_pleated,
+    outer,
+    shared_rim,
+    surface,
+)
 from play import Play, Way
 from poses import Indices, Points, about, carry, ease_in_out, fit_space, loop, through
 from work import Rows, Work
@@ -63,6 +72,8 @@ class Body:
     doubt: str | None = None
     # Two sheets on each other, which lie on the table.
     is_flat: bool = False
+    # Its halves are folded along a curved seam, and cannot be opened out.
+    is_folded: bool = False
 
     def whole(self) -> list[int]:
         """
@@ -127,10 +138,10 @@ class Bodies(Play):
         """
         return [part for part in body.whole() if part in self.shown]
 
-    def _body(self, parts: list[int], flat: tuple[Points, list[int]] | None) -> Body:
+    def _body(self, parts: list[int], flat: Flat | None) -> Body:
         work = self.work
         points = work.points_of(parts)
-        full, above = flat or (blown_up(work, parts), parts)
+        full, above = (flat.at, flat.above) if flat else (blown_up(work, parts), parts)
         index = np.full(len(work.at), -1)
         index[points] = np.arange(len(points))
         sizes = {i: np.ptp(work.rest[work.parts[i].points], axis=0).prod() for i in parts}
@@ -152,6 +163,7 @@ class Bodies(Play):
             full -= (full.min(axis=0) + full.max(axis=0)) / 2
         thin = np.linalg.eigh(np.cov(full.T))[1][:, 0]
         body = Body(parts, points, full, thin, is_flat=flat is not None)
+        body.is_folded = flat is not None and flat.is_folded
         # Its cloth is looked at once, as it is when it is full.
         before = work.at.copy()
         work.at[points] = full
@@ -198,7 +210,7 @@ class Bodies(Play):
         What is wrong with the work as it is there. A body is judged by its form.
         """
         body = self.body_shown()
-        return body.doubt if body else super().doubt()
+        return body.doubt or self.doubt_of_seams() if body else super().doubt()
 
     def body_shown(self) -> Body | None:
         """
@@ -501,8 +513,7 @@ class Bodies(Play):
         mine = work.points_of([part for part in inner if part in body.parts])
         shell = np.setdiff1d(body.points, mine)
         pairs = np.concatenate([outer(work, seam) for seam in work.scene["seams"]])
-        sides = np.isin(pairs, mine)
-        rim = np.unique(pairs[sides[:, 0] != sides[:, 1]])
+        rim = shared_rim(pairs, mine)
         start = work.at.copy()
         door = start[rim].mean(axis=0)
         axis = start[shell].mean(axis=0) - door
@@ -510,8 +521,13 @@ class Bodies(Play):
         depth = np.clip((door - start[mine]) @ axis, 0, None)
         depth /= max(float(depth.max()), 1e-12)
         fixed = np.isin(mine, rim)
+        # Inside, it has a little less room than the shell takes, and none is needed at the rim.
+        narrow = 0.06 * np.minimum(1.0, 10 * depth)[:, None]
         for i in range(1, 41):
             now = through(start[mine], depth, door, axis, i / 40, end=0.9)
+            side = now - door
+            side -= np.outer(side @ axis, axis)
+            now -= narrow * i / 40 * (side - side.mean(axis=0))
             work.at[mine] = np.where(fixed[:, None], start[mine], now)
             self.snap()
             if i == 20:

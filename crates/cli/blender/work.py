@@ -52,24 +52,27 @@ class Rows:
 class Rider:
     """
     Points that lie on a mesh: the corners of the face below each one, and its place between them.
+    `whole` are all faces of the piece.
     """
 
     points: Indices
     corners: Indices
     shares: Points
     above: float
+    whole: Indices
+    # What is left of the height where the piece lies flat. A high strap hides what is behind it.
+    on_flat: float = 1.0
 
     def place(self, at: Points) -> Points:
         """
         Where the points are when the mesh is somewhere.
         """
-        a, b, c = (at[self.corners[:, i]] for i in range(3))
-        normal = np.cross(b - a, c - a)
-        normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-15)[:, None]
-        mean = normal.mean(axis=0)
+        normal, all_over = (_normals(at, faces) for faces in (self.corners, self.whole))
+        mean = all_over.mean(axis=0)
         if np.linalg.norm(mean) > FLAT:
-            # A few squeezed triangles of a flat piece can face the other way.
+            # A flat piece slopes at its edges, and a few squeezed triangles can face the other way.
             normal = mean[None] / np.linalg.norm(mean)
+            normal *= self.on_flat
         flat = sum(self.shares[:, i : i + 1] * at[self.corners[:, i]] for i in range(3))
         return flat + self.above * normal
 
@@ -265,7 +268,8 @@ class Work:
             best = int(np.argmax(np.minimum(np.minimum(u, v), 1 - u - v)))
             found.append(faces[best])
             shares.append((1 - u[best] - v[best], u[best], v[best]))
-        return Rider(np.zeros(0, dtype=np.int64), np.array(found), np.array(shares), 0.0)
+        none = np.zeros(0, dtype=np.int64)
+        return Rider(none, np.array(found), np.array(shares), 0.0, faces)
 
     def follow(self) -> None:
         """
@@ -419,6 +423,12 @@ def _oriented(pairs: Indices, owner: Indices, part: int, placed: set[int]) -> In
     first = (owner[pairs[:, 0]] == part) & np.isin(owner[pairs[:, 1]], others)
     second = (owner[pairs[:, 1]] == part) & np.isin(owner[pairs[:, 0]], others)
     return np.concatenate([pairs[first], pairs[second][:, ::-1]])
+
+
+def _normals(at: Points, faces: Indices) -> Points:
+    a, b, c = (at[faces[:, i]] for i in range(3))
+    normal = np.cross(b - a, c - a)
+    return normal / np.maximum(np.linalg.norm(normal, axis=1), 1e-15)[:, None]
 
 
 def _area(ring: Points) -> float:

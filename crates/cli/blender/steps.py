@@ -8,7 +8,7 @@ from collections.abc import Callable
 import numpy as np
 
 from bodies import CLOSED, Bodies
-from form import FLAT, surface
+from form import FLAT, shared_rim, surface
 from play import CLOSE, FINISHED, Way, blend, slide
 from poses import (
     Indices,
@@ -32,8 +32,8 @@ GONE = 2.0
 WRONG_SIDE = 0.2
 # On the table, one side of it is seen. A band that is folded over by hand may still lie open.
 FLAT_WRONG_SIDE = 0.5
-
-
+# On flat work, batting and straps keep so much of their height above it.
+LOW = 0.25
 # A step is seen until its text is read, at so many letters in a second. This is for so many seconds
 # at most.
 READ_PER_S, READ_AT_MOST = 25, 7
@@ -182,6 +182,7 @@ class Steps(Bodies):
             # The height goes with the right side of the fabric.
             is_over = (column > beside) != rows.flips[beside]
             rider.points, rider.above = points, self.gap() * (1.0 if is_over else -1.0)
+            rider.on_flat = LOW
             work.riders.append(rider)
 
     def _sew_layers(self, seam: str, data: dict, rows: Rows) -> None:
@@ -194,21 +195,36 @@ class Steps(Bodies):
         on_table = {part for group in groups for part in group}
         # With a stuffed limb between them, flat pieces do not lie on the table.
         stands = (body.here | self.solid) & on_table if body else set()
-        if body and (stands or not self._can_lie(rows, groups)):
+        is_folded = body is not None and body.is_folded and len(groups) > 1
+        # The first seams join the halves, and the next one closes the form.
+        is_closing = is_folded and all(len(set(g) & set(body.parts)) > 1 for g in groups)
+        if body and (stands or is_closing or not self._can_lie(rows, groups)):
             self.join(body, seam, rows, groups)
             self._stitch(seam, rows)
             return
+        # The ends of straps go inside, but for those under a binding, which stand out.
+        is_bound = data["kind"] == "bound" and not any(
+            layer["allowance_mm"] for layer in data["layers"]
+        )
+        caught = [] if is_bound else data["caught"]
         if len(groups) == 1:
             self._bring_together(rows)
-            self._catch(data["caught"], seam, rows)
+            self._catch(caught, seam, rows)
         else:
-            self._lay_on(rows, groups, data["caught"], seam)
+            self._lay_on(rows, groups, caught, seam)
         self.face(rows.points[:, 0])
-        self._stitch(seam, rows)
+        if is_bound:
+            self._catch(data["caught"], seam, rows, self._on_top(rows.points), is_out=True)
+            for column in (rows.points[:, 0], rows.points[:, -1]):
+                for run in self.along(self.strips_at(column)):
+                    bands = self.bands.setdefault(int(self.work.owner[run[0]]), [])
+                    bands.append((run, 0.0, "binding"))
+        self._stitch(seam, rows, inset=0.012 * self.work.size(groups[0]) if is_bound else 0.0)
         if data["zip"]:
             for run in self.along(self.strips_at(rows.points[:, 0])):
                 self.bands.setdefault(int(self.work.owner[run[0]]), []).append((run, 0.0, "zip"))
-        self._open_out(rows)
+        if not is_bound:
+            self._open_out(rows)
 
     def _can_lie(self, rows: Rows, groups: list[list[int]]) -> bool:
         """
@@ -536,16 +552,18 @@ class Steps(Bodies):
         self.solid.update(group)
         self.tube.update(group)
 
-    def _stitch(self, seam: str, rows: Rows) -> None:
+    def _stitch(self, seam: str, rows: Rows, inset: float = 0.0) -> None:
         """
-        Sew along a seam.
+        Sew along a seam. What is sewn beside its line stays in sight, as on a binding.
         """
         work = self.work
         top = rows.points[:, 0]
         if self.stand < 0.5:
-            top = rows.points[:, int(np.argmax(work.at[rows.points][:, :, 2].mean(axis=0)))]
+            top = rows.points[:, self._on_top(rows.points)]
         runs = [run for run in _held(top, ~rows.gap) if len(run) > 1]
-        self._run(runs, 34, is_hidden=True)
+        if inset:
+            runs = self.along(self.strips_at(top))
+        self._run(runs, 34, inset=inset, is_hidden=not inset)
         work.sewn.append(seam)
         whole = work.group(int(work.owner[top[0]]))
         if set(whole) & self.tube or not self.is_flat(whole):
@@ -585,7 +603,8 @@ class Steps(Bodies):
         """
         work = self.work
         group = work.group(int(work.owner[rows.points[0, 0]]))
-        if not self.is_flat(group):
+        body = self.body_of(int(work.owner[rows.points[0, 0]]))
+        if not self.is_flat(group) or (body and body.is_folded):
             return
         for step in work.scene["steps"][self.step + 1 :]:
             operation = step["operation"]
@@ -660,9 +679,11 @@ class Steps(Bodies):
 
     # Straps.
 
-    def _catch(self, caught: list[dict], seam: str, rows: Rows, layer: int = 0) -> None:
+    def _catch(
+        self, caught: list[dict], seam: str, rows: Rows, layer: int = 0, *, is_out: bool = False
+    ) -> None:
         """
-        Lay the ends of straps on the seam line, with the rest of them on the piece.
+        Lay the ends of straps on the seam line, with the rest of them on the piece or beside it.
         """
         work = self.work
         at = np.array(work.scene["seams"][seam]["at"])
@@ -674,12 +695,9 @@ class Steps(Bodies):
                 for end, f in ends.items()
             }
             host = work.parts[int(work.owner[line[len(line) // 2]])]
-            self._lead(
-                work.ribbon[name],
-                places,
-                work.at[host.points].mean(axis=0) - next(iter(places.values())),
-            )
-            is_smooth = int(work.owner[host.points[0]]) not in self.fixed
+            toward = work.at[host.points].mean(axis=0) - next(iter(places.values()))
+            self._lead(work.ribbon[name], places, -toward if is_out else toward)
+            is_smooth = not is_out and int(work.owner[host.points[0]]) not in self.fixed
             if is_smooth and len(ends) == self._ends_fastened(name):
                 self._lay_flat(work.ribbon[name], int(work.owner[host.points[0]]))
             else:
@@ -726,7 +744,12 @@ class Steps(Bodies):
         rest = work.rest[part.points]
         long = float(rest[:, 0].max())
         inward = _unit(toward * (1.0, 1.0, 0.0))
-        if len(places) == 2:
+        is_loop = len(places) == 2
+        if is_loop and np.linalg.norm(places["end"] - places["start"]) < work.step / 2:
+            # Both ends in one place, with the strap folded in half between them.
+            beside = np.cross((0.0, 0.0, 1.0), inward) * float(rest[:, 1].max())
+            places = {"start": places["start"] - beside, "end": places["end"] + beside}
+        if is_loop:
             across = _unit(np.cross((0.0, 0.0, 1.0), places["end"] - places["start"]))
             inward = across if across @ inward > 0 else -across
             line = loop(places["start"], places["end"], inward, long)
@@ -885,7 +908,9 @@ class Steps(Bodies):
                 np.column_stack([places, np.ones(len(places))]).T,
             ).T
             corners = np.repeat(corners, len(points), axis=0)
-        rider = Rider(points, corners, shares, above[:, None] + self.gap())
+        rider = Rider(points, corners, shares, above[:, None] + self.gap(), spot.whole)
+        if not above.any():
+            rider.on_flat = LOW
         self.face(spot.corners[0])
         goal = rider.place(work.at)
         normal = goal.mean(axis=0) - work.at[spot.corners[0]].mean(axis=0)
@@ -902,29 +927,54 @@ class Steps(Bodies):
         lies = self.work.scene["steps"][self.step]["lies"]
         ring = np.array([(p["x_mm"], p["y_mm"], 0.0) for p in lies]) * MM
         self.enter([work.group(host)])
+        rest = np.column_stack([work.rest, np.zeros(len(work.rest))])
+        lay, _ = fit(rest[work.parts[patch].ring], ring, flip=False)
+        points = work.parts[patch].points
+        places = lay.of(rest[points])[:, :2]
+        rider = work.on(host, places)
+        base = self._height_at(host, places)
+        rider.points, rider.above = points, base + self.gap()
+        riders = [rider]
+        # A lining of the patch lies below it.
+        pairs = work.pairs()
         for part in work.group(patch):
-            points = work.parts[part].points
-            rest = np.column_stack([work.rest[points], np.zeros(len(points))])
-            if part == patch:
-                own = np.column_stack([work.rest[work.parts[part].ring], np.zeros(len(ring))])
-                lay, _ = fit(own, ring, flip=False)
-                rider = work.on(host, lay.of(rest)[:, :2])
-                rider.points, rider.above = points, self.gap()
-                self.face(rider.corners.ravel())
-                goal = rider.place(work.at)
-                size = work.size(work.group(host))
-                off = np.array([0.6 * size, 0.0, 0.15 * size])
-                self.shown.append(part)
-                self.move(
-                    {part: slide(goal, off)},
-                    18,
-                    flaps=self._hemmed(part),
-                )
-                work.riders.append(rider)
+            owner = work.owner[pairs]
+            a, b = _facing(pairs, owner == part, owner == patch)
+            if part != patch and len(a) > 1 and not work.parts[part].kind:
+                under, _ = fit(rest[a], lay.of(rest[b]), flip=True)
+                points = work.parts[part].points
+                rider = work.on(host, under.of(rest[points])[:, :2])
+                rider.points, rider.above = points, base + 0.4 * self.gap()
+                riders.append(rider)
+        self.face(riders[0].corners.ravel())
+        size = work.size(work.group(host))
+        off = np.array([0.6 * size, 0.0, 0.15 * size])
+        parts = [int(work.owner[each.points[0]]) for each in riders]
+        ways = {
+            part: slide(each.place(work.at), off) for part, each in zip(parts, riders, strict=True)
+        }
+        self.shown += parts
+        self.move(ways, 18, flaps=self._hemmed(patch))
+        work.riders += riders
         named = {e["edge"] for e in operation["edges"]}
         names = work.scene["pieces"][patch]["edges"]
         strips = [(patch, i) for i, name in enumerate(names) if name in named]
         self._run(self.along(strips), 26, inset=min(0.004, 0.12 * work.size([patch])))
+
+    def _height_at(self, host: int, places: Points) -> float:
+        """
+        How high the patches are that lie on a piece already, where another one goes.
+        """
+        work, high = self.work, 0.0
+        for rider in work.riders:
+            if work.owner[rider.corners[0, 0]] == host and np.ndim(rider.above) == 0:
+                there = sum(
+                    rider.shares[:, i : i + 1] * work.rest[rider.corners[:, i]] for i in range(3)
+                )
+                is_apart = (there.min(axis=0) > places.max(axis=0)).any()
+                if not is_apart and not (there.max(axis=0) < places.min(axis=0)).any():
+                    high = max(high, float(rider.above))
+        return high
 
     def _embroider(self, operation: dict) -> None:
         """
@@ -1048,7 +1098,8 @@ class Steps(Bodies):
         self.face(line[:, 0])
         body = self.body_of(int(work.owner[line[0, 0]]))
         if body:
-            self._run([line[:, 0]], 20)
+            runs = self.along(self.strips_at(line[:, self._on_top(line)]))
+            self._run(runs, 20, inset=0.004 * work.size(group))
             is_whole = body.is_flat or self.is_stuffed(body.parts)
             self.waiting = None if is_whole else self._halves(seam, group)
             return
@@ -1125,9 +1176,7 @@ class Steps(Bodies):
             return
         if not set(group) & self.solid:
             self.inflate(group)
-        pairs = work.pairs()
-        sides = np.isin(work.owner[pairs], inner)
-        rim = np.unique(pairs[sides[:, 0] != sides[:, 1]])
+        rim = shared_rim(work.pairs(), work.points_of(inner))
         moving = np.setdiff1d(work.points_of(inner), rim)
         self.move({}, 10, turn=-0.55)
         start, door = work.at[moving].copy(), work.at[rim].mean(axis=0)
@@ -1215,8 +1264,8 @@ class Steps(Bodies):
         self._go_on()
         work, target = self.work, operation["target"]
         if "seam" in target:
-            column = work.rows(target["seam"]).points[:, 0]
-            strips = self.strips_at(column)
+            points = work.rows(target["seam"]).points
+            strips = self.strips_at(points[:, self._on_top(points)])
         else:
             strips = self._strips_of(target)
         group = work.group(strips[0][0])
@@ -1224,6 +1273,14 @@ class Steps(Bodies):
         runs = self.along(strips)
         self.face(np.concatenate(runs))
         self._run(runs, 30, inset=0.012 * work.size(group))
+
+    def _on_top(self, rows: Indices) -> int:
+        """
+        The layer of a seam that is seen when the work lies on the table, or the first one.
+        """
+        if self.stand > 0.5:
+            return 0
+        return int(np.argmax(self.work.at[rows][:, :, 2].mean(axis=0)))
 
     def _strips_of(self, target: dict) -> list[tuple[int, int]]:
         work = self.work
@@ -1387,7 +1444,7 @@ class Steps(Bodies):
         )
         lay, _ = min((fit(own, there, flip=flip) for flip in (False, True)), key=lambda f: f[1])
         rider = work.on(host, lay.of(mine)[:, :2])
-        rider.points = work.parts[part].points
+        rider.points, rider.on_flat = work.parts[part].points, LOW
         return rider
 
     def _shared(self, first: int, second: int) -> tuple[Indices, Indices] | None:
@@ -1395,7 +1452,7 @@ class Steps(Bodies):
         The points of a seam that holds two parts.
         """
         for name in self.work.scene["seams"]:
-            rows = self.work.rows(name)
+            rows = self.work.rows(name, {first, second})
             owner = self.work.owner[rows.points]
             if (owner == first).any() and (owner == second).any():
                 return _facing(rows.points, owner == first, owner == second)

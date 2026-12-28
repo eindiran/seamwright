@@ -45,6 +45,8 @@ FABRICS = [
 ]
 
 
+# Two colors whose red, green, and blue are closer than this look alike.
+ALIKE = 0.2
 # The same for the thread of embroidery, by a word in its name.
 THREADS = {
     "black": (0.0, 0.0, 0.06),
@@ -114,13 +116,13 @@ class Stage:
         own = work.scene["colors"]
         cloth = {}
         threads = {p.fabric for p in work.parts if p.kind == "motif"}
+        colors = {n: colorsys.rgb_to_hsv(*(part / 255 for part in own[n])) for n in own}
+        colors |= {name: _thread_color(name) for name in threads if name not in own}
         for i, name in enumerate(fabrics):
-            color = FABRICS[i % len(FABRICS)]
-            if name in own:
-                color = colorsys.rgb_to_hsv(*(part / 255 for part in own[name]))
-            elif name in threads:
-                color = _thread_color(name)
-            cloth[name] = _cloth(name, color)
+            if name not in colors:
+                order = FABRICS[i % len(FABRICS) :] + FABRICS[: i % len(FABRICS)]
+                colors[name] = _unlike(order, [colors[n] for n in fabrics if n in colors])
+            cloth[name] = _cloth(name, colors[name])
         self.pieces = [self._piece(part, cloth[part.fabric]) for part in work.parts]
         self.flaps = [self._flap(part, cloth[part.fabric]) for part in work.parts]
         self.thread = self._curve("thread", _flat("thread", THREAD))
@@ -275,7 +277,15 @@ class Stage:
             if flap is not None:
                 part = self.work.parts[i]
                 share = np.array([frame.folded.get((i, k), 0.0) for k in range(len(part.ring))])
-                _move(flap, _strips(part, at, normals, share, size))
+                corners = _strips(part, at, normals, share, size)
+                wide = np.repeat(part.allowance, 4) > 0.02 * size
+                folded = np.repeat((share > 0.9) & (share < 1.5), 4) & wide
+                folded[0::4] = folded[1::4] = False
+                if folded.any():
+                    # A deep hem follows the cloth that it lies on.
+                    down, normal = _on_cloth(at, part.faces, corners[folded])
+                    corners[folded] = down - 0.002 * size * normal
+                _move(flap, corners)
         self._sew(frame, at, normals, size)
         low = min(at[self.work.parts[i].points][:, 2].min() for i in shown)
         self.ground.location.z = low - 0.004 * size
@@ -367,7 +377,10 @@ class Stage:
             path, normal = at[line.points], normals[line.points]
             if len(path) < 2:
                 continue
-            path = path + line.inset * _inward(path, normal)
+            if line.inset:
+                path = path + line.inset * _inward(path, normal)
+                part = self.work.parts[int(self.work.owner[line.points[0]])]
+                path, normal = _on_cloth(at, part.faces, path)
             seen = ((np.array(eye) - path) * normal).sum(axis=1)
             path = path + _toward(path, normal, eye) * 1.3 * width
             if line.is_hidden and not line.is_active:
@@ -542,6 +555,15 @@ def _is_seen(cloth: BVHTree, eye: Vector, place: Vector, close: float) -> bool:
     return hit[0] is None
 
 
+def _on_cloth(at: Points, faces: Indices, places: Points) -> tuple[Points, Points]:
+    """
+    The closest places on some cloth, with the direction in which its right side looks there.
+    """
+    cloth = BVHTree.FromPolygons(at.tolist(), faces.tolist())
+    found = [cloth.find_nearest(place) for place in places.tolist()]
+    return np.array([hit[0] for hit in found]), np.array([hit[1] for hit in found])
+
+
 def _inward(path: Points, normals: Points) -> Points:
     """
     The direction into the piece from its edge. The piece lies to the left of the edge.
@@ -581,6 +603,24 @@ def _splines(curve: bpy.types.Curve, lines: list[Points], width: float) -> None:
         spline.points.foreach_set(
             "co", np.column_stack([line, np.ones(len(line))]).astype(np.float32).ravel()
         )
+
+
+def _unlike(
+    order: list[tuple[float, float, float]], others: list[tuple[float, float, float]]
+) -> tuple[float, float, float]:
+    """
+    The first color that cannot be mistaken for one of the others, or else the most different one.
+    """
+    apart = [min((_apart(color, other) for other in others), default=1.0) for color in order]
+    return next(
+        (c for c, much in zip(order, apart, strict=True) if much > ALIKE),
+        order[int(np.argmax(apart))],
+    )
+
+
+def _apart(one: tuple[float, float, float], other: tuple[float, float, float]) -> float:
+    a, b = (np.array(colorsys.hsv_to_rgb(*color)) for color in (one, other))
+    return float(np.linalg.norm(a - b))
 
 
 def _thread_color(name: str) -> tuple[float, float, float]:
