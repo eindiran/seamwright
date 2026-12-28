@@ -40,6 +40,3 @@ Write the files with `export_design`, and tell the user:
 - Every assumption, and the steps that are hard to sew
 - To wash the fabric before cutting, because no pattern allows for shrinking
 - That nobody has sewn it yet. Suggest a trial in cheap fabric for anything that has to fit
-
-For a child under three, use no buttons, beads, or other small parts, and no long cords. For a thing in a child's bed,
-look up the advice for it first, and pass it on.
