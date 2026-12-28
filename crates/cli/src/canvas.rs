@@ -16,7 +16,7 @@ use seamwright_core::{Point, Vec2};
 const LETTER: f64 = 0.602;
 /// The first one that is installed is used. No letter in them is wider than 0.62 of the font's size, so that a
 /// text keeps to its place.
-const FONTS: [&str; 24] = [
+const FONTS: [&str; 27] = [
     "JetBrains Mono",
     "SF Mono",
     "Menlo",
@@ -41,6 +41,9 @@ const FONTS: [&str; 24] = [
     "FreeMono",
     "Nimbus Mono PS",
     "Consolas",
+    "Lucida Console",
+    "Lucida Sans Typewriter",
+    "Courier New",
 ];
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
 /// A line is drawn to both sides of its points. No half of a line is wider than this.
