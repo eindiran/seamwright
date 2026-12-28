@@ -572,8 +572,8 @@ class Steps(Bodies):
             count = max(8, round(frames * len(run) / total))
             for i in range(1, count + 1):
                 self.snap([*done, Line(run, i / count, is_active=True, inset=inset)])
-                # All of it is sewn in the picture, but for the last stitches at the needle.
-                if k == len(runs) - 1 and i == round(0.95 * count):
+                # All of it is sewn in the picture, with the needle at its end.
+                if k == len(runs) - 1 and i == count:
                     self.pictures.setdefault(self.step, len(self.frames) - 1)
             done.append(Line(run, inset=inset, is_hidden=is_hidden))
         for line in done:

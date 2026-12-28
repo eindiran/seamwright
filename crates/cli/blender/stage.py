@@ -24,8 +24,10 @@ THREAD = (0.95, 0.30, 0.04)
 OUTLINE = (0.30, 0.27, 0.22)
 # The part of the picture that the caption takes.
 CAPTION = 0.21
-# The size of its text as a share of the width, how many letters a line has, and how many lines fit.
+# The size of its text as a share of the width, how many letters a line has, and how many lines fit
+# above a rating. A long text gets smaller letters.
 TEXT, WRAP, LINES = 0.0225, 84, 3
+SMALLER = (1.0, 0.86, 0.75, 0.67, 0.6)
 # It hangs this close to the camera, in meters, so that nothing gets in between.
 CAPTION_AWAY = 0.015
 EASES = {
@@ -378,7 +380,7 @@ class Stage:
                 continue
             part = _first(path, line.share)
             stitches += _dashes(part, 0.016 * size)
-            if line.is_active and line.share < 1:
+            if line.is_active:
                 active = part[-1]
         cover = [self.work.parts[i].faces for i in frame.shown]
         cloth = BVHTree.FromPolygons(at.tolist(), np.concatenate(cover).tolist())
@@ -425,23 +427,35 @@ class Stage:
             return
         step = steps[number]
         self.texts["number"].data.body = f"{number + 1}/{len(steps)}"
-        # A long text gets smaller letters, and one line more.
-        lines, size = textwrap.wrap(step["text"], WRAP), 1.0
-        if len(lines) > LINES:
-            size = LINES / (LINES + 1)
-            wide = int(WRAP / size)
-            lines = textwrap.wrap(step["text"], wide, max_lines=LINES + 1, placeholder=" ...")
-        self.texts["text"].data.body = "\n".join(lines)
-        self.texts["text"].data.size = TEXT * size * self.wide
         ease = step["ease"]
-        reason = textwrap.shorten(step["reason"] or "", 76, placeholder=" ...")
-        self.texts["ease"].data.body = "" if ease == "natural" else f"{ease.capitalize()}: {reason}"
+        reason = "" if ease == "natural" else f"{ease.capitalize()}: {step['reason'] or ''}"
+        for name, text, room in (
+            ("text", step["text"], LINES if reason else LINES + 1),
+            ("ease", reason, 1.2),
+        ):
+            lines, size = fitted(text, room)
+            self.texts[name].data.body = "\n".join(lines)
+            self.texts[name].data.size = TEXT * size * self.wide
         color = EASES[ease]
         bright = tuple(min(1.0, c * 1.25 + 0.12) for c in color)
         self.texts["ease"].data.materials[0].node_tree.nodes["Emission"].inputs[0].default_value = (
             *bright,
             1,
         )
+
+
+def fitted(text: str, room: float) -> tuple[list[str], float]:
+    """
+    The lines of a text and the size of its letters, so that it fits where there is room for some
+    lines of the full size.
+    """
+    for size in SMALLER:
+        lines = textwrap.wrap(text, int(WRAP / size))
+        if len(lines) * size <= room:
+            return lines, size
+    size = SMALLER[-1]
+    wide, most = int(WRAP / size), int(room / size)
+    return textwrap.wrap(text, wide, max_lines=most, placeholder=" ..."), size
 
 
 def _move(thing: bpy.types.Object, points: Points) -> None:
