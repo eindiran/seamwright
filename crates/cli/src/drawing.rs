@@ -1,5 +1,7 @@
 //! Shapes and text in millimeters, which the SVG and PDF writers both draw from.
 
+use std::ops::Range;
+
 use kurbo::{
     Affine, BezPath, Circle, ParamCurve, ParamCurveNearest, Point, Rect, RoundedRect, Shape, Vec2,
 };
@@ -142,6 +144,14 @@ pub(crate) enum Mark {
     },
 }
 
+/// The marks that belong to one pattern.
+#[derive(Debug, Clone)]
+pub(crate) struct Group {
+    pub name: String,
+    pub pieces: Vec<String>,
+    pub marks: Range<usize>,
+}
+
 /// Marks on a page with its origin at the lower left and y pointing up.
 #[derive(Debug, Clone, Default)]
 pub struct Drawing {
@@ -150,6 +160,8 @@ pub struct Drawing {
     /// Behind everything, on a screen.
     pub(crate) background: Option<Rgb>,
     pub(crate) marks: Vec<Mark>,
+    /// Only on a sheet with all patterns.
+    pub(crate) groups: Vec<Group>,
 }
 
 /// Where a text starts, in relation to a point on its baseline.

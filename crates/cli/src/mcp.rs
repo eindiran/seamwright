@@ -437,7 +437,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Write the patterns of a design without errors: an SVG at true size, and a PDF whose pages a home printer prints at true size and that starts with the lists and the instructions. Returns the paths.",
+        description = "Write the patterns of a design without errors: an SVG at true size, and a PDF whose pages a home printer prints at true size and that starts with the lists and the instructions. A JSON file has the outlines, edges, and marks in millimeters, for a script. Returns the paths.",
         annotations(
             title = "Write the patterns to print",
             read_only_hint = false,

@@ -10,9 +10,9 @@ Look at `seamwright blocks` first: part of the design may be there. Then work in
 2. `seamwright check design.star`, and fix the first error. Later ones often follow from it
 3. `seamwright render design.star -o design.png`, and look at the picture
 4. Put the listed assumptions to the user
-5. `seamwright export design.star -o out` for the SVG, and the PDF with a drawing of each step. Add
-   `--paper letter` for a customer in North America, and `--style own.toml` for other colors, fonts,
-   or boxes. Start that file from what `seamwright style` prints
+5. `seamwright export design.star -o out` for the SVG, the PDF with a drawing of each step, and a JSON
+   file with outlines and marks for a script that checks a fit. `--paper letter` is for North America, and
+   `--style own.toml` for other colors, fonts, or boxes, from what `seamwright style` prints
 
 Errors stop an export. Warnings do not, but nearly always point at a real mistake. Without errors the
 check also prints the instructions: walk through them, because it cannot see every mistake in them.

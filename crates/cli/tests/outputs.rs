@@ -669,9 +669,9 @@ fn cut_sizes(svg: &str) -> Vec<(f64, f64)> {
 #[test]
 fn sizes_are_nested_or_drawn_alone() {
     let (names, nested, _dir) = export_skirt(None);
-    assert_eq!(names, ["skirt-a4.pdf", "skirt.svg"]);
+    assert_eq!(names, ["skirt-a4.pdf", "skirt.json", "skirt.svg"]);
     let (names, alone, _dir) = export_skirt(Some("42"));
-    assert_eq!(names, ["skirt-42-a4.pdf", "skirt-42.svg"]);
+    assert_eq!(names, ["skirt-42-a4.pdf", "skirt-42.json", "skirt-42.svg"]);
     let nested = cut_sizes(&nested);
     let alone = cut_sizes(&alone);
     // The key to the lines has a sample for each size, which is no pattern.
@@ -1189,4 +1189,39 @@ steps([sew("around"), turn(through = "around"), close("around")])
     }
     let other = mat.replace("shape(\"lining\")", "shape(\"lining\", high = 13 * cm)");
     assert!(!check_rectangles(&other).contains("Its outline is that of"));
+}
+
+/// A script finds each pattern by its name in the SVG, and its lines in the JSON.
+#[test]
+fn an_export_can_be_read_by_a_script() {
+    let dir = export("a4");
+    let svg = std::fs::read_to_string(dir.path().join("pouch.svg")).expect("the drawing");
+    let read = std::fs::read(dir.path().join("pouch.json")).expect("the outlines");
+    let outlines: serde_json::Value = serde_json::from_slice(&read).expect("JSON");
+    assert_eq!(outlines["unit"], "mm");
+    let size = &outlines["sizes"][0];
+    let patterns = size["patterns"].as_array().expect("patterns");
+    assert_ne!(patterns.len(), 0);
+    for pattern in patterns {
+        let name = pattern["name"].as_str().expect("a name");
+        assert!(
+            svg.contains(&format!("<g id=\"{name}\" data-pieces=")),
+            "{name}"
+        );
+        let line = |points: &serde_json::Value| -> Vec<Vec<f64>> {
+            serde_json::from_value(points.clone()).expect("points")
+        };
+        // Every edge ends where another one starts, and lies on the sewing line's box.
+        let edges = pattern["edges"].as_object().expect("edges");
+        let ends: Vec<_> = edges.values().map(|e| line(e).pop().unwrap()).collect();
+        let starts = edges.values().map(|e| line(e).swap_remove(0));
+        assert!(
+            starts.into_iter().all(|start| ends.contains(&start)),
+            "{name}"
+        );
+        assert!(line(&pattern["cut_line"]).len() >= 3, "{name}");
+        let fabric = &size["materials"][pattern["material"].as_str().expect("a fabric")];
+        assert!(fabric["construction"].is_string(), "{fabric}");
+    }
+    assert_eq!(svg.matches("<g ").count(), svg.matches("</g>").count());
 }

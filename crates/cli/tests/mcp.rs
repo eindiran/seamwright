@@ -248,8 +248,9 @@ fn patterns_are_shown_and_written() {
         .lines()
         .filter_map(|line| line.strip_prefix("wrote ").map(PathBuf::from))
         .collect();
-    assert_eq!(files.len(), 3, "{said}");
-    assert!(files[2].ends_with("patterns/bunny.png"), "{said}");
+    assert_eq!(files.len(), 4, "{said}");
+    assert!(files[2].ends_with("patterns/bunny.json"), "{said}");
+    assert!(files[3].ends_with("patterns/bunny.png"), "{said}");
     assert!(files.iter().all(|f| f.is_file()), "{said}");
     assert!(files[1].ends_with("patterns/bunny-letter.pdf"), "{said}");
 

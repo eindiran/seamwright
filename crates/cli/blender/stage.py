@@ -250,7 +250,7 @@ class Stage:
             "band": (0, 0, -CAPTION_AWAY),
             "number": (left, line, -0.999 * CAPTION_AWAY),
             "text": (left + self.wide * 0.125, line, -0.999 * CAPTION_AWAY),
-            "ease": (left + self.wide * 0.125, line - self.high * 0.132, -0.999 * CAPTION_AWAY),
+            "ease": (left + self.wide * 0.125, line - self.high * 0.124, -0.999 * CAPTION_AWAY),
         }
         for name, thing in out.items():
             thing.parent = self.camera
