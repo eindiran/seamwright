@@ -1,7 +1,7 @@
 # A pair of quilted, lined oven mitts, one for each hand, with a canvas grip patch on the palm.
 # expect: ok
 # expect: says "6 of 6 requirements met"
-# expect: says "mitt: 4 of canvas, 256 x 330 mm, left_palm and right_back with the pattern turned over"
+# expect: says "mitt: 4 of canvas, 256 x 330 mm, for left_back, right_palm, left_palm, right_back; left_palm and right_back with the pattern turned over"
 # expect: says "mitt_batting: 8 of cotton_batting"
 
 load("@blocks/shapes.star", "rectangle")

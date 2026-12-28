@@ -766,6 +766,31 @@ steps([sew("ridge")])
     assert_eq!(found(source), []);
 }
 
+/// A patch can be small on purpose. The note of the step cannot tell whether this one is.
+#[test]
+fn a_note_does_not_hide_a_pad_that_is_too_small() {
+    let mat = |note: &str| {
+        let source = format!(
+            r#"{START}
+batting = material("batting", construction = "nonwoven", usable_width = 150 * cm)
+small = panel("small", fabric = batting,
+    points = {{"a": (0 * cm, 0 * cm), "b": (20 * cm, 0 * cm), "c": (20 * cm, 10 * cm), "d": (0 * cm, 10 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
+front, back, pad = piece("front", square), piece("back", square), piece("pad", small)
+finish(edges(pad), "raw")
+seam("around", edges(front), edges(back, backward = True), allowance = 1 * cm, opening = (5 * pct, 15 * pct))
+steps([stack([pad, front]{note}), sew("around"), turn(through = "around"), close("around")])
+"#
+        );
+        let design = evaluate("test.star", &source).expect("it runs");
+        let found = check(&design).into_iter();
+        found.map(|d| (d.severity, d.code)).collect::<Vec<_>>()
+    };
+    assert_eq!(mat(""), [(Severity::Warning, Code::Stacking)]);
+    let told = mat(", note = \"baste it close to the edge\"");
+    assert_eq!(told, [(Severity::Note, Code::Stacking)]);
+}
+
 /// Tape along a line keeps out of the seam, and is as long as its line.
 #[test]
 fn tape_that_does_not_fit_its_line() {

@@ -151,8 +151,8 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 eprintln!("nothing was written, because the design has errors");
                 return Ok(false);
             }
-            for file in project.export(&output, paper.paper())? {
-                say(format_args!("wrote {}\n", file.display()))?;
+            for told in project.export(&output, paper.paper())? {
+                say(told + "\n")?;
             }
             Ok(true)
         }

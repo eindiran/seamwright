@@ -16,7 +16,8 @@ use crate::check::nap::upside_down;
 use crate::check::structure::structure;
 use crate::geometry::cutline::{Cover, edge_covers};
 use crate::geometry::outline::{
-    EdgeShape, bounds, reach_outside, self_crossing, sewing_line, signed_area,
+    EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, reach_outside, self_crossing,
+    sewing_line, signed_area,
 };
 use crate::geometry::path::{LayerLength, edge_names, layer_lengths, pleats_across, run_names};
 use crate::pattern::{Pattern, patterns};
@@ -402,9 +403,55 @@ fn allowances(design: &Design, patterns: &[Pattern]) -> Vec<Diagnostic> {
                     .with_help("narrow the allowance there, or open the angle between the edges")
                     .at(design.source(Kind::Piece, &pattern.name)),
             );
+        } else {
+            found.extend(deep_clips(design, pattern));
         }
     }
     found
+}
+
+/// Inner corners so narrow that the allowances of their two sides lie on each other for a long way.
+fn deep_clips(design: &Design, pattern: &Pattern) -> Vec<Diagnostic> {
+    /// The allowances cross this far from a corner of 45 degrees, and a little further on curves.
+    const DEEP: f64 = 4.0;
+    let piece = pattern.cuts[0]
+        .pieces
+        .iter()
+        .chain(&pattern.cuts[0].turned)
+        .next();
+    let Some((piece, panel)) = piece.and_then(|p| Some((p, design.panel_of(p)?))) else {
+        return Vec::new();
+    };
+    let covers = panel
+        .outline
+        .iter()
+        .flat_map(|e| edge_covers(design, piece, e));
+    let widest = covers.map(|c| c.2.width_mm()).fold(0.0, f64::max);
+    let closed: Vec<Point> = pattern
+        .cut_line
+        .iter()
+        .chain(pattern.cut_line.first())
+        .copied()
+        .collect();
+    // The tip of a dart lies inside the piece.
+    let legs = panel.darts.values().flat_map(|dart| &dart.legs);
+    let tips: BTreeSet<&String> = legs
+        .flat_map(|leg| [&panel.edges[leg].from, &panel.edges[leg].to])
+        .collect();
+    let inner = corner_angles(panel).into_iter();
+    let inner = inner.filter(|(at, angle)| *angle > 180.0 + SMOOTH_DEG && !tips.contains(at));
+    let deep = inner.filter_map(|(corner, _)| {
+        let depth = distance_to(&closed, panel.points[&corner]);
+        (widest > 0.0 && depth > DEEP * widest).then(|| {
+            let message = format!(
+                "the allowances beside corner \"{corner}\" of \"{piece}\" lie on each other, so it is cut only up to {depth:.0} mm from the corner"
+            );
+            Diagnostic::note(Code::AllowanceOverlap, message)
+                .with_help("after sewing, cut between the two lines of stitches up to the corner. A wider angle or a narrower allowance leaves more fabric beside the seam")
+                .at(design.source(Kind::Piece, piece))
+        })
+    });
+    deep.collect()
 }
 
 /// Pieces that are narrower than their own seam allowance, as with millimeters for centimeters.

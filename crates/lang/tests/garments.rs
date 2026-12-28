@@ -4,7 +4,7 @@ mod common;
 
 use common::{evaluate, example};
 use kurbo::{Affine, Point};
-use seamwright_core::{Code, Design, EdgeShape, Pattern, Severity, check, patterns};
+use seamwright_core::{Code, Design, EdgeShape, Pattern, Severity, check, patterns, worked_lines};
 
 /// A canvas and a function for rectangles, which every design here starts with.
 const RECTANGLES: &str = r#"
@@ -834,7 +834,13 @@ for side, is_turned in [("left", False), ("right", True)]:
     let patterns = patterns(&design);
     let marks = &pattern(&patterns, "left").marks;
     let names: Vec<&str> = marks.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["left_pair / right_pair", "left_odd / right_odd"]);
+    assert_eq!(
+        names,
+        [
+            "left_pair (left) / right_pair (right)",
+            "left_odd (left) / right_odd (right)"
+        ]
+    );
     let highest = |line: &[Point]| line.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y));
     assert_eq!(highest(&marks[0].1), Some(Point::new(160.0, 210.0)));
     assert_eq!(highest(&marks[1].1), Some(Point::new(220.0, 210.0)));
@@ -860,10 +866,91 @@ for p in [shell_a, shell_b, inner_a, inner_b]:
     assert_eq!(notches, ["100", "120", "280", "300"]);
     let told = patterns[0].labels.iter().map(|l| l.text.as_str());
     assert!(
-        told.clone().any(|text| text == "leave A open"),
+        told.clone()
+            .any(|text| text == "leave A open (inner_a, inner_b)"),
         "{:?}",
         told.collect::<Vec<_>>()
     );
+}
+
+/// The front and the back of a mat are cut by one pattern, but the seam starts at opposite ends of their edges.
+#[test]
+fn a_shared_pattern_says_whose_opening_it_shows() {
+    let design = design(
+        r#"
+shape = rectangle("shape", 40 * cm, 20 * cm)
+front, back = piece("front", shape), piece("back", shape)
+seam("around", edges(front), edges(back, backward = True), allowance = 1 * cm, opening = (4 * cm / (120 * cm), 12 * cm / (120 * cm)))
+"#,
+    );
+    let labels = &patterns(&design)[0].labels;
+    let open = labels.iter().filter(|l| !l.is_letter());
+    let mut told: Vec<String> = open
+        .map(|l| format!("{} at {:.0} {:.0}", l.text, l.at.x, l.at.y))
+        .collect();
+    told.sort();
+    assert_eq!(
+        told,
+        [
+            "leave A open (back) at 320 0",
+            "leave A open (front) at 80 0"
+        ]
+    );
+    let letters = labels.iter().filter(|l| l.is_letter());
+    assert!(letters.map(|l| l.text.as_str()).eq(["A"; 4]));
+}
+
+/// What is sewn in a step, and what is left for the step that closes the opening, make the whole seam.
+#[test]
+fn the_lines_of_a_step_leave_the_opening_out() {
+    let design = design(
+        r#"
+shape = rectangle("shape", 40 * cm, 20 * cm)
+front, back = piece("front", shape), piece("back", shape)
+seam("around", edges(front), edges(back, backward = True), allowance = 1 * cm, opening = (4 * cm / (120 * cm), 12 * cm / (120 * cm)))
+steps([sew("around"), turn(through = "around"), close("around"), topstitch("around")])
+"#,
+    );
+    let length = |line: &Vec<Point>| -> f64 { line.windows(2).map(|w| w[0].distance(w[1])).sum() };
+    let lengths = design.steps.iter().map(|step| {
+        let worked = worked_lines(&design, &step.operation);
+        let of = |(piece, lines): &(String, Vec<Vec<Point>>)| {
+            format!("{piece} {:.0}", lines.iter().map(length).sum::<f64>())
+        };
+        worked.iter().map(of).collect::<Vec<_>>().join(", ")
+    });
+    assert_eq!(
+        lengths.collect::<Vec<_>>(),
+        [
+            "front 1120, back 1120",
+            "front 80, back 80",
+            "front 80, back 80",
+            "front 1200, back 1200"
+        ]
+    );
+}
+
+/// A pad without allowance has the shape of the seam around its cover.
+#[test]
+fn what_is_easier_to_measure_is_not_printed() {
+    let design = design(
+        r#"
+def arched(name, reach):
+    return panel(name, fabric = canvas,
+        points = {"a": (0 * cm, 0 * cm), "b": (60 * cm, 0 * cm), "c": (60 * cm, 10 * cm), "d": (0 * cm, 10 * cm)},
+        edges = {"bottom": line("a", "b"), "right": line("b", "c"), "arch": curve("c", (40 * cm, 10 * cm + reach), (20 * cm, 10 * cm + reach), "d"), "left": line("d", "a")})
+cover, pad, other = [piece(n, arched(n, reach)) for n, reach in [("cover", 6 * cm), ("pad", 6 * cm), ("other", 5 * cm)]]
+large, small = piece("large", rectangle("large", 60 * cm, 30 * cm)), piece("small", rectangle("small", 20 * cm, 10 * cm))
+plain(edges(cover))
+for p in [pad, other, large, small]:
+    finish(edges(p), "raw")
+"#,
+    );
+    let all = patterns(&design);
+    let how = |piece: &str| pattern(&all, piece).instead.as_deref();
+    assert_eq!(how("large"), Some("measured on the fabric"));
+    assert_eq!(how("pad"), Some("cut by the dashed line of cover"));
+    assert_eq!([how("cover"), how("other"), how("small")], [None; 3]);
 }
 
 /// Straps with one strip are made in different ways when their ends differ.

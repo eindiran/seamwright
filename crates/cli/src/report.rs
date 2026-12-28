@@ -1,5 +1,6 @@
 //! What a check found, as text or as JSON.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Display};
 
 use seamwright_core::{Design, Diagnostic, Requirement, Severity, Unknown, cut_list, instructions};
@@ -129,17 +130,21 @@ fn in_sizes(sizes: &[String]) -> String {
     }
 }
 
+fn kind(found: &Diagnostic) -> String {
+    let severity = match found.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
+    };
+    format!("{severity}[{}]", found.code)
+}
+
 struct Finding<'a>(&'a Diagnostic, &'a str);
 
 impl Display for Finding<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let Self(found, sizes) = self;
-        let severity = match found.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Note => "note",
-        };
-        write!(f, "{severity}[{}]", found.code)?;
+        write!(f, "{}", kind(found))?;
         if let Some(at) = &found.source {
             write!(f, " {}:{}:{}", at.file, at.line, at.column)?;
         }
@@ -162,6 +167,8 @@ fn is_same(one: &Diagnostic, other: &Diagnostic) -> bool {
 /// The findings first, then for a design without errors what to cut and how to sew it, and a verdict.
 impl Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        /// Of one kind. One slip in a loop is found at every piece.
+        const MOST: usize = 10;
         // Each finding, with the sizes that have it.
         let mut told: Vec<(&Diagnostic, Vec<String>)> = Vec::new();
         for design in &self.designs {
@@ -183,8 +190,16 @@ impl Display for Report {
                 }
             }
         }
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for (found, sizes) in &told {
-            writeln!(f, "{}", Finding(found, &in_sizes(sizes)))?;
+            let count = counts.entry(kind(found)).or_default();
+            *count += 1;
+            if *count <= MOST {
+                writeln!(f, "{}", Finding(found, &in_sizes(sizes)))?;
+            }
+        }
+        for (kind, count) in counts.iter().filter(|(_, count)| **count > MOST) {
+            writeln!(f, "{kind}: and {} more like these", count - MOST)?;
         }
         if let Some(design) = self.designs.first().filter(|_| self.ok) {
             design.write_list(f, "Assumed", &design.assumptions)?;

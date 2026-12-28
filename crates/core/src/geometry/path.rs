@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use kurbo::Point;
+
 use crate::geometry::outline::EdgeShape;
 use crate::{Design, EdgeName, EdgeRun, Seam};
 
@@ -88,6 +90,26 @@ impl<'a> Path<'a> {
 pub(crate) fn paths<'a>(design: &Design, seam: &'a Seam) -> Vec<Path<'a>> {
     (0..seam.layers.len())
         .map(|layer| Path::new(design, seam, layer))
+        .collect()
+}
+
+/// The lines on each piece along a part of a seam, between two fractions of its length.
+pub(crate) fn lines_between<'a>(
+    design: &Design,
+    seam: &'a Seam,
+    (from, to): (f64, f64),
+) -> Vec<(&'a str, Vec<Point>)> {
+    let paths = paths(design, seam);
+    let line = |leg: &Leg<'a>| {
+        let (a, b) = (from.max(leg.begin), to.min(leg.end));
+        let (first, last) = (leg.on_edge(a), leg.on_edge(b));
+        let line = || leg.shape.between(first.min(last), first.max(last));
+        (a < b).then(|| (leg.run.piece.as_str(), line()))
+    };
+    paths
+        .iter()
+        .flat_map(|p| &p.legs)
+        .filter_map(line)
         .collect()
 }
 

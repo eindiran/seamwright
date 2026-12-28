@@ -254,6 +254,8 @@ pub(crate) struct Side {
 pub(crate) fn offset(sides: &[Side]) -> Vec<Point> {
     /// Longest corner, as a multiple of the wider allowance.
     const MITER_LIMIT: f64 = 4.0;
+    /// How far the allowances at an inner corner may cross, as a multiple of the wider one.
+    const CROSSING_LIMIT: f64 = 12.0;
     /// The sine of a turn between two sides of a flattened curve is less than this.
     const SMOOTH_TURN: f64 = 0.05;
     // Sides without length have no direction to move in.
@@ -299,7 +301,7 @@ pub(crate) fn offset(sides: &[Side]) -> Vec<Point> {
             if is_inward || (is_outward && corner.distance(tip) <= MITER_LIMIT * w0.max(w1) + 1e-9)
             {
                 if is_inward && cross.abs() > SMOOTH_TURN {
-                    inner_corners.push((tip, MITER_LIMIT * w0.max(w1)));
+                    inner_corners.push((tip, CROSSING_LIMIT * w0.max(w1)));
                 }
                 out.push(tip);
                 continue;

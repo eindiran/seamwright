@@ -557,23 +557,16 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             "",
         ),
         (
-            "opening a zip while the work lies flat",
-            example("pencil_case"),
-            7,
-            Natural,
-            "",
-        ),
-        (
             "the side of a canvas case, over the end of its zip",
             example("pencil_case"),
-            8,
+            7,
             Difficult,
             "the folded end of \"closure\"",
         ),
         (
             "the side of the lining, beside the zip",
             example("pencil_case"),
-            9,
+            8,
             Natural,
             "",
         ),
@@ -617,6 +610,20 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             4,
             Natural,
             "",
+        ),
+        (
+            "an opening in the middle of one side",
+            mat("30 * pct, 45 * pct"),
+            3,
+            Natural,
+            "",
+        ),
+        (
+            "an opening from one side into the next",
+            mat("20 * pct, 35 * pct"),
+            3,
+            Difficult,
+            "goes around a corner",
         ),
         (
             "a strap that is folded in four",
@@ -970,6 +977,17 @@ straps = [strap("s" + str(i), fabric = canvas, width = 4 * mm, length = 20 * cm,
 seam("top", a.top, b.top, allowance = 1 * cm, caught = [(s.start, x * cm) for s, x in zip(straps, {places})])
 raw([a.bottom, a.left, a.right, b.bottom, b.left, b.right])
 steps([sew("top")])
+"#
+    )
+}
+
+/// Two squares, whose corners are at each quarter of the seam.
+fn mat(opening: &str) -> String {
+    format!(
+        r#"{START}
+front, back = [piece(n, rectangle(n, canvas, 40 * cm, 40 * cm)) for n in ["front", "back"]]
+seam("around", edges(front), edges(back, backward = True), allowance = 1 * cm, opening = ({opening}))
+steps([sew("around"), turn(through = "around"), close("around")])
 "#
     )
 }

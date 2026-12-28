@@ -1,6 +1,6 @@
 //! The places of the pieces that seams bring together.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::Point;
 
@@ -92,29 +92,31 @@ pub(crate) fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> V
 
 /// Groups of names that belong together.
 #[derive(Default)]
-pub(crate) struct Groups(Vec<BTreeSet<String>>);
+pub(crate) struct Groups {
+    /// The place of each name's group.
+    of: BTreeMap<String, usize>,
+    /// One that was joined to another is empty.
+    groups: Vec<BTreeSet<String>>,
+}
 
 impl Groups {
     pub fn join(&mut self, names: impl IntoIterator<Item = String>) {
         let mut joined: BTreeSet<String> = names.into_iter().collect();
-        self.0.retain(|group| {
-            let is_apart = group.is_disjoint(&joined);
-            if !is_apart {
-                joined.extend(group.iter().cloned());
-            }
-            is_apart
-        });
-        self.0.push(joined);
+        let known = joined.iter().filter_map(|name| self.of.get(name));
+        for at in known.copied().collect::<BTreeSet<usize>>() {
+            joined.append(&mut self.groups[at]);
+        }
+        let place = |name: &String| (name.clone(), self.groups.len());
+        self.of.extend(joined.iter().map(place));
+        self.groups.push(joined);
     }
 
     pub fn groups(&self) -> &[BTreeSet<String>] {
-        &self.0
+        &self.groups
     }
 
     pub fn has_both(&self, a: &str, b: &str) -> bool {
-        self.0
-            .iter()
-            .any(|group| group.contains(a) && group.contains(b))
+        self.of.get(a).is_some_and(|at| self.of.get(b) == Some(at))
     }
 }
 

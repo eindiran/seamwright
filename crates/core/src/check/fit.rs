@@ -177,7 +177,14 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
     let pairs: Vec<_> = met.iter().collect();
     for (i, ((strip, first), here)) in pairs.iter().enumerate() {
         for ((other_strip, second), there) in &pairs[i + 1..] {
-            if strip != other_strip || !is_same_shape(design, first, second) {
+            // In one layer they follow each other, as the squares of a patchwork do.
+            let is_one_layer = || {
+                let seams = here.iter().map(|m| &design.seams[&m.seam]);
+                let mut layers = seams.flat_map(|s| &s.layers);
+                let has = |layer: &Layer, piece: &str| layer.runs.iter().any(|r| r.piece == piece);
+                layers.any(|l| has(l, first) && has(l, second))
+            };
+            if strip != other_strip || is_one_layer() || !is_same_shape(design, first, second) {
                 continue;
             }
             let Some((along, other_way)) =

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
-use seamwright_core::{Design, Diagnostic, Severity, check, parts};
+use seamwright_core::{Design, Diagnostic, Severity, check, parts, patterns};
 use seamwright_lang::{Run, compile};
 
 use crate::booklet::booklet;
@@ -99,7 +99,7 @@ impl Project {
             !design.pieces.is_empty(),
             "the design has no pieces to draw"
         );
-        let sheet = Sheet::new(design, Paper::A4, true);
+        let sheet = Sheet::new(design, &patterns(design), Paper::A4, true);
         if is_svg {
             Ok(sheet.canvas.svg().into_bytes())
         } else {
@@ -107,8 +107,8 @@ impl Project {
         }
     }
 
-    /// Writes a PDF for each size, and beside it a folder with a DXF for each part.
-    pub fn export(&self, folder: &Path, paper: Paper) -> anyhow::Result<Vec<PathBuf>> {
+    /// Writes a PDF for each size, and beside it a folder with a DXF for each part. Returns what was written.
+    pub fn export(&self, folder: &Path, paper: Paper) -> anyhow::Result<Vec<String>> {
         ensure!(
             self.is_ok(),
             "nothing was written, because the design has errors"
@@ -119,7 +119,9 @@ impl Project {
                 continue;
             };
             let pdf = folder.join(format!("{}.pdf", version.file));
-            files.push(write(pdf, &booklet(design, &title(design), paper)?)?);
+            let (count, contents) = booklet(design, &title(design), paper)?;
+            let pdf = write(pdf, &contents)?;
+            files.push(format!("wrote {}\n  {count} pages", pdf.display()));
             let own = folder.join(format!("{}-dxf", version.file));
             forget_parts(&own)?;
             let mut taken = BTreeSet::new();
@@ -127,7 +129,8 @@ impl Project {
                 let name = stem(&format!("{} {}", part.name, part.material));
                 let name = free(&name, &mut taken);
                 let file = own.join(format!("{name}-cut-{}.dxf", part.pieces.len()));
-                files.push(write(file, dxf(&part.outline).as_bytes())?);
+                let file = write(file, dxf(&part.outline).as_bytes())?;
+                files.push(format!("wrote {}", file.display()));
             }
         }
         Ok(files)

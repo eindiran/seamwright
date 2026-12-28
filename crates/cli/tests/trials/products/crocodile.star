@@ -1,7 +1,7 @@
 # A stuffed crocodile with an open mouth, a belly gusset, four legs, and spikes along the back.
 # expect: ok
 # expect: says "3 of 3 requirements met"
-# expect: says "leg_back: 4 of green cotton fleece, 73 x 71 mm, leg_back_left_inner and leg_back_right_outer with the pattern turned over"
+# expect: says "leg_back: 4 of green cotton fleece, 73 x 71 mm, for leg_back_left_outer, leg_back_right_inner, leg_back_left_inner, leg_back_right_outer; leg_back_left_inner and leg_back_right_outer with the pattern turned over"
 # expect: says "Turn the work right side out through leg_front_left_outer.top"
 
 load("@blocks/shapes.star", "circle")
