@@ -2,8 +2,10 @@
 
 <img src="assets/logo.svg" alt="Two pieces of cloth sewn together, with a smiling face" width="96" align="right">
 
-Parametric CAD for sewing, designed for agents. Write short programs in the seamwright DSL: seamwright
+Parametric CAD for sewing, designed for agents. Write short programs in [Starlark](https://starlark-lang.org/)-based DSL: seamwright
 compiles and checks them, and outputs patterns to print and `.dxf` files to cut.
+
+## Example
 
 ```python
 load("@blocks/shapes.star", "rectangle")
