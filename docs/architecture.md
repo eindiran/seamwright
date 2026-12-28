@@ -136,8 +136,8 @@ sees it, so checks and the solver have no rules of their own for either.
 - `spread.rs` follows the cloth away from a stitch, over the seams, to the edge of the work. What does not
   fit between the needle and the pillar makes a roll, whose size is compared with the opening
 - `hem.rs` rates hems on curves and in corners
-- The expected ratings of known steps are a table in `crates/lang/tests/handling.rs`. A wrong rating from
-  practice is added there first
+- The expected ratings of known steps are a table in `crates/lang/tests/handling.rs`. Whole designs in
+  `crates/cli/tests/trials` say what a check has to find. A wrong answer from practice is added there first
 
 ## Film
 

@@ -1,22 +1,11 @@
 //! Pictures of the steps. The tests that draw need Blender, and pass without a look when it is not
 //! installed.
 
+#[path = "common/blender.rs"]
+mod blender;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-const BLENDER: &str = "/Applications/Blender.app/Contents/MacOS/Blender";
-
-fn blender() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let on_path = std::env::split_paths(&path).map(|d| d.join("blender"));
-    let found = on_path
-        .chain([PathBuf::from(BLENDER)])
-        .find(|p| p.is_file());
-    if found.is_none() {
-        eprintln!("skipped, because Blender is not installed");
-    }
-    found
-}
 
 fn film(example: &str, more: &[&str], output: &Path) -> Output {
     film_of(&format!("examples/{example}.star"), more, output)
@@ -37,7 +26,7 @@ fn film_of(design: &str, more: &[&str], output: &Path) -> Output {
 /// dinosaur is stuffed, and has limbs and spikes in its seams.
 #[test]
 fn every_step_has_a_picture_that_is_not_in_doubt() {
-    if blender().is_none() {
+    if blender::find().is_none() {
         return;
     }
     let one = |(example, steps): (&'static str, usize)| {
@@ -78,7 +67,7 @@ fn every_step_has_a_picture_that_is_not_in_doubt() {
 /// seen in the end.
 #[test]
 fn bags_bears_and_mats_are_whole_in_the_end() {
-    if blender().is_none() {
+    if blender::find().is_none() {
         return;
     }
     for name in ["round_bag", "bear", "place_mat"] {
@@ -95,7 +84,7 @@ fn bags_bears_and_mats_are_whole_in_the_end() {
 
 #[test]
 fn the_scripts_place_pieces_as_they_should() {
-    let Some(blender) = blender() else {
+    let Some(blender) = blender::find() else {
         return;
     };
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("blender/test_poses.py");

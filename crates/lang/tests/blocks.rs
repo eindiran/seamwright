@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use seamwright_kernel::{CutPattern, check, cut_patterns, layer_lengths};
+use seamwright_kernel::{CutPattern, check, cut_parts, cut_patterns, layer_lengths};
 use seamwright_lang::{evaluate, evaluate_fully, library};
 use seamwright_model::{Code, Design, Diagnostic};
 
@@ -528,4 +528,52 @@ fn findings_in_blocks_point_at_the_line_that_made_them() {
         "{:?}",
         files.collect::<Vec<_>>()
     );
+}
+
+/// Its only piece, the panel that is cut in one shape, or the pieces that happen to have one shape.
+#[test]
+fn a_part_is_named_after_what_it_holds() {
+    let named = |pieces: &str| {
+        let source = format!(
+            r#"
+load("@blocks/shapes.star", "rectangle")
+felt = material("felt", construction = "nonwoven", origin = given_by("test"))
+def raw(*pieces):
+    for p in pieces:
+        finish([p.bottom, p.right, p.top, p.left], "raw", allowance = 0 * mm)
+def slanted(name):
+    return panel(name, fabric = felt, points = {{"a": (0 * cm, 0 * cm), "b": (9 * cm, 0 * cm), "c": (7 * cm, 5 * cm), "d": (0 * cm, 5 * cm)}},
+        edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}})
+square, tile, wing = rectangle("square", felt, 4 * cm, 4 * cm), rectangle("tile", felt, 4 * cm, 4 * cm), slanted("wing")
+raw({pieces})
+"#
+        );
+        let parts = cut_parts(&design(&source));
+        let names: Vec<String> = parts.into_iter().map(|p| p.name).collect();
+        names.join(", ")
+    };
+    for (pieces, names) in [
+        ("piece(\"one\", square)", "one"),
+        ("piece(\"one\", square), piece(\"two\", square)", "square"),
+        ("piece(\"one\", square), piece(\"two\", tile)", "one two"),
+        (
+            "piece(\"a\", square), piece(\"b\", tile), piece(\"c\", tile), piece(\"d\", tile)",
+            "a and 3 more",
+        ),
+        (
+            "piece(\"left\", wing), piece(\"right\", wing, mirrored = True)",
+            "left, right",
+        ),
+        (
+            "piece(\"a\", wing), piece(\"b\", wing), piece(\"c\", wing, mirrored = True), piece(\"d\", wing, mirrored = True)",
+            "wing, wing turned over",
+        ),
+        // One shape of a panel that is cut in two shapes: the second one has an allowance.
+        (
+            "piece(\"a\", square), piece(\"b\", square))\nother = piece(\"c\", square)\nfinish([other.bottom, other.right, other.top, other.left], \"raw\", allowance = 5 * mm",
+            "a b, c",
+        ),
+    ] {
+        assert_eq!(named(pieces), names, "{pieces}");
+    }
 }
