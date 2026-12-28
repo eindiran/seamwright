@@ -924,6 +924,8 @@ fn name_twins(out: &mut [CutPattern]) {
 /// A shape to cut out of one layer of fabric that lies with its right side up and its grain along +y.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CutPart {
+    /// Its only piece, or the panel when that is cut in no other shape, turned over or not. Otherwise its
+    /// pieces.
     pub name: String,
     pub material: String,
     /// All pieces that have this shape, of one product.
@@ -939,6 +941,7 @@ pub struct CutPart {
 #[must_use]
 pub fn cut_parts(design: &Design) -> Vec<CutPart> {
     let mut out: Vec<CutPart> = Vec::new();
+    let mut is_over: Vec<bool> = Vec::new();
     for pattern in whole_patterns(design) {
         let (low, high) = bounds(&pattern.cut_line);
         let as_drawn = pattern.cut_line.iter();
@@ -967,13 +970,9 @@ pub fn cut_parts(design: &Design) -> Vec<CutPart> {
                 known.count += count;
                 continue;
             }
-            let is_other_half = is_turned && pieces.len() < pattern.pieces.len();
+            is_over.push(is_turned);
             out.push(CutPart {
-                name: if is_other_half {
-                    format!("{} turned over", pattern.title)
-                } else {
-                    pattern.title.clone()
-                },
+                name: String::new(),
                 material: pattern.material.clone(),
                 pieces,
                 count,
@@ -981,7 +980,46 @@ pub fn cut_parts(design: &Design) -> Vec<CutPart> {
             });
         }
     }
+    let names: Vec<String> = (0..out.len())
+        .map(|part| part_name(design, &out, &is_over, part))
+        .collect();
+    for (part, name) in out.iter_mut().zip(names) {
+        part.name = name;
+    }
     out
+}
+
+/// What a part is called among all parts. `is_over` says which of them are drawn turned over.
+fn part_name(design: &Design, parts: &[CutPart], is_over: &[bool], part: usize) -> String {
+    /// A name with more pieces than this is too long for a file.
+    const MOST: usize = 3;
+    let pieces = &parts[part].pieces;
+    let panel = |piece: &String| design.pieces[piece].panel.as_str();
+    let own = panel(&pieces[0]);
+    let has_only_own = |i: usize| parts[i].pieces.iter().all(|p| panel(p) == own);
+    let has_own = |i: &usize| *i != part && parts[*i].pieces.iter().any(|p| panel(p) == own);
+    let others: Vec<usize> = (0..parts.len()).filter(has_own).collect();
+    let is_one_shape = pieces.len() > 1
+        && has_only_own(part)
+        && match others[..] {
+            [] => true,
+            [other] => {
+                let turned = outline_like(&parts[part].outline, &parts[other].outline);
+                has_only_own(other) && is_over[part] != is_over[other] && turned == Some(true)
+            }
+            _ => false,
+        };
+    if !is_one_shape {
+        return match &pieces[..] {
+            [first, rest @ ..] if rest.len() >= MOST => format!("{first} and {} more", rest.len()),
+            few => few.join(" "),
+        };
+    }
+    if is_over[part] && !others.is_empty() {
+        format!("{own} turned over")
+    } else {
+        own.to_owned()
+    }
 }
 
 /// Whether a closed line is another one, wherever the two are drawn. `Some(true)` when it is that only

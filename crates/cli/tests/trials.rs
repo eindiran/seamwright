@@ -194,16 +194,34 @@ fn a_pair_of_mitts_has_one_printed_outline() {
         assert!(!words.contains(same), "{same}: {words}");
     }
 
-    // A cutting service needs a file for each fabric and each way up.
+    // A cutting service needs a file for each fabric and each way up, named after what is in it.
     let list = folder.path().join("mitts-parts/parts.csv");
     let list = std::fs::read_to_string(list).expect("the list");
-    let counts = |fabric: &str| -> Vec<u32> {
-        let rows = list.lines().map(|row| row.split(',').collect::<Vec<_>>());
-        let of_fabric = rows.filter(|row| row[2].trim_matches('"') == fabric);
-        let hands = of_fabric.filter(|row| row[6].contains("back") || row[6].contains("palm"));
-        let count = |row: Vec<&str>| row[3].parse().expect("a number");
-        hands.map(count).collect()
+    let row = |line: &str| -> [String; 2] {
+        let fields: Vec<&str> = line.split(',').map(|f| f.trim_matches('"')).collect();
+        [fields[0], fields[6]].map(str::to_owned)
     };
-    let fabrics = ["canvas", "cotton", "cotton_batting"].map(counts);
-    assert_eq!(fabrics, [[2, 2], [2, 2], [4, 4]], "{list}");
+    let rows: Vec<[String; 2]> = list.lines().skip(1).map(row).collect();
+    let pads = "left_pad_back_1 left_pad_back_2 right_pad_palm_1 right_pad_palm_2";
+    let turned = "right_pad_back_1 right_pad_back_2 left_pad_palm_1 left_pad_palm_2";
+    for (file, pieces) in [
+        ("mitt-canvas-cut-2", "left_back right_palm"),
+        ("mitt-turned-over-canvas-cut-2", "right_back left_palm"),
+        ("grip-canvas-cut-2", "left_grip right_grip"),
+        (
+            "mitt-lining-cotton-cut-2",
+            "right_lining_back left_lining_palm",
+        ),
+        (
+            "mitt-lining-turned-over-cotton-cut-2",
+            "left_lining_back right_lining_palm",
+        ),
+        ("left-loop-right-loop-canvas-cut-2", "left_loop right_loop"),
+        ("mitt-batting-cotton-batting-cut-4", pads),
+        ("mitt-batting-turned-over-cotton-batting-cut-4", turned),
+    ] {
+        let wanted = [format!("mitts-{file}.dxf"), pieces.to_owned()];
+        assert!(rows.contains(&wanted), "{wanted:?}: {list}");
+    }
+    assert_eq!(rows.len(), 8, "{list}");
 }

@@ -1304,11 +1304,11 @@ fn a_cutting_service_gets_one_whole_outline_in_each_file() {
         widths.insert(fields[0].to_owned(), (reach(10), fields[3].to_owned()));
     }
     let (front, count) = &widths["skirt-38-front-twill-cut-1.dxf"];
-    let (back, _) = &widths["skirt-38-back-twill-cut-1.dxf"];
+    let (back, _) = &widths["skirt-38-back-right-twill-cut-1.dxf"];
     assert!(*front > 1.8 * back, "{front} and {back}");
     assert_eq!(count, "1");
     assert!(
-        widths.contains_key("skirt-38-back-turned-over-twill-cut-1.dxf"),
+        widths.contains_key("skirt-38-back-left-twill-cut-1.dxf"),
         "{list}"
     );
     assert!(!said.contains("washed"), "{said}");
