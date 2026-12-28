@@ -457,7 +457,8 @@ class Play:
     def sides_seen(self) -> dict[int, tuple[float, float]]:
         """
         How much of the right side and of the wrong side of each part is seen from around the work,
-        or from above when it lies on the table.
+        or from above when it lies on the table. The inside of open work, which is seen through its
+        opening, does not count.
         """
         work = self.work
         parts = [i for i in self.shown if i not in self.fillings()]
@@ -475,9 +476,16 @@ class Play:
         for way in ways if self.stand > 0.5 else [np.array([0.0, 0.0, 1.0])]:
             facing = cross[some] @ way
             for face, much in zip(some.tolist(), facing.tolist(), strict=True):
-                start = Vector(middle[face] + 1e-3 * size * way)
-                if cloth.ray_cast(start, Vector(way))[0] is None:
-                    seen[int(owner[face])][0 if much > 0 else 1] += abs(much)
+                away = 1e-3 * size * way
+                if cloth.ray_cast(Vector(middle[face] + away), Vector(way))[0] is not None:
+                    continue
+                if much < 0 and self.stand > 0.5:
+                    # Across from the inside of open work lies its other wall.
+                    out = -cross[face] / max(float(np.linalg.norm(cross[face])), 1e-12)
+                    start = Vector(middle[face] + 1e-3 * size * out)
+                    if cloth.ray_cast(start, Vector(out))[0] is not None:
+                        continue
+                seen[int(owner[face])][0 if much > 0 else 1] += abs(much)
         return {part: (float(sides[0]), float(sides[1])) for part, sides in seen.items()}
 
     def doubt(self) -> str | None:

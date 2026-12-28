@@ -342,6 +342,27 @@ def test_an_open_seam_and_cloth_that_goes_through_cloth_are_told() -> None:
     assert said is not None and "goes through" in said
 
 
+def test_the_inside_of_an_open_tube_is_no_wrong_side() -> None:
+    """
+    It is seen through the opening. A tube that is inside out shows its wrong side.
+    """
+    corners = [(0.0, 0.0), (120.0, 0.0), (120.0, 40.0), (0.0, 40.0)]
+    scene = {"seams": {}, "trims": {}, "bows": {}, "on_top": [], "steps": []}
+    work = Work({"step_mm": 4.0, "pieces": [_ring(corners, "tube")], **scene})
+    played = Steps(work)
+    played.shown, played.stand = [0], 1.0
+    angle, height = 2 * math.pi * work.rest[:, 0] / (120.0 * MM), work.rest[:, 1]
+    radius = 120.0 * MM / (2 * math.pi)
+    shares = []
+    for way in (1, -1):
+        x, z = radius * np.sin(way * angle), radius * np.cos(angle)
+        work.at = np.column_stack([x, height, z])
+        right, wrong = played.sides_seen()[0]
+        shares.append(wrong / (right + wrong))
+    assert min(shares) < 0.02
+    assert max(shares) > 0.7
+
+
 ARCH_PLACES = 11
 
 
