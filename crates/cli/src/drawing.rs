@@ -412,7 +412,10 @@ impl Sketch<'_> {
             }
         }
         places.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let is_free = |(_, center): &&(f64, Point)| self.room.has_room(*center, size, angle);
+        let is_free = |(_, center): &&(f64, Point)| {
+            self.room.has_room(*center, size, angle)
+                && (!can_be_left_out || self.room.is_uncrossed(*center, size, angle))
+        };
         let hides_no_text =
             |(_, center): &&(f64, Point)| self.room.covers_no_box(*center, size, angle);
         let center = match places.iter().find(is_free) {
@@ -687,12 +690,17 @@ impl Sketch<'_> {
             return;
         }
         for opening in &pattern.openings {
-            let text = if opening.names.len() == pattern.pieces.len() {
-                "leave open".to_owned()
+            let of = if opening.names.len() == pattern.pieces.len() {
+                String::new()
             } else {
-                format!("leave open on {}", opening.names.join(", "))
+                format!(" on {}", opening.names.join(", "))
             };
-            self.beside(opening.at, opening.inward, Role::Note, &text);
+            let (at, inward) = (opening.at, opening.inward);
+            // In a narrow tip, a shorter text says enough. The instructions name the piece.
+            let mut texts = [format!("leave open{of}"), "leave open".to_owned()].into_iter();
+            if !texts.any(|text| self.beside_if(at, inward, Role::Note, &text, true)) {
+                self.beside(at, inward, Role::Note, "open");
+            }
         }
     }
 

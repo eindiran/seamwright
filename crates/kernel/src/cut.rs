@@ -572,7 +572,13 @@ fn edge_names_on(design: &Design, piece: &str, panel: &Panel) -> Vec<EdgePlace> 
         let mut covers = covers.map(|(_, _, cover)| cover);
         covers.any(|c| !matches!(c, Cover::Finish(Finish::Raw { .. })))
     };
+    // Darts and pleats have a letter, and lines that show them.
+    let is_leg = |name: &str| {
+        let mut darts = panel.darts.values();
+        darts.any(|dart| dart.legs.iter().any(|leg| leg == name))
+    };
     let used = panel.outline.iter().filter(is_worked);
+    let used = used.filter(|name| !is_leg(name));
     let named = used.filter_map(|name| {
         let shape = EdgeShape::new(panel, panel.edges.get(name)?)?;
         let (at, direction) = shape.at(SHARE);
