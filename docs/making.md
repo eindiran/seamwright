@@ -52,6 +52,24 @@ a picture of each step, `finished.png`, and `steps.mp4`, and for work that stand
 - The picture of a turning step shows the work on its way
 - What only a `manual()` says is not acted out
 
+## Cut by a service, or drawn on in another program
+
+`seamwright export design.star -o out --dxf parts` writes a DXF for each shape to cut, and `parts.csv` with
+the fabric, the count, and the size of each. `--sizes M` takes one size.
+
+- A file has one closed outline and nothing else, in millimeters at true size, with the allowance. No piece
+  is halved on a fold, and what is cut turned over has a file of its own. Notches are left out
+- The fabric lies with its right side up and its grain along +y. Tell the service
+- Shapes are for washed fabric. A warning names each fabric that shrinks
+
+`--dxf garment` writes one file for a garment CAD program, with all sizes. Each piece is a block, and its
+lines are on numbered layers: 1 cut line, 4 notches, 7 grain, 8 marks, 14 sewing line, 15 names. The layers
+follow ASTM D6673, and the file was not checked against that standard or in such a program. It has no
+grading rules, so another program cannot make more sizes from it.
+
+Both are DXF release 12. Its polylines are read by [Inkscape](https://inkscape.org) and
+[FreeCAD](https://www.freecad.org), and not by [OpenSCAD](https://openscad.org).
+
 ## Not rated
 
 - Steps by hand, such as `close()`, sewing a limb or a bow onto a stuffed toy, and what `manual()` says

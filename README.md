@@ -12,10 +12,10 @@ cargo run -- check examples/pouch.star
 
 `seamwright guide` prints how to write a design, and `seamwright examples` lists the ones below.
 `render` draws it as a PNG, and `export` writes an SVG, a PDF that prints at true size on A4 or letter
-paper, and the outlines as JSON. Every command that reads a design takes `--json`. `--style` takes a
-look, `studio`, `mono`, or `blueprint`, or a file with your own colors, fonts, and boxes.
-`seamwright style` prints every setting. `shop` adds up the fabric for several designs. `film` shows the
-steps in motion, and needs [Blender](https://www.blender.org).
+paper, the outlines as JSON, and with `--dxf parts` a DXF for each part. Every command that reads a
+design takes `--json`. `--style` takes a look, `studio`, `mono`, or `blueprint`, or a file with your own
+colors, fonts, and boxes. `seamwright style` prints every setting. `shop` adds up the fabric for several
+designs. `film` shows the steps in motion, and needs [Blender](https://www.blender.org).
 
 | Example | Shows |
 | --- | --- |

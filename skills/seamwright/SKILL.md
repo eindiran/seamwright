@@ -62,5 +62,7 @@ Write the patterns with `export_design`, and give the user:
 - The fabric and the things to buy. For several products, such as the covers of one bed, take them from
   `shop_for_designs`, whose pieces share the fabric
 - The steps that are difficult, with the reason
+- For a cutting service, `dxf = "parts"`: a file for each shape, and `parts.csv` with how many of each. Pass
+  on the warning about fabric that shrinks
 - That nobody has sewn it yet. Suggest a trial in cheap fabric for clothes and for anything that has to
   fit

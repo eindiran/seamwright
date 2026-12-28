@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Point, Vec2};
-use seamwright_model::{Design, Finish, Operation, Panel, Seam};
+use seamwright_model::{Design, Finish, Operation, Panel, Piece, Seam};
 
 use crate::halve::halved;
 use crate::mouth::{Mouth, PleatLines, other_end, pleats};
@@ -646,6 +646,82 @@ fn dart_hems(design: &Design, piece: &str, panel: &Panel) -> Vec<Vec<Point>> {
         .collect()
 }
 
+/// A single piece as a pattern of its own, unfolded.
+fn whole_piece(
+    design: &Design,
+    letters: &BTreeMap<String, String>,
+    name: &str,
+    piece: &Piece,
+    panel: &Panel,
+) -> CutPattern {
+    CutPattern {
+        title: String::new(),
+        same_as: None,
+        outline_of: None,
+        panel: piece.panel.clone(),
+        material: panel.material.clone(),
+        pieces: vec![name.to_owned()],
+        make: design.make,
+        mirrored: Vec::from_iter(piece.mirrored.then(|| name.to_owned())),
+        cut_line: cut_line(design, name, panel),
+        sewing_line: sewing_line(panel),
+        notches: notches(design, name, letters)
+            .into_iter()
+            .map(|n| n.1)
+            .collect(),
+        own_notches: Vec::new(),
+        dots: dots(design, name),
+        labels: labels(design, letters, name, panel),
+        openings: openings(design, name),
+        edges: if design.is_strap(name) {
+            Vec::new()
+        } else {
+            edge_names_on(design, name, panel)
+        },
+        marks: marks(panel)
+            .into_iter()
+            .chain(patches(design, name))
+            .collect(),
+        darts: darts(panel),
+        dart_hems: dart_hems(design, name, panel),
+        pleats: pleats(panel),
+        caught: straps_on(design, name),
+        is_strip: design.is_strap(name) && panel.outline.len() == 4,
+        fold: None,
+        is_uneven: panel.fold_x_mm.is_some(),
+    }
+}
+
+/// The patterns for a cutter or a CAD program, which fold no fabric: every one is the whole piece.
+/// Pieces share one when they have the same panel, cut line, and notches, turned over or not.
+#[must_use]
+pub fn whole_patterns(design: &Design) -> Vec<CutPattern> {
+    let letters = seam_letters(design);
+    let mut out: Vec<CutPattern> = Vec::new();
+    for (name, piece) in &design.pieces {
+        let Some(panel) = design.panels.get(&piece.panel) else {
+            continue;
+        };
+        let whole = whole_piece(design, &letters, name, piece, panel);
+        let is_same = |p: &&mut CutPattern| {
+            p.panel == whole.panel
+                && close(&p.cut_line, &whole.cut_line)
+                && close(&outer_ends(&p.notches), &outer_ends(&whole.notches))
+        };
+        if let Some(known) = out.iter_mut().find(is_same) {
+            known.pieces.extend(whole.pieces);
+            known.mirrored.extend(whole.mirrored);
+        } else {
+            out.push(whole);
+        }
+    }
+    let titles: Vec<String> = out.iter().map(|p| title(p, &out)).collect();
+    for (pattern, title) in out.iter_mut().zip(titles) {
+        pattern.title = title;
+    }
+    out
+}
+
 /// The shapes to print, one for each group of pieces that can share a pattern.
 /// The design must have no structure errors.
 #[must_use]
@@ -658,42 +734,7 @@ pub fn cut_patterns(design: &Design) -> Vec<CutPattern> {
         let Some(panel) = design.panels.get(&piece.panel) else {
             continue;
         };
-        let whole = CutPattern {
-            title: String::new(),
-            same_as: None,
-            outline_of: None,
-            panel: piece.panel.clone(),
-            material: panel.material.clone(),
-            pieces: vec![name.clone()],
-            make: design.make,
-            mirrored: Vec::from_iter(piece.mirrored.then(|| name.clone())),
-            cut_line: cut_line(design, name, panel),
-            sewing_line: sewing_line(panel),
-            notches: notches(design, name, &letters)
-                .into_iter()
-                .map(|n| n.1)
-                .collect(),
-            own_notches: Vec::new(),
-            dots: dots(design, name),
-            labels: labels(design, &letters, name, panel),
-            openings: openings(design, name),
-            edges: if design.is_strap(name) {
-                Vec::new()
-            } else {
-                edge_names_on(design, name, panel)
-            },
-            marks: marks(panel)
-                .into_iter()
-                .chain(patches(design, name))
-                .collect(),
-            darts: darts(panel),
-            dart_hems: dart_hems(design, name, panel),
-            pleats: pleats(panel),
-            caught: straps_on(design, name),
-            is_strip: design.is_strap(name) && panel.outline.len() == 4,
-            fold: None,
-            is_uneven: panel.fold_x_mm.is_some(),
-        };
+        let whole = whole_piece(design, &letters, name, piece, panel);
         let pattern = halved(&whole, panel).unwrap_or(whole);
         let is_trim = |p: &CutPattern| p.pieces.iter().all(|n| design.is_strap(n));
         let same = |p: &CutPattern| {
@@ -764,6 +805,69 @@ fn name_twins(out: &mut [CutPattern]) {
             .then(|| out[..i].iter().filter(is_drawn).find_map(like))
             .flatten();
     }
+}
+
+/// A shape to cut out of one layer of fabric that lies with its right side up and its grain along +y.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CutPart {
+    pub name: String,
+    pub material: String,
+    /// All pieces that have this shape, of one product.
+    pub pieces: Vec<String>,
+    /// For everything that is made.
+    pub count: usize,
+    /// Counterclockwise, with the allowance, and with its lower left corner at (0, 0).
+    pub outline: Vec<Point>,
+}
+
+/// What a cutting machine cuts: each shape once, with how often it is needed. A pattern that is turned
+/// over is a shape of its own, unless it looks the same then.
+#[must_use]
+pub fn cut_parts(design: &Design) -> Vec<CutPart> {
+    let mut out: Vec<CutPart> = Vec::new();
+    for pattern in whole_patterns(design) {
+        let (low, high) = bounds(&pattern.cut_line);
+        let as_drawn = pattern.cut_line.iter();
+        let as_drawn: Vec<Point> = as_drawn
+            .map(|p| Point::new(p.x - low.x, p.y - low.y))
+            .collect();
+        let over = pattern.cut_line.iter().rev();
+        let over: Vec<Point> = over
+            .map(|p| Point::new(high.x - p.x, p.y - low.y))
+            .collect();
+        let (turned, straight): (Vec<String>, Vec<String>) = pattern
+            .pieces
+            .iter()
+            .cloned()
+            .partition(|p| pattern.mirrored.contains(p));
+        for (pieces, outline, is_turned) in [(straight, as_drawn, false), (turned, over, true)] {
+            if pieces.is_empty() {
+                continue;
+            }
+            let is_same = |p: &&mut CutPart| {
+                p.material == pattern.material && outline_like(&p.outline, &outline) == Some(false)
+            };
+            let count = pieces.len() * design.make;
+            if let Some(known) = out.iter_mut().find(is_same) {
+                known.pieces.extend(pieces);
+                known.count += count;
+                continue;
+            }
+            let is_other_half = is_turned && pieces.len() < pattern.pieces.len();
+            out.push(CutPart {
+                name: if is_other_half {
+                    format!("{} turned over", pattern.title)
+                } else {
+                    pattern.title.clone()
+                },
+                material: pattern.material.clone(),
+                pieces,
+                count,
+                outline,
+            });
+        }
+    }
+    out
 }
 
 /// Whether a closed line is another one, wherever the two are drawn. `Some(true)` when it is that only

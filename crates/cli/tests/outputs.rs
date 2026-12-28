@@ -1225,3 +1225,164 @@ fn an_export_can_be_read_by_a_script() {
     }
     assert_eq!(svg.matches("<g ").count(), svg.matches("</g>").count());
 }
+
+/// The group codes and values of a DXF file.
+fn dxf(path: &Path) -> Vec<(u16, String)> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lines: Vec<&str> = text.split("\r\n").collect();
+    let pairs = lines.as_chunks::<2>().0.iter();
+    pairs
+        .map(|[code, value]| (code.trim().parse().expect("a code"), (*value).to_owned()))
+        .collect()
+}
+
+/// The entities of one kind on a layer, each with its pairs up to the next one.
+fn entities<'a>(pairs: &'a [(u16, String)], kind: &str, layer: &str) -> Vec<&'a [(u16, String)]> {
+    let starts: Vec<usize> = (0..pairs.len()).filter(|i| pairs[*i].0 == 0).collect();
+    let each = starts.windows(2).map(|w| &pairs[w[0]..w[1]]);
+    each.filter(|e| e[0].1 == kind && e.iter().any(|(code, value)| *code == 8 && value == layer))
+        .collect()
+}
+
+fn export_dxf(design: &str, kind: &str, more: &[&str]) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let to = dir.path().to_str().expect("a plain path");
+    let out = seamwright(&[&["export", design, "-o", to, "--dxf", kind], more].concat());
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{said}");
+    (dir, said)
+}
+
+/// A cutter cuts all that it finds in a file. The front of the skirt is drawn as a half on a fold, and the
+/// halves of the back are mirror images.
+#[test]
+fn a_cutting_service_gets_one_whole_outline_in_each_file() {
+    let (dir, said) = export_dxf("examples/skirt.star", "parts", &["--sizes", "38"]);
+    let folder = dir.path().join("skirt-38-parts");
+    let list = std::fs::read_to_string(folder.join("parts.csv")).expect("the list");
+    let rows: Vec<&str> = list.lines().skip(1).collect();
+    assert_eq!(rows.len(), 4, "{list}");
+    let mut widths = std::collections::BTreeMap::new();
+    for row in rows {
+        let fields: Vec<&str> = row.split(',').map(|f| f.trim_matches('"')).collect();
+        let pairs = dxf(&folder.join(fields[0]));
+        let version = pairs.iter().position(|(_, value)| value == "$ACADVER");
+        assert_eq!(pairs[version.expect("a version") + 1].1, "AC1009");
+        let drawn = |kind: &str| entities(&pairs, kind, "CUT");
+        let [outline] = drawn("POLYLINE")[..] else {
+            panic!("{}: one outline", fields[0]);
+        };
+        assert!(
+            outline.contains(&(70, "1".to_owned())),
+            "{}: closed",
+            fields[0]
+        );
+        for other in ["LINE", "POINT", "TEXT", "INSERT"] {
+            assert_eq!(drawn(other).len(), 0, "{}: {other}", fields[0]);
+        }
+        let reach = |code: u16| {
+            let corners = drawn("VERTEX");
+            let values = corners.iter().map(|corner| {
+                let value = corner.iter().find(|(c, _)| *c == code);
+                value.expect("a place").1.parse::<f64>().expect("a number")
+            });
+            values.fold(f64::NEG_INFINITY, f64::max)
+        };
+        for (code, field) in [(10, 4), (20, 5)] {
+            let size: f64 = fields[field].parse().expect("a size");
+            assert!((reach(code) - size).abs() < 0.06, "{}: {size}", fields[0]);
+        }
+        widths.insert(fields[0].to_owned(), (reach(10), fields[3].to_owned()));
+    }
+    let (front, count) = &widths["front-twill-cut-1.dxf"];
+    let (back, _) = &widths["back-twill-cut-1.dxf"];
+    assert!(*front > 1.8 * back, "{front} and {back}");
+    assert_eq!(count, "1");
+    assert!(
+        widths.contains_key("back-turned-over-twill-cut-1.dxf"),
+        "{list}"
+    );
+    assert!(!said.contains("washed"), "{said}");
+}
+
+/// What is cut before the fabric is washed shrinks. The parts of an earlier export go away.
+#[test]
+fn parts_say_that_their_fabric_shrinks() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("mat.star");
+    let to = dir.path().join("out");
+    let export = |make: usize| {
+        let source = format!(
+            r#"
+load("@blocks/shapes.star", "rectangle")
+design("mat", make = {make})
+linen = material("linen", construction = "woven", usable_width = 140 * cm, shrinkage = (5 * pct, 3 * pct), origin = given_by("test"))
+mat = piece("mat", rectangle("mat", linen, 40 * cm, 30 * cm))
+hem([mat.bottom, mat.right, mat.top, mat.left], depth = 1 * cm)
+steps([work([mat.bottom, mat.right, mat.top, mat.left])])
+"#
+        );
+        std::fs::write(&file, source).expect("a writable directory");
+        let paths = [&file, &to].map(|p| p.to_str().expect("a plain path"));
+        let out = seamwright(&["export", paths[0], "-o", paths[1], "--dxf", "parts"]);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        said
+    };
+    let said = export(1);
+    assert!(
+        said.contains("linen shrinks by 5 percent along and 3 percent across"),
+        "{said}"
+    );
+    export(3);
+    let parts = std::fs::read_dir(to.join("mat-parts")).expect("the parts");
+    let mut names: Vec<String> = parts
+        .map(|f| {
+            f.expect("a file")
+                .file_name()
+                .into_string()
+                .expect("a name")
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["mat-linen-cut-3.dxf", "parts.csv"]);
+}
+
+/// One block for each piece in each size, with its lines on their layers.
+#[test]
+fn a_garment_program_gets_all_sizes_in_layers() {
+    let (dir, _) = export_dxf("examples/skirt.star", "garment", &[]);
+    let pairs = dxf(&dir.path().join("skirt-garment.dxf"));
+    let count = |kind: &str, layer: &str| entities(&pairs, kind, layer).len();
+    let blocks = 3 * 6;
+    assert_eq!(count("BLOCK", "1"), blocks);
+    assert_eq!(count("INSERT", "1"), blocks);
+    assert_eq!(count("POLYLINE", "1"), blocks);
+    assert_eq!(count("POLYLINE", "14"), blocks);
+    assert_eq!(count("LINE", "7"), blocks);
+    let texts: Vec<&str> = entities(&pairs, "TEXT", "1")
+        .iter()
+        .filter_map(|e| e.iter().find(|(code, _)| *code == 1))
+        .map(|(_, text)| text.as_str())
+        .collect();
+    let times = |text: &str| texts.iter().filter(|t| **t == text).count();
+    assert_eq!(times("Piece Name: front"), 6);
+    assert_eq!(times("Size: 44"), 3);
+    assert_eq!(times("Quantity: 1,1"), 6, "the halves of the back");
+    assert_eq!(times("Style Name: skirt"), 1);
+    // The sizes of a piece are compared at one line.
+    let lines = entities(&pairs, "LINE", "5");
+    let mut kinds: Vec<_> = lines.iter().map(|line| &line[2..]).collect();
+    assert_eq!(kinds.len(), blocks);
+    kinds.sort();
+    kinds.dedup();
+    assert_eq!(kinds.len(), 3);
+    // A notch is a point with its depth and direction, only in the sample size, and a line in each.
+    let notches = entities(&pairs, "POINT", "4");
+    assert!(
+        notches
+            .iter()
+            .all(|n| n.iter().any(|(code, _)| *code == 50))
+    );
+    assert!(count("LINE", "8") > 5 * notches.len());
+}
