@@ -31,6 +31,8 @@ class Part:
     ring: Indices
     allowance: Points
     faces: Indices
+    # How much of the allowance is seen once it is folded, which is half of it in a double hem.
+    band: Points = field(default_factory=lambda: np.zeros(0))
     # Empty for a piece of the pattern, else what became of one: ribbon, strip, or bow. A motif is
     # embroidered.
     kind: str = ""
@@ -101,6 +103,8 @@ class Work:
             part = self._add(piece["piece"], piece["fabric"], points, faces)
             part.ring = part.points[: len(corners)]
             part.allowance = np.array(piece["allowance_mm"]) * MM
+            folds = {e: f.get("folds", 1) for e, f in piece["finishes"].items()}
+            part.band = part.allowance / [max(folds.get(edge, 1), 1) for edge in piece["edges"]]
             rings.append(part)
         self._pieces = rings
         self.bows: dict[str, Points] = {}
@@ -455,7 +459,7 @@ def _filled(ring: Points, step: float, creases: list[Points]) -> tuple[Points, I
     for j in range(int((high[1] - low[1]) / height) + 1):
         for i in range(int((high[0] - low[0]) / step) + 1):
             p = low + np.array([(i + 0.5 * (j % 2)) * step, (j + 0.5) * height])
-            if np.linalg.norm(fixed - p, axis=1).min() > 0.6 * step and _inside(p, ring):
+            if np.linalg.norm(fixed - p, axis=1).min() > 0.6 * step and inside(p, ring):
                 inner.append(p)
     points = np.concatenate([ring, np.array(inner).reshape(-1, 2)])
     count = len(ring)
@@ -469,7 +473,10 @@ def _filled(ring: Points, step: float, creases: list[Points]) -> tuple[Points, I
     return points, np.array(done[2], dtype=np.int64)
 
 
-def _inside(p: Points, ring: Points) -> bool:
+def inside(p: Points, ring: Points) -> bool:
+    """
+    Whether a point lies within a polygon.
+    """
     a, b = ring, np.roll(ring, -1, axis=0)
     crosses = (a[:, 1] > p[1]) != (b[:, 1] > p[1])
     a, b = a[crosses], b[crosses]

@@ -54,6 +54,8 @@ class Steps(Bodies):
         self.missed: list[tuple[int, str]] = []
         # A lining that waits to be pushed into its shell, and all that hangs together.
         self.waiting: tuple[list[int], list[int]] | None = None
+        # The pieces that this step puts into others.
+        self._going_in: list[int] = []
 
     def play(self) -> None:
         """
@@ -64,6 +66,7 @@ class Steps(Bodies):
             self.step, begin = i, len(self.frames)
             operation = step["operation"]
             act: Callable[[dict], None] = getattr(self, "_" + operation["type"], self._manual)
+            self._going_in = [self.work.number[name] for name in step.get("inner", [])]
             wrong = self._attempt(lambda act=act, operation=operation: act(operation))
             if wrong:
                 # One step that cannot be shown does not spoil the others.
@@ -236,7 +239,8 @@ class Steps(Bodies):
         if len(groups) == 1:
             if self.rows_now(rows) < 2 * CLOSE:
                 return True
-            if not self.is_flat(groups[0]):
+            # Two flaps are not folded over in one go.
+            if rows.points.shape[1] > 2 or not self.is_flat(groups[0]):
                 return False
             a, b = rows.points[:, 0], rows.points[:, 1]
             flat, _ = self.laid(groups[0], right_side_up=not rows.flips[0])
@@ -383,11 +387,14 @@ class Steps(Bodies):
                 goal[work.points_of(group), 2] += 2 * self.gap()
             self.glow = self.lines_of(a) + self.lines_of(b)
             self.wait(8)
-            # What lies between the layers is seen best before the second one covers it.
+            # What lies between the layers is seen before the second one covers it.
             is_outside = bool(np.isin(columns[:, [0, -1]], group).any())
             is_last = is_outside and group is groups[-1] and len(rows.flips) > 2
             is_covering = bool(caught) or is_last
             self.go(group, goal, 26, best=(0.42 if caught else 0.2) if is_covering else None)
+            if is_covering:
+                view = self.frames[self.pictures.pop(self.step)]
+                self.views[f"{self.step + 1:02}-between"] = view
             if set(base) & self.tube and miss > CLOSE * work.size(base):
                 # Nothing opens out after this one, so a band is stretched to its place now.
                 self.simulate(base + group, 14, extra=np.column_stack([a, b]), is_flat=True)
@@ -889,10 +896,32 @@ class Steps(Bodies):
         fixed = [b for a, b in work.held if a in work.parts[ribbon].ends[other]]
         if fixed:
             places[other] = work.at[fixed].mean(axis=0)
-        self._lead(ribbon, places, np.array([0.0, 1.0, 0.0]))
+        self._lead(ribbon, places, self._way_off(host, place, near))
         work.hold(ribbon, end, near)
         self.wait(6)
         self.picture()
+
+    def _way_off(self, host: int, place: Points, near: Indices) -> Points:
+        """
+        The way from a place of a piece over its nearest edge, which a strap takes that is stitched
+        there. From the middle of a piece, it goes up.
+        """
+        work = self.work
+        part = work.parts[host]
+        ring = work.rest[part.ring]
+        after = np.roll(ring, -1, axis=0) - ring
+        share = np.clip(
+            ((place - ring) * after).sum(axis=1) / np.maximum((after**2).sum(axis=1), 1e-15), 0, 1
+        )
+        away = np.linalg.norm(ring + share[:, None] * after - place, axis=1)
+        best = int(np.argmin(away))
+        if away[best] > 0.2 * float(np.ptp(work.rest[part.points], axis=0).min()):
+            return np.array([0.0, 1.0, 0.0])
+        out = _unit(np.array([after[best][1], -after[best][0], 0.0]))
+        rest = np.column_stack([work.rest[near], np.zeros(len(near))])
+        way = fit_space(rest, work.at[near]).turn @ out
+        # On standing work it may point at the camera.
+        return way if np.linalg.norm(way[:2]) > 0.5 else np.array([0.0, 1.0, 0.0])
 
     def _ride(self, part: int, host: int, spot: Rider, places: Points, above: Points) -> None:
         """
@@ -1126,10 +1155,8 @@ class Steps(Bodies):
         work = self.work
         inner, outer = (work.group(work.number[operation[k]]) for k in ("piece", "into"))
         if inner == outer:
-            fabric = work.parts[work.number[operation["piece"]]].fabric
-            pieces = [part for part in inner if not work.parts[part].kind]
             self.enter([inner])
-            self._tuck([part for part in pieces if work.parts[part].fabric == fabric], inner)
+            self._tuck(self._going_in, inner)
             return
         self.enter([outer, inner])
         for group in (outer, inner):
@@ -1250,6 +1277,11 @@ class Steps(Bodies):
         self.glow = lines
         self.wait(8)
         self.glow = []
+        # A hem is folded on the wrong side, which has to be up.
+        lying = [g for g in groups if "hem" in strips and not set(g) & self.outside]
+        turned = [g for g in lying if self.stand < 0.5 and self.is_flat(g)]
+        for group in turned:
+            self.go(group, self.laid(group, right_side_up=False)[0], 18)
         if "hem" in strips:
             self.move({}, 18, flaps=dict.fromkeys(strips["hem"], 0.97))
         for kind, here in strips.items():
@@ -1258,7 +1290,9 @@ class Steps(Bodies):
                 for run in runs:
                     self.bands.setdefault(int(work.owner[run[0]]), []).append((run, 0.0, "binding"))
             if kind != "raw":
-                self._run(runs, 30, inset=0.8 * depth if kind == "hem" else 0.003)
+                self._run(runs, 30, inset=0.85 * depth if kind == "hem" else 0.003)
+        for group in turned:
+            self.go(group, self.laid(group)[0], 18)
 
     def _topstitch(self, operation: dict) -> None:
         self._go_on()
@@ -1330,7 +1364,117 @@ class Steps(Bodies):
             for i in range(2, len(run) + 1):
                 whole[-1] = (run[:i], inset, "cord")
                 self.snap()
+        if any(part not in group for part, _ in strips):
+            # It joins parts that are not beside each other yet.
+            self.picture()
+            return
+        for run in runs:
+            self.bands[int(work.owner[run[0]])].pop()
+        runs = self._from_gap(runs)
+        self._lay_in(work.ribbon[operation["trim"]], runs, inset)
+        work.follow()
+        if self.stand > 0.5:
+            # Its ends are what is seen of it.
+            self.face(runs[0][:3], most=math.pi)
+            self.home = self.turn
+        self.snap()
         self.picture()
+
+    def _from_gap(self, runs: list[Indices]) -> list[Indices]:
+        """
+        The lines of a hem in their order, from where something can get in.
+        """
+        work, left, out = self.work, list(runs), []
+        gaps = [np.zeros(0, dtype=np.int64)]
+        for seam in work.sewn:
+            rows = work.rows(seam)
+            gaps.append(rows.points[rows.gap].ravel())
+        gap = np.concatenate(gaps)
+        if len(gap):
+            # The gap ends in a seam, where one line ends as well.
+            ends = [(k, i) for k, run in enumerate(runs) for i in (0, -1)]
+            away = [
+                np.linalg.norm(work.at[gap] - work.at[runs[k][i]], axis=1).min() for k, i in ends
+            ]
+            k, i = ends[int(np.argmin(away))]
+        else:
+            k, i = 0, 0
+        first = left.pop(k)
+        out.append(first if i == 0 else first[::-1])
+        while left:
+            here = work.at[out[-1][-1]]
+            ends = [(k, i) for k in range(len(left)) for i in (0, -1)]
+            away = [float(np.linalg.norm(work.at[left[k][i]] - here)) for k, i in ends]
+            k, i = ends[int(np.argmin(away))]
+            following = left.pop(k)
+            out.append(following if i == 0 else following[::-1])
+        return out
+
+    def _lay_in(self, ribbon: int, runs: list[Indices], inset: float) -> None:
+        """
+        Let a cord or an elastic lie in its hem, with what is left of it hanging out at both ends.
+        """
+        work = self.work
+        part = work.parts[ribbon]
+        rest = work.rest[part.points]
+        long = float(rest[:, 0].max())
+        # The way through the hem: the piece, its place there, and the way toward the middle.
+        way = [self._beside(run, inset) for run in runs]
+        steps = [np.linalg.norm(np.diff(line, axis=0), axis=1) for _, line, _ in way]
+        tunnel = float(sum(step.sum() for step in steps))
+        tail = max(0.0, (long - tunnel) / 2)
+        along = rest[:, 0] if tail else rest[:, 0] * tunnel / long
+        begin = tail
+        for k, (host, line, into) in enumerate(way):
+            here = np.r_[0.0, np.cumsum(steps[k])] + begin
+            is_last = k == len(way) - 1
+            mine = (along >= here[0] - 1e-9) & (along <= here[-1] + 1e-9)
+            mine &= (along < here[-1]) | is_last
+            if mine.any():
+                place, inward = (
+                    np.column_stack([np.interp(along[mine], here, of[:, i]) for i in (0, 1)])
+                    for of in (line, into)
+                )
+                places = place + rest[mine, 1:2] * inward
+                self._ride_on(host, part.points[mine], places, -0.4 * self.gap())
+            begin = float(here[-1])
+        for (host, line, into), i, mine in (
+            (way[0], 0, along < tail - 1e-9),
+            (way[-1], -1, along > long - tail + 1e-9),
+        ):
+            if tail < 1e-6 or not mine.any():
+                continue
+            out = np.abs(along[mine] - (tail if i == 0 else long - tail))
+            # They hang down on the right side, a little apart, and not beyond the piece.
+            room = 0.45 * float(np.ptp(work.rest[work.parts[host].points], axis=0).min())
+            out *= min(1.0, room / tail)
+            other = line[1] - line[0] if i == 0 else line[-2] - line[-1]
+            down = into[i] + 0.25 * other / max(float(np.linalg.norm(other)), 1e-12)
+            down /= np.linalg.norm(down)
+            across = np.array([-down[1], down[0]])
+            places = line[i] + out[:, None] * down + rest[mine, 1:2] * across
+            self._ride_on(host, part.points[mine], places, self.gap())
+        self.shown.append(ribbon)
+
+    def _beside(self, run: Indices, inset: float) -> tuple[int, Points, Points]:
+        """
+        A line of a ring as drawn, moved into its piece, and the way inward at each place.
+        """
+        work = self.work
+        host = int(work.owner[run[0]])
+        line = work.rest[run]
+        along = np.gradient(line, axis=0)
+        into = np.column_stack([-along[:, 1], along[:, 0]])
+        into /= np.maximum(np.linalg.norm(into, axis=1), 1e-12)[:, None]
+        middle = work.rest[work.parts[host].points].mean(axis=0)
+        if ((middle - line) * into).sum() < 0:
+            into = -into
+        return host, line + inset * into, into
+
+    def _ride_on(self, host: int, points: Indices, places: Points, above: float) -> None:
+        rider = self.work.on(host, places)
+        rider.points, rider.above = points, above
+        self.work.riders.append(rider)
 
     # Layers and the rest.
 

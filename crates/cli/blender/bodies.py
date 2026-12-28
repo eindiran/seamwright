@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloth import vertex_normals
+from covers import Covers, covers
 from form import (
     Flat,
     blown_up,
@@ -61,6 +62,10 @@ class Body:
     full: Points
     # The direction in which it gets thinner while it is limp.
     thin: Points
+    # The covers of one of its pieces, and its form before it is turned, where they lie in another
+    # order.
+    over: Covers | None = None
+    into: Points | None = None
     hung: list[Hung] = field(default_factory=list)
     # The pieces that are sewn to it and stand in its form.
     here: set[int] = field(default_factory=set)
@@ -113,6 +118,11 @@ class Bodies(Play):
         """
         if part not in self._bodies:
             work = self.work
+            over = None if work.parts[part].kind else covers(work, part)
+            if over:
+                found = self._body(over.parts, None, over)
+                self._bodies.update(dict.fromkeys(over.parts, found))
+                return found
             parts = surface(work, part)
             is_piece, is_plain = not work.parts[part].kind, not is_pleated(work, parts)
             is_shut = is_piece and is_plain and is_closed(work, parts)
@@ -138,15 +148,22 @@ class Bodies(Play):
         """
         return [part for part in body.whole() if part in self.shown]
 
-    def _body(self, parts: list[int], flat: Flat | None) -> Body:
-        work = self.work
+    def _body(self, parts: list[int], flat: Flat | None, over: Covers | None = None) -> Body:
+        work, into = self.work, None
         points = work.points_of(parts)
-        full, above = (flat.at, flat.above) if flat else (blown_up(work, parts), parts)
+        if over:
+            is_full = self.is_stuffed(parts)
+            full, into = (over.form(work, is_full=is_full, is_out=i) for i in (True, False))
+            flat = None if is_full else Flat(full, list(over.places))
+        elif not flat:
+            full = blown_up(work, parts)
+        full, above = (flat.at, flat.above) if flat else (full, parts)
         index = np.full(len(work.at), -1)
         index[points] = np.arange(len(points))
         sizes = {i: np.ptp(work.rest[work.parts[i].points], axis=0).prod() for i in parts}
         large = [i for i in parts if sizes[i] > 0.8 * max(sizes.values())]
         first = max(large, key=lambda i: ("front" in work.parts[i].name, i in above, sizes[i]))
+        drawn_up = full
         mine = work.parts[first].points
         if len(parts) > 1 or not flat:
             drawn = np.column_stack([work.rest[mine], np.zeros(len(mine))])
@@ -162,7 +179,9 @@ class Bodies(Play):
             full = full @ np.column_stack([np.cross(up, ahead), up, ahead])
             full -= (full.min(axis=0) + full.max(axis=0)) / 2
         thin = np.linalg.eigh(np.cov(full.T))[1][:, 0]
-        body = Body(parts, points, full, thin, is_flat=flat is not None)
+        if into is not None:
+            into = fit_space(drawn_up, full).of(into)
+        body = Body(parts, points, full, thin, over, into, is_flat=flat is not None)
         body.is_folded = flat is not None and flat.is_folded
         # Its cloth is looked at once, as it is when it is full.
         before = work.at.copy()
@@ -228,8 +247,9 @@ class Bodies(Play):
         at, normal = work.at.copy(), np.zeros_like(work.at)
         # Limbs that are inside do not let it get thin.
         is_wide = not body.is_out and any(len(hung.parts) > 1 for hung in body.hung)
-        deep = body.full @ body.thin
-        shape = body.full - np.outer(deep * (0 if is_wide else 1 - body.fill), body.thin)
+        full = body.full if body.is_out or body.into is None else body.into
+        deep = full @ body.thin
+        shape = full - np.outer(deep * (0 if is_wide else 1 - body.fill), body.thin)
         whole = np.zeros_like(at)
         whole[body.points] = shape
         normal = vertex_normals(whole, work.faces_of(body.parts))
@@ -276,6 +296,13 @@ class Bodies(Play):
             return out
         long = np.linalg.eigh(np.cov(whole.T))[1][:, 2]
         way = out[points].mean(axis=0)
+        if body.over:
+            # Not from its edge, but from the side where one cover lies over the other.
+            sides = [
+                self.work.points_of(parts) for parts in (list(body.over.places), [body.over.base])
+            ]
+            face = np.subtract(*(goal[side].mean(axis=0) for side in sides))
+            way += face * np.linalg.norm(way) / max(float(np.linalg.norm(face)), 1e-12)
         way -= long * float(way @ long)
         toward = SEEN - long * float(SEEN @ long)
         if np.linalg.norm(way) < 0.02 * np.ptp(whole, axis=0).max():
@@ -368,7 +395,7 @@ class Bodies(Play):
         if not body.is_flat:
             self.solid.update(parts)
 
-    def face(self, points: Indices) -> None:
+    def face(self, points: Indices, most: float = 2.4) -> None:
         """
         Roll a body until some points of it are in front, or go around other work.
         """
@@ -377,7 +404,7 @@ class Bodies(Play):
         if body and part in body.here:
             self.show(body, points, 18)
         else:
-            super().face(points)
+            super().face(points, most)
 
     def join(self, body: Body, seam: str, rows: Rows, groups: list[list[int]]) -> None:
         """

@@ -13,7 +13,7 @@ use seamwright_lang::{Evaluated, evaluate_fully, evaluate_sizes};
 use seamwright_model::{Design, Machine};
 use serde::Deserialize;
 
-use crate::film::{FINISHED, MOVIE, VIEWS};
+use crate::film::{BETWEEN, FINISHED, MOVIE, VIEWS};
 use crate::outlines::Outlines;
 use crate::{
     Doubt, Film, Look, Nest, Paper, Report, SizeRange, Sized, dxf, load_machine, pdf, picture, png,
@@ -330,23 +330,29 @@ impl Checked {
             !design.steps.is_empty(),
             "there is nothing to show, because the design has no steps"
         );
-        let mut doubts = film.shoot(design, &self.machine, output)?;
+        let doubts = film.shoot(design, &self.machine, output)?;
         let size = range.base().size.as_ref();
         let size = size.map(|(name, _)| format!("the pictures show size {name}"));
-        // finished.png is the one that is looked at first.
-        doubts.sort_by_key(|doubt| doubt.step);
-        let note = |Doubt { step, reason }: &Doubt| match step {
-            0 => format!("{FINISHED} may be wrong: {reason}"),
-            _ => format!("the picture of step {step} may be wrong: {reason}"),
-        };
-        let pictures = (1..=design.steps.len()).map(|step| format!("{step:02}.png"));
+        let waited = film.waited.get().as_secs();
+        let waited = (waited > 3).then(|| {
+            format!("waited {waited} s for another film, since only one is made at a time")
+        });
+        let pictures = (1..=design.steps.len()).flat_map(|step| {
+            let between = format!("{step:02}{BETWEEN}.png");
+            let between = output.join(&between).is_file().then_some(between);
+            between.into_iter().chain([format!("{step:02}.png")])
+        });
         let views = VIEWS.into_iter().filter(|name| output.join(name).is_file());
         let movie = film.has_film.then_some(MOVIE);
         let others = std::iter::once(FINISHED).chain(views).chain(movie);
         let names = pictures.chain(others.map(str::to_owned));
         Ok(Some(Made {
             result: names.map(|name| output.join(name)).collect(),
-            notes: size.into_iter().chain(doubts.iter().map(note)).collect(),
+            notes: size
+                .into_iter()
+                .chain(waited)
+                .chain(told(&doubts))
+                .collect(),
         }))
     }
 
@@ -475,6 +481,51 @@ fn size_stems(names: &[&str]) -> Vec<String> {
     out
 }
 
+/// Numbers that go up, such as "3, 5 to 8".
+fn runs(numbers: &[usize]) -> String {
+    let runs = numbers.chunk_by(|a, b| a + 1 == *b);
+    let runs = runs.map(|run| match run {
+        [first, .., last] if run.len() > 2 => format!("{first} to {last}"),
+        _ => run
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+    });
+    runs.collect::<Vec<_>>().join(", ")
+}
+
+/// What may be wrong with the pictures, each reason once with all of its steps.
+fn told(doubts: &[Doubt]) -> Vec<String> {
+    let mut reasons: Vec<(&str, Vec<usize>)> = Vec::new();
+    // finished.png is the one that is looked at first.
+    let mut doubts: Vec<&Doubt> = doubts.iter().collect();
+    doubts.sort_by_key(|doubt| doubt.step);
+    for doubt in doubts {
+        match reasons
+            .iter_mut()
+            .find(|(reason, _)| *reason == doubt.reason)
+        {
+            Some((_, steps)) => steps.push(doubt.step),
+            None => reasons.push((&doubt.reason, vec![doubt.step])),
+        }
+    }
+    let note = |(reason, steps): (&str, Vec<usize>)| {
+        let numbered: Vec<usize> = steps.iter().copied().filter(|step| *step > 0).collect();
+        let mut named = Vec::new();
+        if numbered.len() < steps.len() {
+            named.push(FINISHED.to_owned());
+        }
+        match numbered[..] {
+            [] => {}
+            [step] => named.push(format!("the picture of step {step}")),
+            _ => named.push(format!("the pictures of steps {}", runs(&numbered))),
+        }
+        format!("{} may be wrong: {reason}", named.join(" and "))
+    };
+    reasons.into_iter().map(note).collect()
+}
+
 /// The outlines are for fabric that was washed, and a cutting service does not wash it.
 fn shrinking(design: &Design) -> Vec<String> {
     let used: BTreeSet<String> = cut_parts(design).into_iter().map(|p| p.material).collect();
@@ -503,6 +554,21 @@ pub fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_told_once_for_all_its_steps() {
+        let doubt = |step, reason: &str| Doubt {
+            step,
+            reason: reason.to_owned(),
+        };
+        let twisted = [4, 0, 9, 5, 6, 8].map(|step| doubt(step, "it is twisted"));
+        let doubts = [&twisted[..], &[doubt(3, "it flew apart")]].concat();
+        let expected = [
+            "finished.png and the pictures of steps 4 to 6, 8, 9 may be wrong: it is twisted",
+            "the picture of step 3 may be wrong: it flew apart",
+        ];
+        assert_eq!(told(&doubts), expected);
+    }
 
     /// A block file is read by the design, and its content is no part of the design file.
     #[test]

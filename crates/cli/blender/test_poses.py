@@ -6,6 +6,7 @@ import math
 import sys
 import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -18,6 +19,9 @@ from poses import carry, closed, fit, fit_space, fold_between, through, wrapped
 from stage import SMALLER, fitted
 from steps import Steps, along
 from work import MM, Work
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SQUARE = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
 
@@ -152,6 +156,8 @@ def test_a_band_that_is_folded_back_in_places_is_twisted() -> None:
                 "allowance_mm": [0.0] * len(ring),
                 "creases": [],
                 "marks": {},
+                "edges": ["edge"] * len(ring),
+                "finishes": {},
             }
         )
     last = 2 * count + 1
@@ -337,6 +343,83 @@ def test_an_open_seam_and_cloth_that_goes_through_cloth_are_told() -> None:
 
 
 ARCH_PLACES = 11
+
+
+def test_an_envelope_has_two_backs_over_each_other() -> None:
+    """
+    A cushion whose two backs overlap in the middle, with a pad pushed in between them.
+    """
+    side, n = SIDE, PARTS
+    way = [side * i / n for i in range(n)]
+
+    def sheet(high: float, rows: int) -> list[tuple[float, float]]:
+        up = [high * i / rows for i in range(rows)]
+        around = [(x, 0.0) for x in way] + [(side, y) for y in up]
+        return around + [(side - x, high) for x in way] + [(0.0, high - y) for y in up]
+
+    front, back = sheet(side, n), sheet(0.6 * side, 6)
+
+    def on(low: float, i: int) -> list[int]:
+        # Both backs lie on the front with their left and right exchanged.
+        x, y = front[i]
+        found = [k for k, (a, b) in enumerate(back) if np.allclose((side - x, y), (a, b + low))]
+        return found[:1]
+
+    places = [
+        [[0, i], *([1, k] for k in on(0.4 * side, i)), *([2, k] for k in on(0.0, i))]
+        for i in range(len(front))
+    ]
+    faces = [{"face": "up"}, {"face": "down"}, {"face": "down"}]
+    runs: dict[str, Sequence[int]] = {
+        "top": range(20, 31),
+        "bottom": range(11),
+        "low": range(10, 15),
+        "high": range(16, 21),
+        "other_high": range(30, 35),
+        "other_low": (36, 37, 38, 39, 0),
+        "middle": range(14, 17),
+        "other": range(34, 37),
+    }
+    seams = {}
+    for name, run in runs.items():
+        rows = [places[i] for i in run]
+        if name not in ("middle", "other"):
+            # Of two backs at a corner of the overlap, the one that goes on belongs to this seam.
+            part = 1 if "high" in name or name == "top" else 2
+            rows = [[row[0], *(p for p in row if p[0] == part)] for row in rows]
+        seams[name] = {
+            "kind": "plain",
+            "caught": [],
+            "zip": None,
+            "opening": None,
+            "places": rows,
+            "at": np.linspace(0, 1, len(rows)).tolist(),
+            "layers": faces[: len(rows[0])],
+        }
+    pieces = [_ring(front, "front"), _ring(back, "upper"), _ring(back, "lower")]
+    through = {"on": "edges", "edges": [{"piece": "upper", "edge": "edge"}]}
+    operations: list[dict] = [{"type": "sew", "seam": name} for name in seams]
+    operations += [{"type": "turn", "through": through}, {"type": "insert_pad", "through": through}]
+    steps = [{"operation": o, "lies": None, "layers": []} for o in operations]
+    scene = {"step_mm": 10.0, "pieces": pieces, "seams": seams, "trims": {}, "bows": {}}
+    work = Work({**scene, "steps": steps, "on_top": []})
+    played = Steps(work)
+    played.play()
+    assert played.missed == []
+    cushion = played.body_of(0)
+    assert cushion is not None and cushion.over is not None
+    assert cushion.over.base == 0
+    # In the middle, the upper one is outside once the cushion is turned, and inside before.
+    center = np.array([[50.0, 50.0], [50.0, 10.0], [50.0, 50.0]]) * MM
+    spots = [
+        part.points[np.argmin(np.linalg.norm(work.rest[part.points] - place, axis=1))]
+        for part, place in zip(work.parts[:3], center, strict=True)
+    ]
+    for is_out in (True, False):
+        cushion.is_out = is_out
+        at = played.pose(cushion)
+        upper, lower = (float(np.linalg.norm(at[spots[0]] - at[spots[i]])) for i in (1, 2))
+        assert (upper > lower) == is_out, (upper, lower)
 
 
 def _arched(high: float) -> list[tuple[float, float]]:

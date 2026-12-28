@@ -38,7 +38,8 @@ The limits of what fits come from the machine. The limits of what is difficult a
 
 `seamwright film design.star -o out` has [Blender](https://www.blender.org) act the steps out. It writes
 a picture of each step, `finished.png`, and `steps.mp4`, and for work that stands also `side.png` and
-`above.png`. `--no-film` leaves the film out, and takes seconds.
+`above.png`. Where a seam covers a layer or a strap, `05-between.png` shows it before, and `05.png` the
+seam. `--no-film` leaves the film out, and takes seconds.
 
 - Look at the pictures before you hand a design over: a piece that is sewn on upside down, or work that
   stays inside out, is easier to see than to read

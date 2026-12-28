@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use base64::Engine;
@@ -165,8 +165,8 @@ design_request!(ExportRequest {
 design_request!(FilmRequest {
     /// Absolute path of a directory for this film alone. Files of an earlier film are replaced.
     output_dir: PathBuf,
-    /// Also make steps.mp4, which takes about 10 seconds for each step. The pictures alone take
-    /// less than one.
+    /// Also make steps.mp4, which takes about 10 seconds for each step. The pictures alone take 5 to 30
+    /// seconds in all.
     #[serde(default)]
     film: bool,
 });
@@ -528,7 +528,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Show how a design without errors is sewn: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
+        description = "Show how a design without errors is sewn: a picture of the work after each step (01.png, 02.png, ...; turning is shown on its way, and 05-between.png shows what the seam of step 5 covers), finished.png, side.png and above.png of work that stands, and with `film` also steps.mp4. Returns finished.png and names the files. Read the pictures of the steps from the directory. Needs Blender.",
         annotations(
             title = "Show the steps",
             read_only_hint = false,
@@ -546,6 +546,7 @@ impl Server {
         let memory = Arc::clone(&self.memory);
         let blender = self.blender.clone();
         let listener = Listener::new(&context);
+        let begin = Instant::now();
         let turn = loop {
             let turn = Arc::clone(&self.films).lock_owned();
             match tokio::time::timeout(PATIENCE, turn).await {
@@ -553,11 +554,13 @@ impl Server {
                 Err(_) => listener.waits().await,
             }
         };
+        let waited = begin.elapsed();
         work(move || {
             let _turn = turn;
             absolute(&request.output_dir)?;
             let checked = request.check(&memory)?;
             let film = Film::new(blender, request.film, &listener)?;
+            film.waited.set(waited);
             let Some(Made { result, notes }) = checked.shoot(&film, &request.output_dir)? else {
                 return Ok(has_errors(&checked, &request.file));
             };

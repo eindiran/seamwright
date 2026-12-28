@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use seamwright_kernel::{
-    Ring, StackLayer, is_batting, obstacles, rings, seam_letters, stack_layers,
+    Ring, StackLayer, insertion, is_batting, obstacles, rings, seam_letters, stack_layers,
 };
 use seamwright_model::{
     Construction, Dart, Design, Ease, EdgeName, Face, Finish, Machine, Operation, Panel, Point,
@@ -71,6 +71,8 @@ struct SceneStep<'a> {
     lies: Option<Vec<Point>>,
     /// For pieces that are laid on each other: how each lies, from the bottom.
     layers: Vec<SceneLayer<'a>>,
+    /// The pieces that go into others.
+    inner: Vec<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -155,6 +157,7 @@ pub fn scene<'a>(design: &'a Design, machine: &Machine) -> Scene<'a> {
                 operation => lies(design, &rings, operation),
             },
             layers: layers(design, &rings, i),
+            inner: insertion(design, i).map_or(Vec::new(), |parts| parts.inner),
         }
     });
     let steps = steps.collect();

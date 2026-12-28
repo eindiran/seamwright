@@ -92,7 +92,7 @@ class Play:
         self.outside: set[int] = set()
         # Where the parts lay before they stood up.
         self.lying: dict[int, Points] = {}
-        # Other views of the finished work, which are not in the film.
+        # Other views, of the finished work and of what a seam covers, which are not in the film.
         self.views: dict[str, Frame] = {}
         self.is_long = False
         self.stand, self.rise, self.turn = 0.0, SOLID_RISE, SOLID_TURN
@@ -405,9 +405,9 @@ class Play:
         self.solid -= set(group)
         self.fixed.update(group)
 
-    def face(self, points: Indices) -> None:
+    def face(self, points: Indices, most: float = 2.4) -> None:
         """
-        Go around a body until some points of it are in front.
+        Go around a body until some points of it are in front, but not further than to an angle.
         """
         if self.stand < 0.5:
             return
@@ -418,7 +418,7 @@ class Play:
         turn = self.home
         if math.hypot(way[0], way[1]) > 0.035 * work.size(self.shown):
             turn = math.atan2(way[0], -way[1])
-            turn = max(-2.4, min(2.4, 0.85 * turn))
+            turn = max(-most, min(most, 0.85 * turn))
         if abs(turn - self.turn) > 0.15:
             self.move({}, 14, turn=turn)
 
@@ -445,10 +445,8 @@ class Play:
             self.picture()
             return
         last = self.frames[-1]
-        self.views = {
-            "side": replace(last, step=FINISHED, look=(0.22, 0.0)),
-            "above": replace(last, step=FINISHED, look=(1.4, 0.0)),
-        }
+        self.views["side"] = replace(last, step=FINISHED, look=(0.22, 0.0))
+        self.views["above"] = replace(last, step=FINISHED, look=(1.4, 0.0))
         begin = self.turn
         for i in range(1, frames + 1):
             self.turn = begin + 2 * math.pi * ease_in_out(i / frames)
