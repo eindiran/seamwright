@@ -174,20 +174,19 @@ fn an_agent_mends_a_design_and_hands_it_over() {
 #[test]
 fn a_wrong_call_is_explained() {
     let (mut client, _) = Client::start();
+    // Windows wants a drive in an absolute path.
+    let none = std::env::temp_dir().join("none").join("a.star");
+    let reading = format!("reading {}", none.display());
     for (tool, arguments, part) in [
         (
             "check_design",
             json!({"file": "a.star"}),
             "\"a.star\" is not an absolute path",
         ),
-        (
-            "check_design",
-            json!({"file": "/none/a.star"}),
-            "reading /none/a.star",
-        ),
+        ("check_design", json!({"file": none}), reading.as_str()),
         (
             "export_design",
-            json!({"file": "/none/a.star", "output_dir": "out"}),
+            json!({"file": none, "output_dir": "out"}),
             "output_dir is not an absolute path",
         ),
     ] {
