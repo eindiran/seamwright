@@ -2,7 +2,7 @@
   "name": "seamwright",
   "displayName": "seamwright",
   "version": "0.0.0",
-  "description": "Sewing CAD: design bags, toys, cushions, and clothes as a short program, check that they can be sewn, draw the steps, and write patterns to print.",
+  "description": "Parametric CAD for sewing, designed for agents: design bags, toys, cushions, and clothes as a short program, check that they can be sewn, and write patterns and .dxf files.",
   "author": {
     "name": "eindiran",
     "url": "https://github.com/eindiran"

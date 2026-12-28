@@ -1,64 +1,45 @@
 ---
 name: seamwright
 description: >-
-  Design things that are sewn, and make patterns to print, with the seamwright MCP tools: bags,
-  pouches, cushions, covers, stuffed toys, masks, and clothes in one or several sizes. Use when
-  the user wants a sewing pattern, wants to change or check a seamwright design file (.star),
-  asks whether or how something can be sewn, or wants pictures of the sewing steps.
+  Design things that are sewn, and make patterns to print or cut, with the seamwright tools: bags, pouches,
+  cushions, covers, stuffed toys, and clothes in one or several sizes. Use when the user wants a sewing
+  pattern, wants to change or check a seamwright design file (.star), or asks whether something can be sewn.
 ---
 
 # seamwright
 
-A design is a file that you write. The `seamwright` tools check it, draw it, and write the
-patterns. Each tool describes its own arguments. If the tools are missing, the command `seamwright`
-does the same (`seamwright --help`). If that is missing too, tell the user to install it as the
-[README](https://github.com/eindiran/seamwright) says.
+A design is a program that you write to a file. [language.md](language.md) is the reference: read it before the first
+design. If the tools are missing, the command `seamwright` does the same. If that is missing too, tell the user to
+install it as the [README](https://github.com/eindiran/seamwright) says.
 
 ## Before you design
 
-Find out what the design depends on, and ask for what the user did not say:
-
-- The size, and who or what it is for. A toy for a child under three has no buttons, beads, or
-  other parts that can come off: `design("bear", for_age = 2)` has the check look for them. For a thing in
-  a child's bed, add `in_bed = True`, look up the rules and the advice for it, and tell the user
-- The fabric: what it is, how wide, and how thick. Without a thickness, bulky seams are not rated
-- The sewing machine, when it is not a usual home machine
-- The paper: A4 or letter
-
-Do not hold up the work for a detail. Choose a usual value, mark it with `assumed()` and the reason,
-and tell the user.
+Ask for what the user did not say and the design depends on: the size, the fabric with its width and thickness, and
+A4 or letter paper. Do not hold up the work for a detail: choose a usual value, mark it with `assumed()`, and tell the
+user.
 
 ## Design
 
-1. Read the page `design` of `read_guide`, and `trims` for straps, elastic, zips, or stuffing. Read the
-   example that is nearest to the product, and look at the list of blocks
-2. Decide what has to be true of the finished product before you draw it. Each such thing is a
-   `require()`, which stands below the pieces that it measures
-3. Write the pieces, the seams, and the steps. Run `check_design`, fix the first error, and run it
-   again. The first answer without errors has the instructions: read whether each step can be done.
-   After a small change, `lists` set to `never` leaves them out
-4. Never weaken or delete a requirement to get rid of an error. When two of them cannot both be met,
-   ask the user which one gives way
-5. Take warnings seriously. For a step that is impossible, change the order or the design. For a
-   difficult one, try what `instead` says, and tell the user about those that remain
+1. Decide what has to be true of the finished product. Each such thing is a `require()`
+2. Write the pieces, the seams, and the steps
+3. Run `check_design`, fix the first error, and run it again. Later errors often follow from the first one
+4. Take warnings seriously, and read the steps: can each one be done? For a step that is hard to sew, try what the
+   help says
+5. Look at `render_design`. A design that checks as right can still have the wrong shape: compare each outline with
+   what it is meant to be
 
-## Look
-
-- `render_design`: compare each outline with what it is meant to be. Look for edges that cross, a
-  curve that bulges the wrong way, a left piece that is not mirrored, and marks in the wrong place
-- Say what you saw in the pictures. Do not call a design good before you looked
+Never weaken or delete a requirement to get rid of an error. When two cannot both be met, ask the user which one gives
+way.
 
 ## Hand over
 
-Write the patterns with `export_design`, and give the user:
+Write the files with `export_design`, and tell the user:
 
-- The PDF, with the patterns and a drawing of each step. It prints at 100 percent: the square on
-  the first page shows whether the printer kept the scale
-- Every assumption of the report
-- The fabric and the things to buy. For several products, such as the covers of one bed, take them from
-  `shop_for_designs`, whose pieces share the fabric. `sizes` says which sizes are made
-- The steps that are difficult, with the reason
-- For a cutting service, `dxf = "parts"`: a file for each shape, and `parts.csv` with how many of each. Pass
-  on the warning about fabric that shrinks
-- That nobody has sewn it yet. Suggest a trial in cheap fabric for clothes and for anything that has to
-  fit
+- The PDF prints at 100 percent. The square on its first page shows whether the printer kept the scale
+- The DXF files are for a cutting service: one closed outline each, in millimeters, with how many to cut in the name
+- Every assumption, and the steps that are hard to sew
+- To wash the fabric before cutting, because no pattern allows for shrinking
+- That nobody has sewn it yet. Suggest a trial in cheap fabric for anything that has to fit
+
+For a child under three, use no buttons, beads, or other small parts, and no long cords. For a thing in a child's bed,
+look up the advice for it first, and pass it on.

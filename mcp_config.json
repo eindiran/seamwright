@@ -4,8 +4,7 @@
       "command": "seamwright",
       "args": [
         "mcp"
-      ],
-      "timeoutSeconds": 900
+      ]
     }
   }
 }
