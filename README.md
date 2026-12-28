@@ -1,6 +1,6 @@
 # seamwright
 
-<img src="assets/logo.svg" alt="Two pieces of cloth sewn together, with a smiling face" width="96" align="right">
+<img src="/assets/logo.svg" alt="Two pieces of cloth sewn together, with a smiling face" width="96" align="right">
 
 Parametric CAD for sewing, designed for agents. Write short programs in [Starlark](https://starlark-lang.org/)-based DSL: seamwright
 checks and compiles them, then outputs patterns to print and `.dxf` files to cut.
@@ -34,16 +34,16 @@ seamwright export pouch.star
 
 #### Output Pattern
 
-<img src="assets/pouch.png" alt="What to cut, the three sewing steps, and the pattern of the side with its seam lines and notches">
+<img src="/assets/pouch.png" alt="What to cut, the three sewing steps, and the pattern of the side with its seam lines and notches">
 
 #### Render
 
-<img src="assets/pouch-render.jpg" alt="A render of the finished pouch, with a phone looking out of its opening">
+<img src="/assets/pouch-render.jpg" alt="A render of the finished pouch, with a phone looking out of its opening">
 
 ## Install
 
 ```bash
-cargo install --locked --git https://github.com/eindiran/seamwright seamwright
+cargo install --locked seamwright
 ```
 
 The plugin gives an agent the tools and the language. For Claude Code:
@@ -60,6 +60,6 @@ agy plugin install https://github.com/eindiran/seamwright
 
 ## Documentation
 
-- [Language reference](docs/language.md)
-- [Examples](examples)
-- [Architecture](docs/architecture.md)
+- [Language reference](/docs/language.md)
+- [Examples](/examples)
+- [Architecture](/docs/architecture.md)
