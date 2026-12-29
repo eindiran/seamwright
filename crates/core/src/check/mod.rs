@@ -23,8 +23,8 @@ use crate::geometry::path::{LayerLength, edge_names, layer_lengths, pleats_acros
 use crate::pattern::{Pattern, patterns};
 use crate::work::order;
 use crate::{
-    Attached, Code, Construction, Design, Diagnostic, EdgeName, Kind, Operation, Panel, Piece,
-    Relation, Requirement, SeamKind,
+    Attached, Code, Construction, Design, Diagnostic, EdgeName, Kind, Layer, Operation, Panel,
+    Piece, Relation, Requirement, Seam, SeamKind,
 };
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
@@ -32,6 +32,8 @@ pub(crate) const LENGTH_TOLERANCE_MM: f64 = 0.5;
 
 /// A seam with less allowance than this does not hold.
 const NARROW_MM: f64 = 4.0;
+/// Leather does not fray, but its stitches tear out closer to the edge than this.
+const NARROW_LEATHER_MM: f64 = 2.0;
 /// With less than this, the two rows of a French or a flat-felled seam do not both fit.
 const NARROW_DOUBLE_MM: f64 = 9.0;
 
@@ -246,49 +248,56 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                     .at(at.clone()),
             );
         }
-        let has_none = !matches!(
-            seam.kind,
-            SeamKind::Bound | SeamKind::Dart | SeamKind::Pleat
-        );
-        if has_none && seam.layers.iter().any(|l| l.allowance_mm <= 0.0) {
-            let message = format!(
-                "seam \"{name}\" has a layer without allowance, so it is sewn right at the cut edge"
-            );
-            found.push(
-                Diagnostic::warning(Code::NoAllowance, message)
-                    .with_help("give the layer an allowance. For a dart, give the panel a dart() instead of a cut-out wedge")
-                    .at(at),
-            );
-        } else if let Some(narrow) = seam.layers.iter().map(|l| l.allowance_mm).reduce(f64::min)
-            && has_none
-            && let is_double = matches!(seam.kind, SeamKind::French | SeamKind::FlatFelled)
-            && narrow
-                < if is_double {
-                    NARROW_DOUBLE_MM
-                } else {
-                    NARROW_MM
-                }
-        {
-            let (why, help) = if is_double {
-                (
-                    "too little for the two rows of stitches, one of which encloses the other",
-                    "10 to 15 mm in all is usual",
-                )
-            } else {
-                (
-                    "which slips out of the stitches",
-                    "5 mm is narrow, and 10 mm is usual. After sewing it can be trimmed",
-                )
-            };
-            let message = format!("seam \"{name}\" has an allowance of only {narrow:.1} mm, {why}");
-            found.push(
-                Diagnostic::warning(Code::NoAllowance, message)
-                    .with_help(help)
-                    .at(at),
-            );
-        }
+        found.extend(narrow_allowance(design, name, seam).map(|narrow| narrow.at(at)));
     }
     found
+}
+
+/// A seam whose stitches are too close to the edge of a layer.
+fn narrow_allowance(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    if matches!(
+        seam.kind,
+        SeamKind::Bound | SeamKind::Dart | SeamKind::Pleat
+    ) {
+        return None;
+    }
+    if seam.layers.iter().any(|l| l.allowance_mm <= 0.0) {
+        let message = format!(
+            "seam \"{name}\" has a layer without allowance, so it is sewn right at the cut edge"
+        );
+        return Some(Diagnostic::warning(Code::NoAllowance, message).with_help(
+            "give the layer an allowance. For a dart, give the panel a dart() instead of a cut-out wedge",
+        ));
+    }
+    let is_leather = |layer: &Layer| {
+        layer.runs.iter().all(|run| {
+            let material = design.panel_of(&run.piece).map(|p| &p.material);
+            let material = material.and_then(|m| design.materials.get(m));
+            material.is_some_and(|m| m.construction == Construction::Leather)
+        })
+    };
+    let least = |layer: &Layer| match seam.kind {
+        kind if kind.is_enclosed() => (
+            NARROW_DOUBLE_MM,
+            "too little for the two rows of stitches, one of which encloses the other",
+            "10 to 15 mm in all is usual",
+        ),
+        _ if is_leather(layer) => (
+            NARROW_LEATHER_MM,
+            "so the stitches tear through the edge of the leather",
+            "3 mm is usual for leather",
+        ),
+        _ => (
+            NARROW_MM,
+            "which slips out of the stitches",
+            "5 mm is narrow, and 10 mm is usual. After sewing it can be trimmed",
+        ),
+    };
+    let layers = seam.layers.iter().map(|l| (l.allowance_mm, least(l)));
+    let narrow = layers.filter(|(allowance_mm, (least_mm, ..))| allowance_mm < least_mm);
+    let (narrow, (_, why, help)) = narrow.min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let message = format!("seam \"{name}\" has an allowance of only {narrow:.1} mm, {why}");
+    Some(Diagnostic::warning(Code::NoAllowance, message).with_help(help))
 }
 
 /// Every part of every edge is in one seam or has a finish.

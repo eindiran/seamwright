@@ -10,7 +10,7 @@ use crate::geometry::path::Path;
 use crate::geometry::trim::{corners, spans};
 use crate::sewability::machine::{LIFT, THICKNESS};
 use crate::sewability::{Ease, Found, Handling};
-use crate::{Construction, EdgeName, Finish, Made, Seam, SeamKind, StripFold, TrimEnd};
+use crate::{Construction, EdgeName, Finish, Made, Seam, StripFold, TrimEnd};
 
 /// Layers that lie on each other.
 #[derive(Debug, Clone, Copy, Default)]
@@ -58,6 +58,8 @@ impl std::ops::Mul<f64> for Stack {
 
 /// A seam that is pressed open has its allowance under the fabric on both sides.
 const CROSSED: f64 = 2.0;
+/// The four layers of a felled or French seam, hammered flat.
+const ENCLOSED: f64 = 3.0;
 
 /// The tape of a zip.
 const TAPE_MM: f64 = 0.6;
@@ -178,6 +180,12 @@ impl<'a> Handling<'a, '_> {
         places.extend(crossings.iter().flatten());
         places.extend(seam.caught.iter().map(|c| c.at));
         let mut most = Stack::default();
+        // In its second row, each layer of an enclosed seam lies on its own allowance.
+        let (plain, crossed) = if seam.kind.is_enclosed() {
+            (2.0, ENCLOSED)
+        } else {
+            (1.0, CROSSED)
+        };
         let tape = seam.zip.as_ref().map_or_else(Stack::default, |_| Stack {
             thick_mm: TAPE_MM,
             load_mm: TAPE_MM,
@@ -187,11 +195,8 @@ impl<'a> Handling<'a, '_> {
             let mut total = tape;
             for (path, crossings) in paths.iter().zip(&crossings) {
                 let one = self.thickness_of(&path.leg_at(place)?.run.piece)?;
-                total = if crossings.iter().any(is_here) {
-                    total + one * CROSSED
-                } else {
-                    total + one
-                };
+                let is_crossed = crossings.iter().any(is_here);
+                total = total + one * if is_crossed { crossed } else { plain };
             }
             for caught in &seam.caught {
                 let covers = spans(self.design, seam, caught);
@@ -271,8 +276,6 @@ impl<'a> Handling<'a, '_> {
 
     /// The layers of a hem at its thickest place, 0 where none is known.
     pub(super) fn hem_thickness(&self, chain: &[EdgeName], joined: &Groups) -> Stack {
-        /// The four layers of a felled or French seam, hammered flat.
-        const ENCLOSED: f64 = 3.0;
         let layers = |e: &EdgeName| match self.design.pieces[&e.piece].finishes.get(&e.edge) {
             Some(Finish::Hem { folds, .. }) => {
                 Some(self.thickness_of(&e.piece)? * f64::from(folds + 1))
@@ -290,8 +293,7 @@ impl<'a> Handling<'a, '_> {
         let most = chain.iter().filter_map(layers);
         let most = most.fold(Stack::default(), Stack::max);
         let seams = self.work.sewn.iter().map(|n| (*n, &self.design.seams[*n]));
-        let enclosed =
-            seams.filter(|(_, s)| matches!(s.kind, SeamKind::FlatFelled | SeamKind::French));
+        let enclosed = seams.filter(|(_, s)| s.kind.is_enclosed());
         if is_crossed(&joined_by(self.design, enclosed)) {
             most * ENCLOSED
         } else if is_crossed(joined) {

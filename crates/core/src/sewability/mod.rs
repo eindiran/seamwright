@@ -315,11 +315,14 @@ impl<'a> Handling<'a, '_> {
                 let thinner = "end the zip before the seam, with a tab of fabric over its end";
                 found.extend(thickness(Some(end), &what, thinner));
             }
-            _ => found.extend(thickness(
-                stack,
-                &what,
-                "grade the allowances, or use a thinner fabric for the inner layers",
-            )),
+            _ => {
+                let thinner = if seam.kind.is_enclosed() {
+                    "kind = \"plain\" or \"lapped\" has half as many layers there"
+                } else {
+                    "grade the allowances, or use a thinner fabric for the inner layers"
+                };
+                found.extend(thickness(stack, &what, thinner));
+            }
         }
         found.extend(self.beside_stuffing(name));
         found

@@ -103,6 +103,12 @@ impl SeamKind {
         matches!(self, Self::Dart | Self::Pleat)
     }
 
+    /// True for a seam of two rows whose allowances end up inside it, so that four layers lie on each other.
+    #[must_use]
+    pub fn is_enclosed(self) -> bool {
+        matches!(self, Self::French | Self::FlatFelled)
+    }
+
     /// See [`Seam::is_reversed`], for a layer that is not in a seam yet.
     #[must_use]
     pub fn reverses(self, layer: usize, face: Face, mirrored: bool) -> bool {
