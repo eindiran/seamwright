@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use anyhow::bail;
 use seamwright_core::{
-    BoughtKind, Curve, Design, Edge, Finish, Kind, Made, Panel, Piece, Point, SourceSpan,
-    StripFold, Trim, Zipper,
+    BoughtKind, Construction, Curve, Design, Edge, Finish, Kind, Made, Panel, Piece, Point,
+    SourceSpan, StripFold, Trim, Zipper,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -35,6 +35,7 @@ fn strip(material: String, wide: f64, long: f64, fold: StripFold) -> Panel {
     let folds: &[f64] = match fold {
         StripFold::InFour => &[0.25, 0.5, 0.75],
         StripFold::Tube => &[0.5],
+        StripFold::None => &[],
     };
     let line = |share: &f64| {
         let x = share * wide;
@@ -77,19 +78,21 @@ fn add_strip(
     else {
         return Ok(());
     };
-    let layers = if fold == StripFold::InFour { 4.0 } else { 2.0 };
+    let layers = f64::from(fold.layers());
     let panel = strip(material, layers * trim.width_mm, trim.length_mm, fold);
     let (side, end) = match fold {
         StripFold::Tube => (allowance_mm, allowance_mm),
         StripFold::InFour => (0.0, TURNED_IN_MM),
+        StripFold::None => (0.0, 0.0),
     };
-    let ends = [("start", closed[0]), ("end", closed[1])];
+    let is_done = |is_closed: bool| is_closed || fold == StripFold::None;
+    let ends = [("start", is_done(closed[0])), ("end", is_done(closed[1]))];
     // What ends up inside needs no other finish. An open end is left for the author.
     let finishes = [("left", side), ("right", side)]
         .into_iter()
         .chain(
             ends.into_iter()
-                .filter(|(_, is_closed)| *is_closed)
+                .filter(|(_, is_done)| *is_done)
                 .map(|(name, _)| (name, end)),
         )
         .map(|(edge, allowance_mm)| (edge.to_owned(), Finish::Inside { allowance_mm }));
@@ -131,6 +134,27 @@ fn bought(what: &str, kind: BoughtKind) -> Made {
     Made::Bought { what, kind }
 }
 
+/// How a strip becomes a strap. Leather is used as it is cut, unless the author says otherwise.
+fn folded(word: Option<&str>, fabric: Value<'_>) -> anyhow::Result<StripFold> {
+    let item = ItemValue::of(fabric);
+    let construction = match item.as_deref() {
+        Some(Item::Material { material, .. }) => Some(material.construction),
+        _ => None,
+    };
+    Ok(match word {
+        None if construction == Some(Construction::Leather) => StripFold::None,
+        None | Some("in_four") => StripFold::InFour,
+        Some("tube") => StripFold::Tube,
+        Some("none") => match construction {
+            Some(Construction::Woven | Construction::Knit) => bail!(
+                "the edges of a woven or knit strip do not hold as they are cut: fold it \"in_four\", or make a \"tube\""
+            ),
+            _ => StripFold::None,
+        },
+        Some(other) => bail!("fold is \"{other}\", but has to be in_four, tube, or none"),
+    })
+}
+
 /// Which ends are sewn shut: one word for both, or a pair for the first and the last.
 fn closed(value: Value<'_>) -> anyhow::Result<[bool; 2]> {
     let ends = texts(value, "how an end is made")?;
@@ -161,15 +185,17 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let made = match (fabric, bought) {
-            (Some(_), None) => Made::Fabric {
-                fold: match fold {
-                    None | Some("in_four") => StripFold::InFour,
-                    Some("tube") => StripFold::Tube,
-                    Some(other) => bail!("fold is \"{other}\", but has to be in_four or tube"),
-                },
-                closed: ends.map_or(Ok([false; 2]), closed)?,
-                allowance_mm: allowance.map_or(Ok(10.0), self::allowance)?,
-            },
+            (Some(fabric), None) => {
+                let fold = folded(fold, fabric)?;
+                if fold == StripFold::None && ends.is_some() {
+                    bail!("a strap of one layer has no ends to close: leave out ends");
+                }
+                Made::Fabric {
+                    fold,
+                    closed: ends.map_or(Ok([false; 2]), closed)?,
+                    allowance_mm: allowance.map_or(Ok(10.0), self::allowance)?,
+                }
+            }
             (None, Some(what)) if fold.is_none() && ends.is_none() => {
                 self::bought(what, BoughtKind::Flat)
             }

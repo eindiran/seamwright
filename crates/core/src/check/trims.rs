@@ -286,7 +286,8 @@ fn ends_held(design: &Design, name: &str, trim: &Trim) -> Vec<Diagnostic> {
                     .with_help("an end that disappears in a seam can stay \"open\""),
             );
         }
-        if !closed[end as usize] && !is_held(end) && ends.into_iter().any(is_held) {
+        let is_raw = !closed[end as usize] && !trim.is_cut_strip();
+        if is_raw && !is_held(end) && ends.into_iter().any(is_held) {
             let message =
                 format!("{end_name} hangs loose with a raw edge, while the other end is held");
             found.push(Diagnostic::warning(Code::TrimPlace, message).with_help(

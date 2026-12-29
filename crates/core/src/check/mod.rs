@@ -27,7 +27,7 @@ use crate::sewability::fullness;
 use crate::work::order;
 use crate::{
     Attached, Code, Construction, Design, Diagnostic, EdgeName, Kind, Layer, Operation, Panel,
-    Piece, Relation, Requirement, Seam, SeamKind,
+    Piece, Relation, Requirement, Seam, SeamKind, Trim,
 };
 
 /// Lengths that differ by less than this are equal. It is finer than anyone cuts.
@@ -324,6 +324,7 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
         let Some(panel) = design.panels.get(&piece.panel) else {
             continue;
         };
+        let is_cut_strip = design.trims.get(name).is_some_and(Trim::is_cut_strip);
         // Edges with a gap, and its size, and edges whose finish is not used.
         let mut bare: Vec<(EdgeName, f64)> = Vec::new();
         let mut unused: Vec<EdgeName> = Vec::new();
@@ -344,7 +345,7 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
                 bare.push((this.clone(), gap));
             }
             let is_used = covers.iter().any(|c| matches!(c.2, Cover::Finish(_)));
-            if piece.finishes.contains_key(edge) && !is_used {
+            if piece.finishes.contains_key(edge) && !is_used && !is_cut_strip {
                 unused.push(this);
             }
         }

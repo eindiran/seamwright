@@ -11,6 +11,20 @@ pub struct Trim {
     pub length_mm: f64,
 }
 
+impl Trim {
+    /// True for a strap of one layer, whose edges and ends stay as they are cut.
+    #[must_use]
+    pub fn is_cut_strip(&self) -> bool {
+        matches!(
+            self.made,
+            Made::Fabric {
+                fold: StripFold::None,
+                ..
+            }
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Made {
     /// Sewn from a strip of fabric, which is a piece with the trim's own name. Its ends are the
@@ -42,6 +56,19 @@ pub enum StripFold {
     InFour,
     /// Sewn right sides together along its length, and turned.
     Tube,
+    /// Used as it is cut, one layer thick.
+    None,
+}
+
+impl StripFold {
+    #[must_use]
+    pub fn layers(self) -> u32 {
+        match self {
+            Self::InFour => 4,
+            Self::Tube => 2,
+            Self::None => 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

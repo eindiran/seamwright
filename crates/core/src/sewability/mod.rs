@@ -31,8 +31,8 @@ use crate::sewability::spread::{Outlines, Side, Spread};
 use crate::sewability::thickness::{Stack, thickness};
 use crate::work::Work;
 use crate::{
-    Attached, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer, Made,
-    Operation, Seam, SeamKind, StripFold, Target,
+    Attached, Code, Construction, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
+    Made, Operation, Seam, SeamKind, StripFold, Target,
 };
 
 /// How well a step can be sewn.
@@ -751,9 +751,18 @@ impl<'a> Handling<'a, '_> {
                 Some("use fold = \"in_four\", which is not turned".into()),
             ));
         }
-        let layers = if *fold == StripFold::InFour { 4.0 } else { 2.0 };
-        let stack = self.thickness_of(name).map(|t| t * layers);
-        let thinner = "use a thinner fabric, or fold the strip only once";
+        if *fold == StripFold::None {
+            return found;
+        }
+        let stack = self.thickness_of(name);
+        let stack = stack.map(|t| t * f64::from(fold.layers()));
+        let is_leather = self.design.material_of(name);
+        let is_leather = is_leather.is_some_and(|m| m.construction == Construction::Leather);
+        let thinner = if is_leather {
+            "leave out fold: a strap of leather is one layer thick"
+        } else {
+            "use a thinner fabric, or fold the strip only once"
+        };
         found.extend(thickness(stack, &format!("\"{name}\""), thinner));
         found
     }
