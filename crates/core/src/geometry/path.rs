@@ -186,6 +186,19 @@ pub fn run_names(design: &Design, runs: &[EdgeRun]) -> Vec<String> {
     out
 }
 
+/// The edge that a run lies on, by the name that an author knows, also when a dart or a fold has split
+/// the edge and the run is on one part of it.
+pub(crate) fn edge_name(design: &Design, run: &EdgeRun) -> String {
+    let chains = design.panel_of(&run.piece).map(|p| &p.chains);
+    let of = |(_, parts): &(&String, &Vec<String>)| parts.contains(&run.edge);
+    let chain = chains.into_iter().flatten().find(of);
+    format!(
+        "{}.{}",
+        run.piece,
+        chain.map_or(&run.edge, |(name, _)| name)
+    )
+}
+
 /// See [`run_names`].
 #[must_use]
 pub fn edge_names(design: &Design, edges: &[EdgeName]) -> Vec<String> {

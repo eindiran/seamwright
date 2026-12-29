@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::{Line, ParamCurveNearest, Point, Vec2};
 
-use crate::geometry::joined::{Groups, Stretch, ends_of, is_symmetric, joined_by};
+use crate::geometry::joined::{Groups, Stretch, ends_of, is_symmetric, joined_by, piece_of};
 use crate::geometry::outline::{EdgeShape, SMOOTH_DEG, corner_angles, sewing_line};
 use crate::geometry::path::{Path, SAME_PLACE_MM, paths};
 use crate::{Code, Design, Diagnostic, Face, Kind, Layer, Panel, Seam};
@@ -80,12 +80,7 @@ fn corners_torn(design: &Design, all: &[Stretch]) -> (Vec<Diagnostic>, BTreeSet<
     for group in met.groups() {
         let names: Vec<&String> = group.iter().collect();
         for (i, first) in names.iter().enumerate() {
-            let piece = |name: &str| {
-                design.pieces.keys().find(|p| {
-                    name.strip_prefix(p.as_str())
-                        .is_some_and(|r| r.starts_with('.'))
-                })
-            };
+            let piece = |name: &str| piece_of(design, name);
             let Some(torn) = piece(first) else { continue };
             // Straps and the like are bent as needed.
             if design.trims.contains_key(torn) {
@@ -108,8 +103,8 @@ fn corners_torn(design: &Design, all: &[Stretch]) -> (Vec<Diagnostic>, BTreeSet<
             }) else {
                 continue;
             };
-            let partner = piece(between).cloned().unwrap_or_default();
-            let mut pair = [torn.clone(), partner.clone()];
+            let partner = piece(between).unwrap_or_default().to_owned();
+            let mut pair = [torn.to_owned(), partner.clone()];
             pair.sort_unstable();
             if !reported.insert(pair) {
                 continue;

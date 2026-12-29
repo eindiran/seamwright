@@ -6,8 +6,10 @@
 use std::collections::BTreeSet;
 
 use crate::check::fit;
-use crate::geometry::joined::{Image, Place, Stretch, is_symmetric, joined_by, joints, stretches};
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths, run_names};
+use crate::geometry::joined::{
+    Groups, Image, Place, Stretch, is_symmetric, joined_by, joints, piece_of, stretches,
+};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, edge_name, paths, run_names};
 use crate::{Code, Design, Diagnostic, EdgeRun, Face, Kind, Layer, Seam, Severity};
 
 pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
@@ -187,6 +189,63 @@ fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Op
     ))
 }
 
+/// Where a layer has to jump from the end of one of its edges to the start of the next one: they are two
+/// places of one piece, or other seams hold them apart. `None` where they can lie next to each other.
+fn held_apart(design: &Design, groups: &Groups, path: &Path, joint: usize) -> Option<String> {
+    let place = |leg: &Leg, at: f64| Place::new(leg, at).name(design);
+    let (here, there) = (path.legs.get(joint)?, path.legs.get(joint + 1)?);
+    let (end, start) = (place(here, here.end), place(there, there.begin));
+    // Straps and the like are bent as needed.
+    let piece = |place: &str| piece_of(design, place).filter(|p| !design.trims.contains_key(*p));
+    let on_one_piece = groups.with(&end).find_map(|a| {
+        let on = piece(a)?;
+        let other = groups.with(&start).find(|b| piece(b) == Some(on))?;
+        Some((a.to_owned(), other.to_owned()))
+    });
+    // An edge that is sewn on there, and that the layer passes elsewhere.
+    let passed = |at: &str, not: usize| {
+        let others = path.legs.iter().enumerate().filter(|(i, _)| *i != not);
+        let mut ends = others.flat_map(|(_, leg)| [place(leg, leg.begin), place(leg, leg.end)]);
+        ends.find(|other| other != at && groups.has_both(at, other))
+    };
+    let (one, other) = on_one_piece.or_else(|| {
+        let (one, other) = (passed(&end, joint), passed(&start, joint + 1));
+        let is_held = one.is_some() || other.is_some();
+        is_held.then(|| {
+            (
+                one.unwrap_or_else(|| end.clone()),
+                other.unwrap_or_else(|| start.clone()),
+            )
+        })
+    })?;
+    let told = |place: &str, held: &str| {
+        if place == held {
+            place.to_owned()
+        } else {
+            format!("{place}, which is sewn to {held}")
+        }
+    };
+    Some(format!(
+        "the first ends at {}, and the second starts at {}",
+        told(&end, &one),
+        told(&start, &other)
+    ))
+}
+
+/// Where a seam can go on from the end of an edge.
+fn joined_at(design: &Design, groups: &Groups, end: &str) -> Option<String> {
+    let here = piece_of(design, end);
+    let others = groups.with(end).filter_map(|place| piece_of(design, place));
+    let others: BTreeSet<&str> = others.filter(|piece| Some(*piece) != here).collect();
+    let named: Vec<String> = others.iter().map(|piece| format!("\"{piece}\"")).collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "at {end}, the seam can go on along {}. Check which piece belongs there, and that every layer lists its edges from the same end",
+            named.join(" or ")
+        )
+    })
+}
+
 /// Edges that follow each other in a layer have to be joined where they meet.
 fn loose_joints(design: &Design) -> Vec<Diagnostic> {
     let mut found = Vec::new();
@@ -198,27 +257,38 @@ fn loose_joints(design: &Design) -> Vec<Diagnostic> {
         let groups = joined_by(design, others.map(|(n, s)| (n.as_str(), s)));
         for (path, layer) in paths(design, seam).iter().zip(&seam.layers) {
             let around = listed_around(design, seam, layer, path);
-            for (here, there, end, start) in joints(design, path) {
+            for (joint, (here, there, end, start)) in joints(design, path).into_iter().enumerate() {
                 if end == start || groups.has_both(&end, &start) {
                     continue;
                 }
-                let message = format!(
-                    "seam \"{name}\" goes from {}.{} on to {}.{}, but nothing joins the two where they meet",
-                    here.piece, here.edge, there.piece, there.edge
+                let goes = format!(
+                    "seam \"{name}\" goes from {} on to {}",
+                    edge_name(design, here),
+                    edge_name(design, there)
                 );
-                // One piece of fabric cannot jump. Two pieces can be left open between them.
-                let problem = if here.piece == there.piece {
+                // One piece of fabric cannot jump. Two pieces can be left open between them, unless
+                // other seams hold them apart.
+                let apart = held_apart(design, &groups, path, joint);
+                let problem = if let Some(places) = &apart {
+                    let message = format!("{goes}, but the two do not meet: {places}");
                     Diagnostic::error(Code::LooseJoint, message)
                 } else {
-                    Diagnostic::warning(Code::LooseJoint, message)
+                    let message = format!("{goes}, but nothing joins the two where they meet");
+                    if here.piece == there.piece {
+                        Diagnostic::error(Code::LooseJoint, message)
+                    } else {
+                        Diagnostic::warning(Code::LooseJoint, message)
+                    }
                 };
+                let next = apart.is_some().then(|| joined_at(design, &groups, &end));
+                let help = around.clone().or(next.flatten());
                 found.push(
                     problem
-                        .with_help(around.as_deref().unwrap_or(LISTING))
+                        .with_help(help.as_deref().unwrap_or(LISTING))
                         .at(design.source(Kind::Seam, name)),
                 );
                 // The rest of the list is wrong in the same way.
-                if around.is_some() {
+                if around.is_some() || apart.is_some() {
                     break;
                 }
             }

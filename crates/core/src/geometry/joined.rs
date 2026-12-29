@@ -115,9 +115,25 @@ impl Groups {
         &self.groups
     }
 
+    /// The place itself, and all that is joined to it.
+    pub fn with<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        let group = self.of.get(name).map(|at| &self.groups[*at]);
+        let others = group.into_iter().flatten().map(String::as_str);
+        std::iter::once(name).chain(others.filter(move |other| *other != name))
+    }
+
     pub fn has_both(&self, a: &str, b: &str) -> bool {
         self.of.get(a).is_some_and(|at| self.of.get(b) == Some(at))
     }
+}
+
+/// The piece that a place is on, from the name of the place.
+pub(crate) fn piece_of<'a>(design: &'a Design, place: &str) -> Option<&'a str> {
+    let is_on = |piece: &&String| {
+        let rest = place.strip_prefix(piece.as_str());
+        rest.is_some_and(|rest| rest.starts_with('.'))
+    };
+    design.pieces.keys().find(is_on).map(String::as_str)
 }
 
 /// What a set of seams brings together, by the names of places.

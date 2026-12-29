@@ -1161,3 +1161,39 @@ steps([{step}])
     assert_eq!(sheet("attach(web, to = p, at = \"m\")"), []);
     assert_eq!(sheet("topstitch(p.left.part(0, 0.25))"), [Code::Evaluation]);
 }
+
+/// A seam can pass a slit between two pieces, which stays open. It cannot leave out a piece that is sewn in
+/// between.
+#[test]
+fn a_seam_goes_on_from_one_piece_to_the_next() {
+    let edge = |order: &str| {
+        let source = r#"
+a, b, c = [piece(n, square) for n in ["a", "b", "c"]]
+band = piece("band", rectangle("band", 80 * cm, 10 * cm))
+seam("one", a.right, b.left, allowance = 1 * cm)
+seam("two", b.right, c.left, allowance = 1 * cm)
+seam("edge", band.top, ORDER, allowance = 1 * cm)
+finish([p.top for p in [a, b, c] if p.top not in ORDER], "raw", allowance = 5 * mm)
+plain([a.bottom, b.bottom, c.bottom, a.left, c.right, band.bottom, band.left, band.right])
+steps([sew("one"), sew("two"), sew("edge")])
+"#;
+        let source = START.to_owned() + &source.replace("ORDER", order);
+        let design = evaluate("test.star", &source).expect("the design runs");
+        let loose = check(&design)
+            .into_iter()
+            .filter(|d| d.code == Code::LooseJoint);
+        loose.map(|d| (d.severity, d.message)).collect::<Vec<_>>()
+    };
+    assert_eq!(edge("[a.top, b.top]"), []);
+    let goes = |from: &str, to: &str| format!("seam \"edge\" goes from {from} on to {to}, but");
+    let slit = format!(
+        "{} nothing joins the two where they meet",
+        goes("c.top", "a.top")
+    );
+    assert_eq!(edge("[c.top, a.top]"), [(Severity::Warning, slit)]);
+    let left_out = format!(
+        "{} the two do not meet: the first ends at a.c, which is sewn to b.d, and the second starts at c.d, which is sewn to b.c",
+        goes("a.top", "c.top")
+    );
+    assert_eq!(edge("[a.top, c.top]"), [(Severity::Error, left_out)]);
+}
