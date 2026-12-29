@@ -230,6 +230,13 @@ pub(crate) fn pleat_name<'a>(design: &'a Design, name: &'a str) -> &'a str {
         .unwrap_or(name)
 }
 
+/// How the visible fold of a pleat moves when it is folded, as the panel is drawn.
+pub(crate) fn pleat_move(panel: &Panel, dart: &Dart) -> Option<Vec2> {
+    let over = dart.pleat.as_ref()?.over;
+    let ends = Mouth::new(panel, dart)?.ends;
+    Some(ends[1 - over] - ends[over])
+}
+
 /// The two lines of a pleat. The fabric is folded along the first one, and the fold is laid onto
 /// the second one.
 #[derive(Debug, Clone, PartialEq)]
