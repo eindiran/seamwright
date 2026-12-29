@@ -7,6 +7,7 @@
 mod args;
 mod conditions;
 mod draft;
+mod lay;
 mod load;
 mod loose;
 mod math;

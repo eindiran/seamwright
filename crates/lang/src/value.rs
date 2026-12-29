@@ -216,6 +216,8 @@ pub(crate) enum Item {
     },
     Layer {
         edges: Vec<EdgeRef>,
+        /// The piece, for a layer that is one with all its edges.
+        whole: Option<ItemValue>,
         face: Option<Face>,
         ease: f64,
         allowance_mm: Option<f64>,
@@ -310,7 +312,7 @@ impl ItemValue {
         value.downcast_ref::<Self>().map(|v| Arc::clone(&v.0))
     }
 
-    fn edge(&self, edge: &str) -> Option<Self> {
+    pub fn edge(&self, edge: &str) -> Option<Self> {
         let (panel, piece, shape) = match &*self.0 {
             Item::Panel { name, shape, .. } => (name, None, shape),
             Item::Piece {

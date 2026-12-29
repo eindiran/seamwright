@@ -199,20 +199,24 @@ flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
 
 `edges(piece, *, but = None, backward = False)`
 
-All edges of a piece in order. `but` leaves out one or several, and the list starts after them. `backward` lists them
-the other way around, for the layer of a seam that lies face down. It starts with the same edge, so that edge has to be symmetric. For
-other shapes, such as a star, cut the second piece with `mirrored = True`: it is turned around already, and needs no
-`backward`.
+All edges of a piece in order, for `hem()` and `finish()`, or for a seam that passes several pieces. `but` leaves out one
+or several, and the list starts after them. `backward` lists them the other way around, for the layer of a seam that lies
+face down. The list starts with the same edge then, so that edge has to be symmetric. A mirrored piece is turned around
+already, and needs no `backward`.
 
 ## Seams
 
 ### seam
 
-`seam(name, *layers, allowance, kind = "plain", opening = None, open_for = None, caught = [])`
+`seam(name, *layers, but = None, allowance, kind = "plain", opening = None, open_for = None, caught = [])`
 
-Sews two or more layers along one line. A layer is an edge, a list of edges that follow each other, or a `layer()`.
+Sews two or more layers along one line. A layer is a piece, an edge, a list of edges that follow each other, or a
+`layer()` of one of them.
 
-- List every layer **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
+- **Pieces** of one shape, or of like ones, are sewn all around, or `but` for the edges with these names on the first
+  piece: `seam("around", front, back, but = "top", allowance = sa)`. The edges that lie on each other are found, and
+  need no order
+- List every layer of edges **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
   direction: the way that its layer faces decides which of its ends meets which
 - The first layer lies at the bottom with its right side up, and the others lie on it with their right side down. So
   the right edge of one piece meets the left edge of another
@@ -241,9 +245,9 @@ inside = rectangle("inside", cotton, width, height)
 front, back = piece("front", body), piece("back", body)
 lining_front, lining_back = piece("lining_front", inside), piece("lining_back", inside)
 
-seam("flap", edges(flap, but = "hinge"), edges(flap_under, but = "hinge", backward = True), allowance = sa)
-seam("around", edges(front, but = "top"), edges(back, but = "top", backward = True), allowance = sa)
-seam("lining", edges(lining_front, but = "top"), edges(lining_back, but = "top", backward = True), allowance = sa, opening = (45 * pct, 60 * pct))
+seam("flap", flap, flap_under, but = "hinge", allowance = sa)
+seam("around", front, back, but = "top", allowance = sa)
+seam("lining", lining_front, lining_back, but = "top", allowance = sa, opening = (45 * pct, 60 * pct))
 ```
 
 ### layer
@@ -492,8 +496,8 @@ work is closed: `stack([pad, front])`. Batting that a seam holds is its first or
 to the left: `[p.top for p in reversed(top[r])]` to `[p.bottom for p in reversed(top[r + 1])]`. The picture and the PDF
 show the layout.
 
-**Quilt or pot holder.** Make every layer a layer of one `"bound"` seam with an allowance of 0. The backing comes first,
-right side down: `edges(back, backward = True)`.
+**Quilt or pot holder.** Make every piece a layer of one `"bound"` seam with an allowance of 0, the backing first:
+`seam("edge", back, batting, top, kind = "bound", allowance = 0 * mm)`.
 
 **Limb of a toy.** Sew two layers, turn them through the open end, and stuff them through it. Then a seam of the body
 catches the end, or `attach([arm.top, arm_under.top], to = body, at = "shoulder")` sews it on by hand.

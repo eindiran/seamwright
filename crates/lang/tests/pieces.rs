@@ -1,4 +1,4 @@
-//! Pieces: the fabric that each is cut from.
+//! Pieces: the fabric that each is cut from, and whole pieces as the layers of a seam.
 
 mod common;
 
@@ -84,4 +84,120 @@ for p in [front, back]:
         unfinished(&format!(r#"seam("s", pad.bottom, {front_and_back}"#)),
         1
     );
+}
+
+const MITT: &str = r#"
+mitt = panel("mitt", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (17 * cm, 0 * cm), "heel": (17 * cm, 8 * cm), "tip": (23 * cm, 17 * cm), "crotch": (17 * cm, 18 * cm), "top": (8 * cm, 31 * cm), "s": (0 * cm, 22 * cm)},
+    edges = {"wrist": line("a", "b"), "side": line("b", "heel"), "out": line("heel", "tip"), "in": line("tip", "crotch"), "finger": line("crotch", "top"), "round": line("top", "s"), "outer": line("s", "a")})
+"#;
+
+const STAR: &str = r#"
+points, outline = {}, {}
+for i in range(5):
+    a = 90 * deg + 72 * deg * i
+    points["tip_%d" % i] = (20 * cm * cos(a), 20 * cm * sin(a))
+    points["dip_%d" % i] = (8 * cm * cos(a + 36 * deg), 8 * cm * sin(a + 36 * deg))
+for i in range(5):
+    outline["a%d" % i] = line("tip_%d" % i, "dip_%d" % i)
+    outline["b%d" % i] = line("dip_%d" % i, "tip_%d" % ((i + 1) % 5))
+star = panel("star", fabric = canvas, points = points, edges = outline)
+"#;
+
+/// The edges of each layer, in the order in which the seam passes them.
+fn layers(source: &str) -> Vec<Vec<String>> {
+    let source = format!("{START}{MITT}{STAR}{source}");
+    let design = evaluate("test.star", &source).unwrap_or_else(|e| panic!("{e:?}"));
+    let layers = design.seams["s"].layers.iter();
+    layers
+        .map(|l| l.runs.iter().map(|r| r.edge.clone()).collect())
+        .collect()
+}
+
+/// Seen from above, the right edge of one piece lies on the left edge of the one that is turned over on it.
+#[test]
+fn whole_pieces_are_paired_as_they_lie() {
+    let found = layers(
+        r#"x, y = piece("x", square), piece("y", square)
+seam("s", x, y, but = "left", allowance = 1 * cm)"#,
+    );
+    assert_eq!(
+        found,
+        [["bottom", "right", "top"], ["bottom", "left", "top"]]
+    );
+
+    // No edge of a star lies on itself when the star is turned over.
+    let found = layers(
+        r#"x, y = piece("x", star), piece("y", star)
+seam("s", x, y, allowance = 1 * cm)"#,
+    );
+    assert_eq!(found[0][..3], ["a0", "b0", "a1"]);
+    assert_eq!(found[1][..3], ["b4", "a4", "b3"]);
+
+    let mirrored = r#"x, y = piece("x", mitt), piece("y", mitt, mirrored = True)
+"#;
+    let found =
+        layers(&(mirrored.to_owned() + r#"seam("s", x, y, but = "wrist", allowance = 1 * cm)"#));
+    assert_eq!(found[0], ["side", "out", "in", "finger", "round", "outer"]);
+    assert_eq!(found[0], found[1]);
+}
+
+/// What is written with whole pieces is the same seam as with lists of edges.
+#[test]
+fn whole_pieces_and_lists_of_edges_make_one_seam() {
+    let start = r#"x, y = piece("x", mitt), piece("y", mitt, mirrored = True)
+p, q = piece("p", mitt, batting), piece("q", mitt, batting, mirrored = True)
+v, w = piece("v", square), piece("w", square)
+flat = piece("flat", square, batting)
+on = lambda p: edges(p, but = "wrist")
+"#;
+    let seam = |line: &str| {
+        let source = format!("{START}{MITT}{start}{line}");
+        let design = evaluate("test.star", &source).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+        design.seams["s"].clone()
+    };
+    for (whole, listed) in [
+        (
+            r#"seam("s", p, x, y, q, but = "wrist", allowance = 1 * cm)"#,
+            r#"seam("s", on(p), on(x), on(y), on(q), allowance = 1 * cm)"#,
+        ),
+        (
+            r#"seam("s", v, layer(w, face = "down", ease = 2 * pct), but = ["top"], allowance = 1 * cm)"#,
+            r#"seam("s", edges(v, but = "top"), layer(edges(w, but = "top", backward = True), face = "down", ease = 2 * pct), allowance = 1 * cm)"#,
+        ),
+        (
+            r#"seam("s", v, flat, w, kind = "bound", allowance = 0 * cm)"#,
+            r#"seam("s", edges(v), edges(flat, backward = True), edges(w, backward = True), kind = "bound", allowance = 0 * cm)"#,
+        ),
+    ] {
+        assert_eq!(seam(whole), seam(listed), "{whole}");
+    }
+}
+
+#[test]
+fn pieces_that_cannot_be_paired_are_explained() {
+    let start = MITT.to_owned()
+        + r#"x, y, other = piece("x", mitt), piece("y", mitt), piece("other", square)
+long = piece("long", rectangle("long", canvas, 90 * cm, 5 * cm))
+"#;
+    for (seam, says) in [
+        ("x, y", "\"y\" lies on piece \"x\" the wrong way around"),
+        (
+            "x, other",
+            "piece \"x\" has 7 edges and piece \"other\" has 4",
+        ),
+        ("other, long", "drawn too differently"),
+        ("other, long.top", "Give all of them in one of the two ways"),
+        (
+            "other, long, but = \"botom\"",
+            "has no edge \"botom\". It has bottom,",
+        ),
+        (
+            "other.top, long.top, but = \"top\"",
+            "the layers here are lists of edges",
+        ),
+    ] {
+        let found = error(&format!("{start}seam(\"s\", {seam}, allowance = 1 * cm)"));
+        assert!(found.contains(says), "{seam}: {found}");
+    }
 }

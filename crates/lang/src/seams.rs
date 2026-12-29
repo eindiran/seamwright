@@ -16,7 +16,10 @@ use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::tuple::UnpackTuple;
 
-use crate::args::{Pair, allowance, edge_refs, edit, insert, length, place, whole_edges, wrong};
+use crate::args::{
+    Pair, allowance, edge_refs, edit, insert, length, place, texts, whole_edges, wrong,
+};
+use crate::lay::{Lying, paired};
 use crate::number::{Dimension, Number};
 use crate::scope::named;
 use crate::value::{EdgePart, EdgeRef, Item, ItemValue, Place};
@@ -38,6 +41,8 @@ fn kind(name: &str) -> anyhow::Result<SeamKind> {
 struct Written<'v> {
     kind: SeamKind,
     layers: Vec<Value<'v>>,
+    /// Edges that are not sewn, where the layers are pieces.
+    left_out: Option<Vec<String>>,
     allowance_mm: Option<f64>,
     opening: Option<(Value<'v>, Value<'v>)>,
     open_for: Option<String>,
@@ -108,6 +113,10 @@ impl Written<'_> {
                 other.allowance_mm
             );
         }
+        let is_whole = layers.iter().any(|l| l.whole.is_some());
+        if !is_whole && self.left_out.is_some() {
+            bail!("but leaves out edges of pieces, and the layers here are lists of edges");
+        }
         // A binding goes around the outside of the finished work, with the backing below.
         if kind == SeamKind::Bound && layers.iter().all(|l| l.allowance_mm <= 0.0) {
             for (i, layer) in layers
@@ -118,10 +127,18 @@ impl Written<'_> {
                 layer.face = if i == 0 { Face::Down } else { Face::Up };
             }
         }
-        if matches!(
+        let is_batting_free = matches!(
             kind,
             SeamKind::Plain | SeamKind::French | SeamKind::FlatFelled
-        ) {
+        );
+        if is_whole {
+            let left_out = self.left_out.unwrap_or_default();
+            if is_batting_free {
+                face_around_batting(&mut layers, design, kind);
+            }
+            pair_edges(&mut layers, design, kind, &left_out)?;
+        }
+        if is_batting_free {
             face_around_batting(&mut layers, design, kind);
         }
         if self.open_for.is_some() && self.opening.is_none() {
@@ -177,18 +194,56 @@ impl Written<'_> {
     }
 }
 
-/// Batting has no right side. So the first fabric lies right side up and the next ones down, wherever
-/// batting is in the list, and batting lies as its edges are listed.
-fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamKind) {
+/// Finds the edges of layers that are written as pieces. Their faces are known, but for that of batting.
+fn pair_edges(
+    layers: &mut [WrittenLayer],
+    design: &Design,
+    kind: SeamKind,
+    left_out: &[String],
+) -> anyhow::Result<()> {
+    let is_padding = if kind == SeamKind::Bound {
+        vec![false; layers.len()]
+    } else {
+        padding_among(layers, design)
+    };
+    let mut lying = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let Some(piece) = &layer.whole else {
+            bail!(
+                "some layers are pieces, and others lists of edges. Give all of them in one of the two ways"
+            );
+        };
+        let Item::Piece { piece: known, .. } = &*piece.0 else {
+            bail!("{piece} is no piece");
+        };
+        let is_free = !layer.is_face_given && is_padding[i];
+        lying.push(Lying {
+            piece: piece.clone(),
+            is_turned: (!is_free).then(|| kind.reverses(i, layer.face, known.mirrored)),
+        });
+    }
+    for (layer, edges) in layers.iter_mut().zip(paired(design, &lying, left_out)?) {
+        layer.edges = edges;
+    }
+    Ok(())
+}
+
+/// Which layers only pad the others, of which there are at least two then.
+fn padding_among(layers: &[WrittenLayer], design: &Design) -> Vec<bool> {
     let padding = |felt_pads: bool| -> Option<Vec<bool>> {
         let is_pad = |l: &WrittenLayer| l.is_padding(design) && (felt_pads || !l.is_felt(design));
         let is_padding: Vec<bool> = layers.iter().map(is_pad).collect();
         (is_padding.iter().filter(|is| !**is).count() >= 2).then_some(is_padding)
     };
     // Felt pads two layers of cloth, and is the cloth where batting pads it.
-    let Some(is_padding) = padding(true).or_else(|| padding(false)) else {
-        return;
-    };
+    let found = padding(true).or_else(|| padding(false));
+    found.unwrap_or_else(|| vec![false; layers.len()])
+}
+
+/// Batting has no right side. So the first fabric lies right side up and the next ones down, wherever
+/// batting is in the list, and batting lies as its edges are listed.
+fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamKind) {
+    let is_padding = padding_among(layers, design);
     let fabrics: Vec<usize> = (0..layers.len()).filter(|i| !is_padding[*i]).collect();
     if fabrics.len() == layers.len() {
         return;
@@ -268,9 +323,24 @@ fn runs(edge: EdgeRef, is_reversed: impl Fn(bool) -> bool) -> Vec<EdgeRun> {
     runs
 }
 
+/// The edges of a layer, or a piece with all of its edges.
+fn edges_or_piece(value: Value<'_>) -> anyhow::Result<(Vec<EdgeRef>, Option<ItemValue>)> {
+    let piece = ItemValue::of(value).filter(|i| matches!(&**i, Item::Piece { .. }));
+    let Some(piece) = piece.map(ItemValue) else {
+        return Ok((edge_refs(value)?, None));
+    };
+    let edges = piece.around(&[], false)?;
+    let edges = edges.iter().filter_map(|edge| match &*edge.0 {
+        Item::Edge(edge) => Some(edge.clone()),
+        _ => None,
+    });
+    Ok((edges.collect(), Some(piece)))
+}
+
 /// A layer as an author wrote it, with its edges in the order given.
 struct WrittenLayer {
     edges: Vec<EdgeRef>,
+    whole: Option<ItemValue>,
     face: Face,
     is_face_given: bool,
     ease: f64,
@@ -284,20 +354,26 @@ impl WrittenLayer {
         kind: SeamKind,
         default_allowance: Option<f64>,
     ) -> anyhow::Result<Self> {
-        let (edges, face, ease, own_allowance) = match ItemValue::of(value).as_deref() {
-            Some(Item::Layer {
-                edges,
-                face,
-                ease,
-                allowance_mm,
-            }) => (edges.clone(), *face, *ease, *allowance_mm),
-            _ => (edge_refs(value)?, None, 0.0, None),
+        let item = ItemValue::of(value);
+        let (edges, whole, face, ease, own_allowance) = if let Some(Item::Layer {
+            edges,
+            whole,
+            face,
+            ease,
+            allowance_mm,
+        }) = item.as_deref()
+        {
+            (edges.clone(), whole.clone(), *face, *ease, *allowance_mm)
+        } else {
+            let (edges, whole) = edges_or_piece(value)?;
+            (edges, whole, None, 0.0, None)
         };
         let allowance_mm = own_allowance
             .or(default_allowance)
             .context("give the seam an allowance, such as allowance = 10 * mm")?;
         Ok(Self {
             edges,
+            whole,
             is_face_given: face.is_some(),
             // Right sides together, unless the author says otherwise. A lapped seam is sewn from
             // the right side, with every layer facing up.
@@ -319,8 +395,8 @@ impl WrittenLayer {
             let name = &edge.piece.as_ref()?.name;
             let material = design.material_of(name)?;
             let is_thick = material.thickness_mm.is_none_or(|t| t > LOFTY_MM);
-            let is_whole =
-                self.edges.iter().map(|e| e.parts.len()).sum::<usize>() == panel.outline.len();
+            let is_whole = self.whole.is_some()
+                || self.edges.iter().map(|e| e.parts.len()).sum::<usize>() == panel.outline.len();
             let has_no_sides = material.construction == Construction::Nonwoven;
             Some(
                 has_no_sides
@@ -433,8 +509,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] ease: Option<Value<'v>>,
         #[starlark(require = named)] allowance: Option<Value<'v>>,
     ) -> anyhow::Result<ItemValue> {
+        let (edges, whole) = edges_or_piece(edges)?;
         Ok(ItemValue::new(Item::Layer {
-            edges: edge_refs(edges)?,
+            edges,
+            whole,
             face: match face {
                 None => None,
                 Some("up") => Some(Face::Up),
@@ -450,6 +528,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         name: &str,
         #[starlark(args)] layers: UnpackTuple<Value<'v>>,
         #[starlark(require = named)] allowance: Option<Value<'v>>,
+        #[starlark(require = named)] but: Option<Value<'v>>,
         #[starlark(require = named, default = "plain")] kind: &str,
         #[starlark(require = named, default = NoneOr::None)] opening: NoneOr<Pair<'v>>,
         #[starlark(require = named, default = NoneOr::None)] open_for: NoneOr<String>,
@@ -461,6 +540,10 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         let written = Written {
             kind: self::kind(kind)?,
             layers: layers.items,
+            left_out: but
+                .filter(|v| !v.is_none())
+                .map(|v| texts(v, "the name of an edge"))
+                .transpose()?,
             allowance_mm: allowance.map(self::allowance).transpose()?,
             opening: opening.into_option(),
             open_for: open_for.into_option(),
