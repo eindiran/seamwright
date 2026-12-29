@@ -182,7 +182,7 @@ impl<'a> Work<'a> {
                         "seam \"{seam}\" is worked before it is sewn"
                     ))]
                 }
-                Target::Seam { .. } | Target::Edges { .. } | Target::Piece { .. } => Vec::new(),
+                _ => Vec::new(),
             },
             Operation::Attach { what, piece, .. } => match what {
                 Attached::Trim { trim, .. } => {

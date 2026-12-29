@@ -70,22 +70,26 @@ pub(crate) fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> V
     let length = paths.first().map_or(0.0, |p| p.length_mm);
     let mut stops: Vec<f64> = paths
         .iter()
-        .flat_map(Path::joints)
+        .flat_map(Path::stops)
         .chain([0.0, 1.0])
         .collect();
     stops.sort_by(f64::total_cmp);
     stops.dedup_by(|a, b| (*a - *b).abs() * length < SAME_PLACE_MM);
     let stretch = |stop: &[f64]| {
         let middle = f64::midpoint(stop[0], stop[1]);
+        // The other layers go on along the zip, and this one does not.
+        if paths.iter().any(|p| p.is_zip(middle)) {
+            return None;
+        }
         let legs: Vec<&Leg> = paths.iter().filter_map(|p| p.leg_at(middle)).collect();
         let end = |fraction: f64| legs.iter().map(|leg| Place::new(leg, fraction)).collect();
-        Stretch {
+        Some(Stretch {
             seam: name,
             ends: [end(stop[0]), end(stop[1])],
             middle: end(middle),
-        }
+        })
     };
-    stops.windows(2).map(stretch).collect()
+    stops.windows(2).filter_map(stretch).collect()
 }
 
 /// Groups of names that belong together.
@@ -160,14 +164,18 @@ pub(crate) fn ends_of(design: &Design, path: &Path) -> Option<(String, String)> 
 }
 
 /// Pairs of edges that a layer passes one after the other, with the names of the two places that
-/// have to be joined for that.
+/// have to be joined for that. A zip between them joins them, and then both have one name.
 pub(crate) fn joints<'a>(
     design: &Design,
     path: &Path<'a>,
 ) -> Vec<(&'a EdgeRun, &'a EdgeRun, String, String)> {
     let joint = |pair: &[Leg<'a>]| {
         let end = Place::new(&pair[0], pair[0].end).name(design);
-        let start = Place::new(&pair[1], pair[1].begin).name(design);
+        let start = if path.is_zip(f64::midpoint(pair[0].end, pair[1].begin)) {
+            end.clone()
+        } else {
+            Place::new(&pair[1], pair[1].begin).name(design)
+        };
         (pair[0].run, pair[1].run, end, start)
     };
     path.legs.windows(2).map(joint).collect()

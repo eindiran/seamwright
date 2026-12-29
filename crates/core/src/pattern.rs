@@ -159,9 +159,11 @@ fn visible_joints(design: &Design, path: &Path) -> Vec<f64> {
         !shared.any(|(_, angle)| (angle - 180.0).abs() < SMOOTH_DEG)
     };
     let pairs = path.legs.windows(2);
-    pairs
+    let joints = pairs
         .filter(|pair| is_visible(pair))
-        .map(|pair| pair[1].begin)
+        .map(|pair| pair[1].begin);
+    joints
+        .chain(path.zips.iter().map(|zip| zip.begin))
         .collect()
 }
 
@@ -175,7 +177,7 @@ fn notch_fractions(design: &Design, seam: &Seam, paths: &[Path]) -> Vec<Vec<f64>
     }
     let length = paths.first().map_or(0.0, |p| p.length_mm);
     let is_near = |a: f64, b: f64| (a - b).abs() * length < SAME_PLACE_MM;
-    let all: Vec<Vec<f64>> = paths.iter().map(Path::joints).collect();
+    let all: Vec<Vec<f64>> = paths.iter().map(Path::stops).collect();
     let visible: Vec<Vec<f64>> = paths.iter().map(|p| visible_joints(design, p)).collect();
     let has = |list: &[f64], fraction: f64| list.iter().any(|f| is_near(*f, fraction));
 

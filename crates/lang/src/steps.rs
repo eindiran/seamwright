@@ -14,8 +14,8 @@ use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::{UnpackValue, Value};
 
 use crate::args::{
-    Pair, edges_or_target, edit, one_or_many, piece_name, point, seam_name, trim_name, whole_edges,
-    wrong,
+    Pair, edges_or_target, edit, one_or_many, piece_name, point, seam_name, trim_name, way_in,
+    whole_edges, wrong,
 };
 use crate::scope::draft;
 use crate::value::{Item, ItemValue};
@@ -114,7 +114,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<ItemValue> {
         Ok(ItemValue::step(
             Operation::Turn {
-                through: edges_or_target(through, eval)?,
+                through: way_in(through, eval)?,
             },
             note,
         ))
@@ -297,7 +297,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         }
         let operation = Operation::Stuff {
             what,
-            through: edges_or_target(through, eval)?,
+            through: way_in(through, eval)?,
             size_mm: size.map(|s| [s.x, s.y]),
         };
         Ok(ItemValue::step(operation, note))

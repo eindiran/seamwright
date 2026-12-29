@@ -159,7 +159,12 @@ fn joints(path: &Path) -> Vec<(f64, bool)> {
     };
     let all = path.legs.windows(2).map(joint);
     let shown = all.filter(|(is_one, turn, _)| !is_one || *turn > CORNER_DEG);
-    shown.map(|(is_one, _, at)| (at, is_one)).collect()
+    let zips = path.zips.iter().flat_map(|zip| [zip.begin, zip.end]);
+    let zips = zips.map(|at| (at, true));
+    shown
+        .map(|(is_one, _, at)| (at, is_one))
+        .chain(zips)
+        .collect()
 }
 
 /// The places of a seam that a rectangle in it is notched at, as fractions, each with what it is for.

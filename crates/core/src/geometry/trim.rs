@@ -142,14 +142,22 @@ pub(crate) fn seam_length(design: &Design, seam: &Seam) -> f64 {
     paths(design, seam).first().map_or(0.0, |p| p.length_mm)
 }
 
+/// The seams that hold a zip by its sides.
+pub(crate) fn holding<'a>(design: &'a Design, zipper: &str) -> impl Iterator<Item = &'a String> {
+    let seams = design.seams.iter();
+    let is_it = move |seam: &Seam| seam.zip.as_ref().is_some_and(|z| z.zipper == *zipper);
+    seams
+        .filter(move |(_, seam)| is_it(seam))
+        .map(|(name, _)| name)
+}
+
 /// The shortest zip to buy for the seams that hold it, or the length that the design gives.
 #[must_use]
 pub(crate) fn zip_length_mm(design: &Design, name: &str) -> f64 {
     /// What sticks out at both ends together, so that the slider stays out of the way.
     const OUT_MM: f64 = 40.0;
-    let is_it = |seam: &&Seam| seam.zip.as_ref().is_some_and(|z| z.zipper == name);
-    let seams = design.seams.values().filter(is_it);
-    let longest = seams.map(|s| seam_length(design, s)).fold(0.0, f64::max);
+    let seams = holding(design, name).map(|seam| seam_length(design, &design.seams[seam]));
+    let longest = seams.fold(0.0, f64::max);
     design.zippers[name].length_mm.unwrap_or(longest + OUT_MM)
 }
 

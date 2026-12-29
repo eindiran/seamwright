@@ -323,8 +323,9 @@ A zip that two seams hold by its sides, each between a fabric and its lining. `w
 the opening of one seam, use `insert_zip()`.
 
 `left` and `right` are its sides, and `visible` is the width that shows. Both seams list the fabric first, then the side
-of the zip, then the lining, and take their allowance from the zip. The instructions say when to open it, so that the
-work can be turned:
+of the zip, then the lining, and take their allowance from the zip. A seam across an end of the zip lists the pieces on
+both sides of it, such as `[gusset_front.low, gusset_back.low]`, and that width is counted between them. The instructions
+say when to open it, so that the work can be turned:
 
 ```py
 load("@blocks/shapes.star", "rectangle")
@@ -351,7 +352,7 @@ which is added to the instructions.
 | `insert_zip(seam, *, what = "zip")` | Sews a zip into the opening of a seam |
 | `work(edges)` | Works the hem or the finish of edges, in one go |
 | `press(on)`, `topstitch(on)` | Presses, or stitches along, a seam or edges |
-| `turn(through)` | Turns the work right side out, through an open seam or through edges that are still open |
+| `turn(through)` | Turns the work right side out, through an open seam, a `zipper()`, or edges that are still open |
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes or quilts them |
 | `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is the place of its point (0, 0), as both panels are drawn, or a mark |

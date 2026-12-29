@@ -151,6 +151,16 @@ pub(crate) fn edges_or_target(
     target(value, eval)
 }
 
+/// Where work is turned or filled: as [`edges_or_target`], or a zip.
+pub(crate) fn way_in(value: Value<'_>, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Target> {
+    match ItemValue::of(value).as_deref() {
+        Some(Item::Zipper { name, .. }) => Ok(Target::Zip {
+            zipper: name.clone(),
+        }),
+        _ => edges_or_target(value, eval),
+    }
+}
+
 fn target(value: Value<'_>, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Target> {
     if let Some(item) = ItemValue::of(value) {
         match &*item {

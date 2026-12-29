@@ -11,6 +11,8 @@ use crate::check::fit::{sides, turn};
 use crate::geometry::joined::{Stretch, joined_by, stretches};
 use crate::geometry::outline::EdgeShape;
 use crate::geometry::path::{Leg, edge_names, open_length, paths};
+use crate::geometry::trim::{holding as holding_zip, seam_length};
+use crate::work::form::Form;
 use crate::work::nest::Meeting;
 use crate::work::order::{facing, holding};
 use crate::{Code, Design, Diagnostic, EdgeName, EdgeRun, Layer, Operation, Seam, Target};
@@ -224,8 +226,37 @@ impl<'a> Work<'a> {
         (joined.into_iter().filter(is_part).collect(), seams)
     }
 
-    /// True when no gap and no edge of a form is open.
+    /// A piece that holds a zip, once both sides of the zip are sewn.
+    fn behind_zip(&self, zipper: &str) -> Option<&'a str> {
+        let seams: Vec<&String> = holding_zip(self.design, zipper).collect();
+        let is_sewn = seams.iter().all(|s| self.sewn.contains(s.as_str()));
+        let [first, _, ..] = seams[..] else {
+            return None;
+        };
+        if !is_sewn {
+            return None;
+        }
+        Some(&self.design.seams[first].layers[0].runs[0].piece)
+    }
+
+    /// Whether anything is open around the form of a piece. A zip opens the inside of a pouch, and not what lies
+    /// between its shell and a lining that is closed.
+    fn is_way_in(&self, piece: &'a str) -> bool {
+        let (_, seams) = self.whole_form(piece);
+        let form = Form::new(self.design, piece, seams, |s| !self.closed.contains(s));
+        !form.openings.is_empty()
+    }
+
+    /// True when no gap, no zip, and no edge of a form is open.
     pub(super) fn is_shut(&self, work: &[&'a str], seams: &BTreeSet<&str>) -> bool {
+        let mut zips = self
+            .design
+            .zippers
+            .keys()
+            .filter_map(|z| self.behind_zip(z));
+        if zips.any(|piece| work.contains(&piece) && self.is_way_in(piece)) {
+            return false;
+        }
         let is_gap = |name: &&&str| {
             self.design.seams[**name].opening.is_some() && !self.closed.contains(*name)
         };
@@ -485,6 +516,33 @@ impl<'a> Work<'a> {
         pieces.into_iter().filter(is_it).collect()
     }
 
+    fn through_zip(&self, zipper: &str, done: &str) -> Result<WayIn<'a>, Diagnostic> {
+        let place = format!("zip \"{zipper}\"");
+        let refused = |why: &str, help: &str| {
+            let message = format!("the work is {done} through {place}, {why}");
+            Diagnostic::error(Code::NoWayToTurn, message).with_help(help)
+        };
+        let piece = self.behind_zip(zipper).ok_or_else(|| {
+            refused(
+                "before both of its sides are sewn",
+                "sew the two seams that hold it first",
+            )
+        })?;
+        if !self.is_way_in(piece) {
+            return Err(refused(
+                "but its lining is closed behind the zip",
+                "leave a gap in the lining, and go through that: opening = (30 * pct, 70 * pct)",
+            ));
+        }
+        let seams = holding_zip(self.design, zipper);
+        let long = seams.map(|name| seam_length(self.design, &self.design.seams[name]));
+        Ok(WayIn {
+            piece,
+            gap_mm: long.fold(f64::INFINITY, f64::min),
+            place,
+        })
+    }
+
     /// `done` says what happens through it, such as "turned".
     pub fn way_in(&self, through: &'a Target, done: &str) -> Result<WayIn<'a>, Diagnostic> {
         let refuse = |message: String, help: &str| {
@@ -567,6 +625,7 @@ impl<'a> Work<'a> {
                     place: name,
                 }
             }
+            Target::Zip { zipper } => return self.through_zip(zipper, done),
             Target::Piece { piece } => {
                 return refuse(
                     format!("the work is {done} through piece \"{piece}\""),
