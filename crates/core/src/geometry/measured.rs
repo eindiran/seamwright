@@ -9,7 +9,7 @@ use crate::geometry::mouth::Mouth;
 use crate::geometry::outline::{bounds, outward, sewing_line, signed_area};
 use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths};
 use crate::geometry::trim::spans;
-use crate::{Design, Seam};
+use crate::{Design, Seam, Units};
 
 /// Other layers with more joints than this along a seam are matched by its ends and corners.
 const MOST_JOINTS: usize = 8;
@@ -202,16 +202,25 @@ fn wanted(design: &Design, seam: &Seam, letter: &str, all: &[Path], own: usize) 
     out
 }
 
-/// The pleats of a rectangle, each with the places of its two lines.
+/// The two lines of a pleat on a side of a rectangle, by their distances from the start of the side.
+struct Folded<'a> {
+    side: usize,
+    fold: f64,
+    onto: f64,
+    letter: &'a str,
+    /// Whether the lines go on to the opposite side.
+    is_across: bool,
+}
+
+/// The pleats of a rectangle, those that are alike together.
 fn folded(
     design: &Design,
     letters: &BTreeMap<String, String>,
     piece: &str,
     sides: &Sides,
 ) -> Option<Vec<String>> {
-    let units = design.units;
     let panel = design.panel_of(piece)?;
-    let mut out = Vec::new();
+    let mut all: Vec<Folded> = Vec::new();
     for (name, dart) in &panel.darts {
         let Some(pleat) = &dart.pleat else { continue };
         // The other end of one that runs across.
@@ -221,25 +230,66 @@ fn folded(
         let mouth = Mouth::new(panel, dart)?;
         let place = |end: usize| sides.place(mouth.ends[end], -mouth.ahead());
         let ((side, fold), (_, onto)) = (place(pleat.over)?, place(1 - pleat.over)?);
-        let (edge, from) = SIDES[side];
-        let across = if pleat.partner.is_some() {
-            ", and right across from there"
-        } else {
-            ""
-        };
         let letter = design.seams.iter().find(|(_, seam)| {
             let run = &seam.layers[0].runs[0];
             run.piece == piece && run.edge == dart.legs[0]
         });
-        let letter = letter.and_then(|(seam, _)| letters.get(seam))?;
-        out.push(format!(
-            "the {edge} edge at {} {unit} from the {from} for the fold line of {letter}, and at {} {unit} for its placement line{across}",
-            units.about(fold),
-            units.about(onto),
-            unit = units.name()
-        ));
+        all.push(Folded {
+            side,
+            fold,
+            onto,
+            letter: letter.and_then(|(seam, _)| letters.get(seam))?,
+            is_across: pleat.partner.is_some(),
+        });
     }
-    Some(out)
+    all.sort_by(|a, b| a.side.cmp(&b.side).then(a.fold.total_cmp(&b.fold)));
+    let is_alike = |a: &Folded, b: &Folded| {
+        let (one, other) = (a.onto - a.fold, b.onto - b.fold);
+        a.side == b.side && a.is_across == b.is_across && (one - other).abs() < SAME_PLACE_MM
+    };
+    let mut groups: Vec<Vec<Folded>> = Vec::new();
+    for one in all {
+        match groups.iter_mut().find(|group| is_alike(&group[0], &one)) {
+            Some(group) => group.push(one),
+            None => groups.push(vec![one]),
+        }
+    }
+    let told = groups.iter().map(|group| told(design.units, group));
+    Some(told.collect())
+}
+
+fn told(units: Units, alike: &[Folded]) -> String {
+    let first = &alike[0];
+    let ((edge, from), unit) = (SIDES[first.side], units.name());
+    let across = if first.is_across {
+        ", and right across from there"
+    } else {
+        ""
+    };
+    if let [
+        Folded {
+            fold, onto, letter, ..
+        },
+    ] = alike
+    {
+        return format!(
+            "the {edge} edge at {} {unit} from the {from} for the fold line of {letter}, and at {} {unit} for its placement line{across}",
+            units.about(*fold),
+            units.about(*onto),
+        );
+    }
+    let by = first.onto - first.fold;
+    format!(
+        "the {edge} edge at {} {unit} from the {from} for the fold lines of {}, and {} {unit} {} the {from} than each for its placement line{across}",
+        listed(alike.iter().map(|f| units.about(f.fold)).collect()),
+        listed(alike.iter().map(|f| f.letter.to_owned()).collect()),
+        units.about(by.abs()),
+        if by < 0.0 {
+            "nearer to"
+        } else {
+            "farther from"
+        },
+    )
 }
 
 /// How to notch a rectangle, seen from its right side, by distances along its cut edges. Empty when it is matched
