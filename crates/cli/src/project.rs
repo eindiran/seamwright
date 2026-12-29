@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
-use seamwright_core::{Design, Diagnostic, Severity, check, parts, patterns};
+use seamwright_core::{Design, Diagnostic, Severity, Vec2, check, layouts, parts, patterns};
 use seamwright_lang::{Run, compile};
 
 use crate::booklet::{booklet, for_shop};
 use crate::dxf::dxf;
+use crate::layout;
 use crate::sheet::{Medium, Paper, Sheet};
 
 /// A design in one of its sizes, with what the checks found.
@@ -88,7 +89,7 @@ impl Project {
         self.versions.iter().all(Version::is_ok)
     }
 
-    /// The patterns of the first size as a PNG, or as an SVG at true size. An outline that is wrong can
+    /// The patterns of the first size as a PNG, or as an SVG at true size, with the layout of a patchwork below. An outline that is wrong can
     /// still be looked at.
     pub fn render(&self, is_svg: bool, pixels: u16) -> anyhow::Result<Vec<u8>> {
         let mut designs = self.versions.iter().filter_map(|v| v.design.as_ref());
@@ -100,7 +101,13 @@ impl Project {
             "the design has no pieces to draw"
         );
         let sheet = Sheet::new(design, &patterns(design), Paper::A4, Medium::Screen);
-        let picture = sheet.canvas.framed(1.0);
+        let mut all = sheet.canvas;
+        for layout in layouts(design) {
+            let side = all.width.max(all.height);
+            let drawn = layout::draw(design, &layout, Vec2::new(side, side));
+            all = all.above(&drawn, side / 40.0);
+        }
+        let picture = all.framed(1.0);
         if is_svg {
             Ok(picture.svg().into_bytes())
         } else {

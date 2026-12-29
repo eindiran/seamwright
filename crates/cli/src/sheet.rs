@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use kurbo::{BezPath, ParamCurveNearest, PathSeg, Rect, Shape};
-use seamwright_core::{Design, Label, Pattern, Point, Vec2, few};
+use seamwright_core::{Design, Label, Pattern, Point, Units, Vec2, few};
 
 use crate::canvas::{Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, text_width, wrapped};
 
@@ -79,8 +79,13 @@ pub enum Medium {
     Shop,
 }
 
-/// The side of the square that shows whether a printer kept the scale.
-pub const SQUARE: f64 = 100.0;
+/// The side of the square that shows whether a printer kept the scale, and what is written in it.
+pub fn square(units: Units) -> (f64, &'static str) {
+    match units {
+        Units::Millimeters => (100.0, "100 x 100 mm"),
+        Units::Inches => (101.6, "4 x 4 in"),
+    }
+}
 
 /// A pattern on a sheet, or the square to measure.
 struct Item<'a> {
@@ -112,9 +117,10 @@ impl Sheet {
                 is_on_side,
             }
         };
+        let side = square(design.units).0;
         let square = (medium == Medium::Shop).then_some(Item {
             pattern: None,
-            size: Vec2::new(SQUARE, SQUARE),
+            size: Vec2::new(side, side),
             is_on_side: false,
         });
         let shapes = all.iter().filter(|p| !p.is_strip).map(item);
@@ -138,7 +144,7 @@ impl Sheet {
         };
         for (item, corner) in drawn.iter().zip(&layout.corners) {
             let Some(pattern) = item.pattern else {
-                square_at(&mut canvas, *corner);
+                square_at(&mut canvas, *corner, design.units);
                 continue;
             };
             let color = &colors[pattern.cuts[0].material.as_str()];
@@ -247,12 +253,13 @@ pub fn colors(design: &Design) -> BTreeMap<&str, String> {
 }
 
 /// Draws the square that shows whether a printer kept the scale.
-pub fn square_at(canvas: &mut Canvas, corner: Point) {
+pub fn square_at(canvas: &mut Canvas, corner: Point, units: Units) {
+    let (side, text) = square(units);
     let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
-    let square = corners.map(|(x, y)| corner + SQUARE * Vec2::new(x, y));
-    canvas.line(&square, true, CUT);
-    let middle = corner + Vec2::new(SQUARE, SQUARE) / 2.0;
-    canvas.title("100 x 100 mm", middle, 5.0, Anchor::Middle);
+    let line = corners.map(|(x, y)| corner + side * Vec2::new(x, y));
+    canvas.line(&line, true, CUT);
+    let middle = corner + Vec2::new(side, side) / 2.0;
+    canvas.title(text, middle, 5.0, Anchor::Middle);
 }
 
 /// `zoom` enlarges the text, which is upright also on a pattern that lies on its side.
@@ -386,7 +393,8 @@ fn name(
     const MOST: usize = 8;
     /// About 30 letters.
     const WIDEST: f64 = 18.0;
-    let mut lines = vec![pattern.name.clone()];
+    let mut lines = wrapped(&pattern.name, 1.0, 1.5 * WIDEST);
+    let titles = lines.len();
     for cut in &pattern.cuts {
         let turned = match cut.turned.len() {
             0 => String::new(),
@@ -396,7 +404,8 @@ fn name(
         let of = format!("{} of {}{turned}", pieces.len(), cut.material);
         // The steps call the pieces by their own names.
         let is_named = pieces[..] == [&pattern.name];
-        let text = if is_named {
+        // More names than that help nobody.
+        let text = if is_named || pieces.len() > MOST {
             of
         } else {
             format!("{of}: {}", few(&pieces, MOST, ", "))
@@ -458,9 +467,9 @@ fn name(
     // Wholly on the sheet.
     let half = widest * size / 2.0;
     let middle = at.x.min(canvas.width - half).max(half);
-    for (i, line) in (0..).zip(&lines) {
-        let at = Point::new(middle, first + f64::from(i) * size * 1.4);
-        if i == 0 {
+    for ((i, row), line) in (0..).zip((0..).map(f64::from)).zip(&lines) {
+        let at = Point::new(middle, first + row * size * 1.4);
+        if i < titles {
             canvas.title(line, at, size, Anchor::Middle);
         } else {
             canvas.text(line, at, size, GRAY, Anchor::Middle);

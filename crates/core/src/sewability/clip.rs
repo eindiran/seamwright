@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kurbo::Vec2;
 
+use crate::geometry::measured::listed;
 use crate::geometry::path::{Path, SAME_PLACE_MM, paths};
 use crate::sewability::hem::stretch_along;
-use crate::{Design, Seam, SeamKind};
+use crate::{Design, Seam, SeamKind, Units};
 
 /// What to clip in a seam, in words: a sentence for the curves and one for the corners that a piece is sewn
 /// around.
@@ -49,13 +50,17 @@ pub(crate) fn clips(design: &Design, seam: &Seam) -> Vec<String> {
             }
         }
     }
+    let often = match design.units {
+        Units::Millimeters => "every centimeter",
+        Units::Inches => "every half inch",
+    };
     let told = found.into_iter().map(|((piece, is_corner), around)| {
-        let around = around.into_iter().collect::<Vec<_>>().join(" and ");
+        let around = listed(around.into_iter().map(str::to_owned).collect());
         let place = match (is_corner, around.is_empty()) {
             (true, true) => "at its inner corners".to_owned(),
             (true, false) => format!("at the corners of {around}"),
-            (false, true) => "every centimeter where it curves inward".to_owned(),
-            (false, false) => format!("every centimeter around the curves of {around}"),
+            (false, true) => format!("{often} where it curves inward"),
+            (false, false) => format!("{often} around the curves of {around}"),
         };
         format!("clip the allowance of {piece} {place}")
     });

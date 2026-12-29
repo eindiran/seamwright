@@ -163,11 +163,6 @@ pub(crate) fn distance_to(line: &[Point], from: Point) -> f64 {
     line.windows(2).map(to_part).fold(f64::INFINITY, f64::min)
 }
 
-/// A length for a text, to a hundredth of a millimeter.
-pub(crate) fn rounded(mm: f64) -> f64 {
-    (mm * 100.0).round() / 100.0
-}
-
 pub(crate) fn unit(v: Vec2) -> Vec2 {
     if v.hypot() > 0.0 {
         v / v.hypot()

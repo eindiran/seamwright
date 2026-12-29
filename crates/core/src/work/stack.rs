@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use kurbo::{Point, Rect, Vec2};
 
+use crate::geometry::flat::lay_flat;
 use crate::geometry::outline::{reach_outside, sewing_line};
 use crate::work::Work;
 use crate::{
@@ -389,8 +390,10 @@ pub(crate) fn check(
     found
 }
 
-/// Loose layers whose outline is not that of the piece they lie on. Under pieces that are joined already,
-/// one layer lies below all of them.
+/// Batting is cut a little smaller or larger without a thought.
+const LOOSE_MM: f64 = 20.0;
+
+/// Loose layers whose outline is not that of the piece they lie on.
 fn covers(
     work: &Work,
     design: &Design,
@@ -398,10 +401,16 @@ fn covers(
     host: &str,
     has_note: bool,
 ) -> Option<Diagnostic> {
-    /// Batting is cut a little smaller or larger without a thought.
-    const LOOSE_MM: f64 = 20.0;
+    // Under pieces that are joined already, one layer lies below all of them.
     if work.beside(host).len() > 1 {
-        return None;
+        let on = layers
+            .iter()
+            .filter(|l| l.on.is_some_and(|(h, _)| h == host));
+        let pieces: Vec<&str> = on.map(|l| l.piece).collect();
+        return match pieces[..] {
+            [piece] => sticks_out(work, design, piece, host),
+            _ => None,
+        };
     }
     let below = design.panel_of(host)?;
     let line = |piece: &str| Some(sewing_line(design.panel_of(piece)?));
@@ -437,6 +446,37 @@ fn covers(
         Diagnostic::warning(Code::Stacking, message)
     };
     Some(found.with_help("cut it by the same outline. For a patch, such as interfacing under a snap, say in the note of the step where it lies"))
+}
+
+/// A loose layer that is larger than all that its host is sewn to, such as the batting of a patchwork. It may be
+/// smaller, for a part of the work.
+fn sticks_out(work: &Work, design: &Design, piece: &str, host: &str) -> Option<Diagnostic> {
+    let parts = lay_flat(design, |seam| work.sewn.contains(seam));
+    let part = parts.iter().find(|part| part.0.contains_key(host))?;
+    if part.0.len() < work.beside(host).len() {
+        return None;
+    }
+    let line = sewing_line(design.panel_of(piece)?);
+    let own = bounds(design, piece)?.center();
+    let middles = [part.bounds(design).center(), {
+        part.0[host] * bounds(design, host)?.center()
+    }];
+    // As both panels are drawn, or in the middle of the work or of the host.
+    let drawn: Vec<Point> = line.iter().map(|p| part.0[host] * *p).collect();
+    let centered = middles.map(|middle| line.iter().map(|p| *p + (middle - own)).collect());
+    let over = |line: Vec<Point>| {
+        let away = line.iter().map(|p| part.away(design, *p));
+        away.fold(0.0, f64::max)
+    };
+    let places = std::iter::once(drawn).chain(centered);
+    let over = places.map(over).fold(f64::INFINITY, f64::min);
+    (over > allowance(design, host) + LOOSE_MM).then(|| {
+        let message = format!(
+            "\"{piece}\" reaches up to {over:.0} mm over the edge of \"{host}\" and all that is sewn to it"
+        );
+        Diagnostic::warning(Code::Stacking, message)
+            .with_help("cut it as large as the pieces are when they are sewn together")
+    })
 }
 
 /// The widest allowance of a piece in its seams.

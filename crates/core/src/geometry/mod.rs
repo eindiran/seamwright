@@ -2,7 +2,9 @@
 
 pub(crate) mod cutline;
 pub(crate) mod draft;
+pub(crate) mod flat;
 pub(crate) mod joined;
+pub(crate) mod measured;
 pub(crate) mod mouth;
 pub(crate) mod outline;
 pub(crate) mod path;

@@ -3,8 +3,11 @@
 mod common;
 
 use common::{evaluate, example};
-use kurbo::{Affine, Point};
-use seamwright_core::{Code, Design, EdgeShape, Pattern, Severity, check, patterns, worked_lines};
+use kurbo::{Affine, Point, Vec2};
+use seamwright_core::{
+    Code, Design, EdgeShape, Instruction, Layout, Pattern, Severity, check, instructions, layouts,
+    patterns, worked_lines,
+};
 
 /// A canvas and a function for rectangles, which every design here starts with.
 const RECTANGLES: &str = r#"
@@ -948,7 +951,10 @@ for p in [pad, other, large, small]:
     );
     let all = patterns(&design);
     let how = |piece: &str| pattern(&all, piece).instead.as_deref();
-    assert_eq!(how("large"), Some("measured on the fabric"));
+    assert_eq!(
+        how("large"),
+        Some("measured on the fabric with the second length along the grain")
+    );
     assert_eq!(how("pad"), Some("cut by the dashed line of cover"));
     assert_eq!([how("cover"), how("other"), how("small")], [None; 3]);
 }
@@ -967,4 +973,45 @@ finish([third.start, third.end], "raw")
     let patterns = patterns(&design);
     let names: Vec<&str> = patterns.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["one + two", "third"]);
+}
+
+/// Many pieces share the pattern of a patchwork, whose seams are too many to name at its edges.
+#[test]
+fn a_patchwork_has_a_layout() {
+    let design = design(
+        r#"
+count, side = 5, 10 * cm
+tile = rectangle("tile", side, side)
+top = [[piece("s%d_%d" % (r, c), tile) for c in range(count)] for r in range(count)]
+columns = [seam("row%d_%d" % (r, c), top[r][c].right, top[r][c + 1].left, allowance = 5 * mm) for r in range(count) for c in range(count - 1)]
+rows = [seam("rows%d" % r, [p.top for p in reversed(top[r])], [p.bottom for p in reversed(top[r + 1])], allowance = 5 * mm) for r in range(count - 1)]
+plain([p.bottom for p in top[0]] + [p.top for p in top[-1]] + [row[0].left for row in top] + [row[-1].right for row in top])
+steps([sew(s) for s in columns + rows])
+"#,
+    );
+    let [layout] = &layouts(&design)[..] else {
+        panic!("one layout");
+    };
+    assert_eq!(layout.len(), 25);
+    let corner = |piece: &str| {
+        let (_, line) = layout.iter().find(|(name, _)| name == piece).expect(piece);
+        let low = |of: fn(&Point) -> f64| line.iter().map(of).fold(f64::INFINITY, f64::min);
+        Point::new(low(|p| p.x), low(|p| p.y))
+    };
+    let away = corner("s3_1") - corner("s0_0");
+    assert!((away - Vec2::new(100.0, 300.0)).hypot() < 0.01, "{away:?}");
+
+    let all = patterns(&design);
+    let labels = &pattern(&all, "s0_0").labels;
+    let texts: Vec<&str> = labels.iter().map(|l| l.text.as_str()).collect();
+    assert!(texts.iter().all(|text| text.len() < 20), "{texts:?}");
+    let steps: Vec<String> = instructions(&design)
+        .iter()
+        .map(Instruction::number)
+        .collect();
+    assert_eq!(steps[..3], ["1 to 4", "5 to 8", "9 to 12"]);
+    assert_eq!(steps.len(), 5 + 4);
+
+    let bag = evaluate("tote.star", &example("tote")).expect("the example runs");
+    assert_eq!(layouts(&bag), Vec::<Layout>::new());
 }

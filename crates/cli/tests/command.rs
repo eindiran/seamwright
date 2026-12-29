@@ -108,7 +108,10 @@ fn every_design_goes_through_every_command() {
             return vec![format!("not ok: {report}")];
         }
         let listed = report["designs"].as_array().expect("the designs");
-        let steps = listed[0]["steps"].as_array().map_or(0, Vec::len);
+        let steps = listed[0]["steps"].as_array().expect("the steps");
+        let last = steps
+            .last()
+            .map_or("", |s| s["number"].as_str().unwrap_or_default());
 
         let picture = folder.path().join("pattern.png");
         let out = seamwright(&["render", design, "-o", plain(&picture), "--pixels", "500"]);
@@ -130,7 +133,10 @@ fn every_design_goes_through_every_command() {
         let (shop, home): (Vec<PathBuf>, Vec<PathBuf>) = with("pdf")
             .into_iter()
             .partition(|f| plain(f).ends_with("-print-shop.pdf"));
-        let is_whole = [&shop, &home, &with("svg")].map(Vec::len) == [listed.len(); 3];
+        // Nothing goes to the shop when all pieces are measured on the fabric.
+        let is_whole = home.len() == listed.len()
+            && shop.len() == with("svg").len()
+            && [0, listed.len()].contains(&shop.len());
         if !is_whole || with("dxf").is_empty() {
             wrong.push(format!("export: {files:?} {}", text(&out.stderr)));
         }
@@ -146,8 +152,8 @@ fn every_design_goes_through_every_command() {
                 .extract_text(&pages)
                 .unwrap_or_default()
                 .replace('\n', "");
-            if pages.len() < 3 || !words.contains(&steps.to_string()) {
-                wrong.push(format!("{} pages, {steps} steps", pages.len()));
+            if !(2..40).contains(&pages.len()) || !words.contains(last) {
+                wrong.push(format!("{} pages, step {last}", pages.len()));
             }
         }
         wrong

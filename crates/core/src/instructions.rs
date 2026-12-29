@@ -4,24 +4,28 @@ use std::collections::BTreeMap;
 
 use kurbo::Point;
 
+use crate::geometry::flat::layouts;
 use crate::geometry::mouth::{Pressed, pressed};
-use crate::geometry::outline::{EdgeShape, rounded};
-use crate::geometry::path::{layer_lengths, lines_between, run_names};
+use crate::geometry::outline::EdgeShape;
+use crate::geometry::path::{edge_name, layer_lengths, lines_between, run_names};
 use crate::geometry::trim::{caught_allowance, strap_on_line, zip_length_mm};
-use crate::pattern::{few, patches, patterns, seam_letters};
+use crate::pattern::{Cut, Pattern, few, patches, patterns, seam_letters};
 use crate::sewability::clip::clips;
 use crate::work::Work;
 use crate::work::nest::two_tubes;
 use crate::work::stack::stack_layers;
 use crate::{
     Attached, BoughtKind, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made, Operation, Seam,
-    SeamKind, Step, StripFold, Target, Trim,
+    SeamKind, Step, StripFold, Target, Trim, Units,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
 #[must_use]
 pub fn cut_list(design: &Design) -> Vec<String> {
     const MOST: usize = 12;
+    let units = design.units;
+    let layouts = layouts(design);
+    let is_laid_out = |piece: &str| layouts.iter().flatten().any(|(name, _)| name == piece);
     let mut out = Vec::new();
     for pattern in patterns(design) {
         let (wide, high) = pattern.size_mm();
@@ -32,6 +36,8 @@ pub fn cut_list(design: &Design) -> Vec<String> {
             let is_told = |piece: &&&String| cut.name.split(" + ").any(|name| name == **piece);
             let of = if pieces.iter().filter(is_told).count() == count {
                 String::new()
+            } else if count > MOST && pieces.iter().all(|piece| is_laid_out(piece)) {
+                ", as in the layout".to_owned()
             } else {
                 format!(", for {}", few(&pieces, MOST, ", "))
             };
@@ -45,12 +51,17 @@ pub fn cut_list(design: &Design) -> Vec<String> {
                 ),
             };
             let strap = cut.pieces.first().and_then(|piece| design.trims.get(piece));
-            let strap = strap.map_or(String::new(), |trim| format!(". {}", make_strap(trim)));
+            let strap = strap.map_or(String::new(), |trim| {
+                format!(". {}", make_strap(units, trim))
+            });
             let instead = pattern.instead.iter().map(|how| format!(", {how}"));
-            let instead: String = instead.collect();
+            let instead: String = instead.chain(notched(&pattern, cut)).collect();
             out.push(format!(
-                "{}: {count} of {}, {wide:.0} x {high:.0} mm{of}{turned}{instead}{strap}",
-                cut.name, cut.material
+                "{}: {count} of {}, {} x {}{of}{turned}{instead}{strap}",
+                cut.name,
+                cut.material,
+                units.about(wide),
+                units.tell(high)
             ));
         }
     }
@@ -65,15 +76,38 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         });
         let long = trim.length_mm + caught.sum::<f64>();
         out.push(format!(
-            "{name}: {long:.0} mm of {what}, {} mm wide",
-            rounded(trim.width_mm)
+            "{name}: {} of {what}, {} wide",
+            units.tell(long),
+            units.tell_exact(trim.width_mm)
         ));
     }
     for name in design.zippers.keys() {
         let long = zip_length_mm(design, name);
-        out.push(format!("{name}: a zip, {long:.0} mm long"));
+        out.push(format!("{name}: a zip, {} long", units.tell(long)));
     }
     out
+}
+
+/// Where the pieces of a measured rectangle are notched, once for those that are alike.
+fn notched(pattern: &Pattern, cut: &Cut) -> Option<String> {
+    let mut found: Vec<(&String, Vec<&String>)> = Vec::new();
+    for piece in &cut.pieces {
+        let Some(text) = pattern.notched.get(piece) else {
+            continue;
+        };
+        match found.iter_mut().find(|(known, _)| *known == text) {
+            Some((_, pieces)) => pieces.push(piece),
+            None => found.push((text, vec![piece])),
+        }
+    }
+    let told = found.iter().map(|(text, pieces)| {
+        if pieces.len() == cut.pieces.len() {
+            return (*text).clone();
+        }
+        format!("on {}, {text}", few(pieces, 4, ", "))
+    });
+    let told = told.collect::<Vec<_>>().join("; ");
+    (!told.is_empty()).then(|| format!(". Notches, seen from the right side: {told}"))
 }
 
 /// The binding for each bound seam, and for the edges that are finished with it.
@@ -101,16 +135,18 @@ fn bindings(design: &Design) -> Vec<String> {
     });
     let told = seams.chain(works).map(|(what, long): (String, f64)| {
         format!(
-            "binding for {what}: {:.0} mm, {MORE_MM:.0} mm of it for corners and ends",
-            long + MORE_MM
+            "binding for {what}: {}, {} of it for corners and ends",
+            design.units.tell(long + MORE_MM),
+            design.units.tell(MORE_MM)
         )
     });
     told.collect()
 }
 
 /// How the strip of a strap becomes the strap.
-fn make_strap(trim: &Trim) -> String {
-    let (width_mm, Made::Fabric { fold, closed, .. }) = (rounded(trim.width_mm), &trim.made) else {
+fn make_strap(units: Units, trim: &Trim) -> String {
+    let (width, Made::Fabric { fold, closed, .. }) = (units.tell_exact(trim.width_mm), &trim.made)
+    else {
         return String::new();
     };
     let has_closed = closed.contains(&true);
@@ -122,7 +158,7 @@ fn make_strap(trim: &Trim) -> String {
                 "Press"
             };
             format!(
-                "{ends} both long edges to the middle, fold it in half to {width_mm} mm, and stitch both long sides"
+                "{ends} both long edges to the middle, fold it in half to {width}, and stitch both long sides"
             )
         }
         StripFold::Tube => {
@@ -132,29 +168,111 @@ fn make_strap(trim: &Trim) -> String {
                 ""
             };
             format!(
-                "Fold it in half along its length, right sides together, sew the long side{ends}, and turn it. It is {width_mm} mm wide then"
+                "Fold it in half along its length, right sides together, sew the long side{ends}, and turn it. It is {width} wide then"
             )
         }
     }
 }
 
-/// One text for each step.
+/// How to do a step, or a few that are alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instruction {
+    /// The steps that it is for, by their places in [`Design::steps`].
+    pub steps: std::ops::Range<usize>,
+    pub text: String,
+}
+
+impl Instruction {
+    /// "7", or "1 to 15", counted from 1.
+    #[must_use]
+    pub fn number(&self) -> String {
+        match self.steps.len() {
+            0 | 1 => (self.steps.start + 1).to_string(),
+            _ => format!("{} to {}", self.steps.start + 1, self.steps.end),
+        }
+    }
+}
+
+/// The work in words. Pieces that are sewn to each other in a row, such as those of a patchwork, are one
+/// instruction.
 #[must_use]
-pub fn instructions(design: &Design) -> Vec<String> {
+pub fn instructions(design: &Design) -> Vec<Instruction> {
     let words = Words {
         design,
         letters: seam_letters(design),
     };
     let mut work = Work::new(design);
     let mut out = Vec::new();
-    for (i, step) in design.steps.iter().enumerate() {
-        let text = words.step(&work, i);
-        work.apply(step);
-        let parts = [Some(text), step.note.clone()].into_iter().flatten();
-        let sentences = parts.filter(|t| !t.is_empty()).map(|t| sentence(&t));
-        out.push(sentences.collect::<Vec<_>>().join(" "));
+    let mut at = 0;
+    while let Some(step) = design.steps.get(at) {
+        let row = row_from(design, at);
+        let count = row.len().max(1);
+        let text = if row.is_empty() {
+            let parts = [Some(words.step(&work, at)), step.note.clone()];
+            let parts = parts.into_iter().flatten().filter(|t| !t.is_empty());
+            parts.map(|t| sentence(&t)).collect::<Vec<_>>().join(" ")
+        } else {
+            sentence(&words.row(&row))
+        };
+        for step in &design.steps[at..at + count] {
+            work.apply(step);
+        }
+        out.push(Instruction {
+            steps: at..at + count,
+            text,
+        });
+        at += count;
     }
     out
+}
+
+/// A seam of a row: its name, and the edge of one piece that is sewn to an edge of the next one.
+type Link<'a> = (&'a str, [&'a EdgeRun; 2]);
+
+/// The seams from a step on that sew pieces to each other in a row, all in the same way. Empty when there are too
+/// few to be told together.
+fn row_from(design: &Design, start: usize) -> Vec<Link<'_>> {
+    const LEAST: usize = 3;
+    let link = |step: &Step| -> Option<Link> {
+        let Operation::Sew { seam } = &step.operation else {
+            return None;
+        };
+        let (name, seam) = design.seams.get_key_value(seam)?;
+        let [low, high] = &seam.layers[..] else {
+            return None;
+        };
+        let ([one], [other]) = (&low.runs[..], &high.runs[..]) else {
+            return None;
+        };
+        let is_simple = design.zippers.is_empty()
+            && seam.kind == SeamKind::Plain
+            && seam.opening.is_none()
+            && seam.caught.is_empty()
+            && seam.zip.is_none()
+            && [low.face, high.face] == [Face::Up, Face::Down]
+            && (high.ease_ratio - 1.0).abs() < 1e-6
+            && one.is_whole()
+            && other.is_whole()
+            && step.note.is_none()
+            && clips(design, seam).is_empty();
+        is_simple.then_some((name.as_str(), [one, other]))
+    };
+    let width = |link: &Link| design.seams[link.0].layers[0].allowance_mm;
+    let mut row: Vec<Link> = Vec::new();
+    for step in &design.steps[start..] {
+        let Some(next) = link(step) else { break };
+        if let Some(last) = row.last() {
+            let [_, before] = last.1;
+            let is_alike = [0, 1].iter().all(|i| last.1[*i].edge == next.1[*i].edge)
+                && (width(last) - width(&next)).abs() < 1e-6;
+            let is_new = row.iter().all(|l| l.1[0].piece != next.1[1].piece);
+            if before.piece != next.1[0].piece || !is_alike || !is_new {
+                break;
+            }
+        }
+        row.push(next);
+    }
+    if row.len() < LEAST { Vec::new() } else { row }
 }
 
 fn sentence(text: &str) -> String {
@@ -186,6 +304,27 @@ struct Words<'a> {
 impl Words<'_> {
     fn seam(&self, name: &str) -> String {
         format!("{} ({name})", self.letters[name])
+    }
+
+    /// Pieces in a row, each sewn to the next one.
+    fn row(&self, row: &[Link]) -> String {
+        let (first, last) = (&row[0], &row[row.len() - 1]);
+        let [one, other] = first.1;
+        let pieces = std::iter::once(one).chain(row.iter().map(|link| link.1[1]));
+        let pieces: Vec<&str> = pieces.map(|run| run.piece.as_str()).collect();
+        let edge = |run: &EdgeRun| edge_name(self.design, run).split_off(run.piece.len() + 1);
+        let width = self.design.seams[first.0].layers[0].allowance_mm;
+        let allowance = self.design.units.tell_exact(width);
+        format!(
+            "sew {} to {} ({} to {}): {} in a row. The {} edge of each goes to the {} edge of the next, right sides together, {allowance} allowance",
+            self.letters[first.0],
+            self.letters[last.0],
+            first.0,
+            last.0,
+            pieces.join(", "),
+            edge(one),
+            edge(other),
+        )
     }
 
     fn edges(&self, edges: &[EdgeName]) -> String {
@@ -248,7 +387,13 @@ impl Words<'_> {
             ),
             Operation::Stack { .. } => {
                 let layers = stack_layers(self.design, index).into_iter();
-                let named = layers.map(|l| format!("{}{}", l.piece, l.side.map_or("", side)));
+                let named = layers.map(|l| {
+                    let with = match work.beside(l.piece).len() {
+                        0 | 1 => "",
+                        _ => " with all that is sewn to it",
+                    };
+                    format!("{}{with}{}", l.piece, l.side.map_or("", side))
+                });
                 format!(
                     "lay on each other, from the bottom: {}. Baste or quilt them",
                     named.collect::<Vec<_>>().join(", ")
@@ -260,8 +405,9 @@ impl Words<'_> {
                 let (from, to) = of.opening.unwrap_or_default();
                 let gap = (to - from) * length_mm(self.design, of);
                 format!(
-                    "sew the {what} into the opening of {}, which is {gap:.0} mm long",
-                    self.seam(seam)
+                    "sew the {what} into the opening of {}, which is {} long",
+                    self.seam(seam),
+                    self.design.units.tell(gap)
                 )
             }
             Operation::Thread { trim, through } => {
@@ -320,6 +466,7 @@ impl Words<'_> {
     }
 
     fn sew(&self, work: &Work, name: &str) -> String {
+        let units = self.design.units;
         let seam = &self.design.seams[name];
         let titled = self.seam(name);
         match seam.kind {
@@ -337,13 +484,13 @@ impl Words<'_> {
             SeamKind::Lapped => ", one lapped over the other".into(),
             SeamKind::Bound => {
                 let long = length_mm(self.design, seam);
-                format!(", and bind the edge with {long:.0} mm of binding")
+                format!(", and bind the edge with {} of binding", units.tell(long))
             }
             _ => String::new(),
         };
         let allowance = match seam.layers[0].allowance_mm {
             0.0 => String::new(),
-            wide => format!(", {} mm allowance", rounded(wide)),
+            wide => format!(", {} allowance", units.tell_exact(wide)),
         };
         let mut said = Vec::new();
         if let Some([low, high]) = two_tubes(work, seam) {
@@ -369,13 +516,14 @@ impl Words<'_> {
             let ends = seam.caught.iter();
             let ends = ends.map(|c| format!("{}.{}", c.trim, c.end.edge()));
             let ends = ends.collect::<Vec<_>>().join(" and ");
-            said.push(format!("catch {ends} between the layers at the marks"));
+            said.push(format!("catch {ends} between the layers at the notches"));
         }
         if let Some(zip) = &seam.zip {
             let (side, name) = (zip.side.name(), &zip.zipper);
             let long = zip_length_mm(self.design, name);
             said.push(format!(
-                "the {side} side of {name}, at least {long:.0} mm long, lies between the first two layers"
+                "the {side} side of {name}, at least {} long, lies between the first two layers",
+                units.tell(long)
             ));
         }
         if seam.opening.is_some() {
@@ -422,7 +570,7 @@ impl Words<'_> {
         for edge in edges {
             let how = match self.design.pieces[&edge.piece].finishes.get(&edge.edge) {
                 Some(Finish::Hem { depth_mm, folds }) => {
-                    format!("hem, {folds} x {} mm", rounded(*depth_mm))
+                    format!("hem, {folds} x {}", self.design.units.tell_exact(*depth_mm))
                 }
                 Some(Finish::Serged { .. }) => "serge".into(),
                 Some(Finish::Bound) => "bind".into(),
@@ -454,6 +602,8 @@ fn whole(edges: &[EdgeName]) -> Vec<EdgeRun> {
 
 /// Edges that follow each other. Most of a piece is told by the edges that are left out.
 fn runs(design: &Design, all: &[EdgeRun]) -> String {
+    /// As many pieces with the same edge in a seam are told by the first and the last.
+    const MANY: usize = 6;
     let of_piece = |runs: &[EdgeRun]| {
         let piece = &runs[0].piece;
         let edges = run_names(design, runs);
@@ -482,8 +632,32 @@ fn runs(design: &Design, all: &[EdgeRun]) -> String {
             only
         }
     };
-    let pieces = all.chunk_by(|a, b| a.piece == b.piece);
-    pieces.map(of_piece).collect::<Vec<_>>().join(" + ")
+    let of_pieces = |runs: &[EdgeRun]| {
+        let pieces = runs.chunk_by(|a, b| a.piece == b.piece);
+        pieces.map(of_piece).collect::<Vec<_>>()
+    };
+    let is_alike = |a: &EdgeRun, b: &EdgeRun| {
+        a.edge == b.edge && a.piece != b.piece && a.is_whole() && b.is_whole()
+    };
+    let mut out = Vec::new();
+    // What stands before the next long row.
+    let (mut begin, mut at) = (0, 0);
+    for row in all.chunk_by(is_alike) {
+        if let [first, .., last] = row
+            && row.len() >= MANY
+        {
+            out.extend(of_pieces(&all[begin..at]));
+            let edge = edge_name(design, first).split_off(first.piece.len() + 1);
+            let (count, first, last) = (row.len(), &first.piece, &last.piece);
+            out.push(format!(
+                "the {edge} edges of {count} pieces from {first} to {last}"
+            ));
+            begin = at + count;
+        }
+        at += row.len();
+    }
+    out.extend(of_pieces(&all[begin..]));
+    out.join(" + ")
 }
 
 fn side(face: Face) -> &'static str {

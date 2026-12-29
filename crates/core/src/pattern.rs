@@ -6,13 +6,14 @@ use kurbo::{Point, Vec2};
 
 use crate::check::structure::structure;
 use crate::geometry::cutline::{Cover, cut_line, edge_covers};
+use crate::geometry::measured::{is_rectangle, notched};
 use crate::geometry::mouth::{Mouth, other_end, pleats};
 use crate::geometry::outline::{
-    EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, rounded, sewing_line,
+    EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, sewing_line,
 };
 use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths};
 use crate::geometry::trim::{catching, spans, straps_on};
-use crate::{Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
+use crate::{Construction, Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
 
 /// Seams shorter than this get no notch: their ends are enough to match them by.
 const MIN_NOTCHED_SEAM_MM: f64 = 80.0;
@@ -78,6 +79,8 @@ pub struct Pattern {
     pub is_strip: bool,
     /// How it is cut without printing it, where that is easier.
     pub instead: Option<String>,
+    /// For a rectangle that is measured: where its pieces are notched, in words. Pieces without a notch are left out.
+    pub notched: BTreeMap<String, String>,
 }
 
 impl Pattern {
@@ -332,7 +335,7 @@ fn labels(
         for (start, end, cover) in edge_covers(design, piece, edge) {
             let text = match cover {
                 Cover::Finish(Finish::Hem { depth_mm, folds }) => {
-                    format!("hem {folds} x {} mm", rounded(depth_mm))
+                    format!("hem {folds} x {}", design.units.tell_exact(depth_mm))
                 }
                 Cover::Finish(Finish::Serged { .. }) => "serge".into(),
                 Cover::Finish(Finish::Bound) => "bind".into(),
@@ -459,6 +462,7 @@ fn bare_patterns(design: &Design) -> Vec<Pattern> {
             openings: Vec::new(),
             is_strip: design.is_strap(name),
             instead: None,
+            notched: BTreeMap::new(),
         })
     };
     design.pieces.iter().filter_map(bare).collect()
@@ -494,6 +498,7 @@ pub fn patterns(design: &Design) -> Vec<Pattern> {
             openings: openings(design, name),
             is_strip: design.is_strap(name),
             instead: None,
+            notched: BTreeMap::new(),
         };
         let is_same = |group: &&mut Vec<Pattern>| {
             let known = &group[0];
@@ -507,22 +512,61 @@ pub fn patterns(design: &Design) -> Vec<Pattern> {
         }
     }
     let mut out: Vec<Pattern> = groups.into_iter().map(|g| shared(design, g)).collect();
-    let instead: Vec<Option<String>> = out.iter().map(|p| instead(p, &out)).collect();
+    let instead: Vec<Option<String>> = out.iter().map(|p| instead(design, p, &out)).collect();
     for (pattern, instead) in out.iter_mut().zip(instead) {
         pattern.instead = instead;
+        if pattern.instead.is_none() || !is_rectangle(&pattern.cut_line) {
+            continue;
+        }
+        for cut in &mut pattern.cuts {
+            // Its notches are told as they are on each piece, so it has no way to be turned over.
+            cut.pieces.append(&mut cut.turned);
+            for piece in &cut.pieces {
+                let line = cut_line(design, piece, &design.panels[&design.pieces[piece].panel]);
+                let notched = notched(design, &letters, piece, &line);
+                if !notched.is_empty() {
+                    pattern.notched.insert(piece.clone(), notched);
+                }
+            }
+        }
     }
     out
 }
 
-/// How a pattern is cut without printing it: a large rectangle with nothing on it is measured on the
-/// fabric faster than its pages are taped, and batting without allowance is cut by the seam of its cover.
-fn instead(pattern: &Pattern, all: &[Pattern]) -> Option<String> {
+/// How a pattern is cut without printing it: a large rectangle is measured on the fabric faster than its pages are
+/// taped, and batting without allowance is cut by the seam of its cover.
+fn instead(design: &Design, pattern: &Pattern, all: &[Pattern]) -> Option<String> {
     /// Smaller ones share a page with others.
     const LARGE_MM: f64 = 260.0;
-    let is_bare =
-        pattern.notches.is_empty() && pattern.marks.is_empty() && pattern.openings.is_empty();
     let (wide, high) = pattern.size_mm();
-    if !is_bare || pattern.is_strip || wide.max(high) < LARGE_MM {
+    if pattern.is_strip || wide.max(high) < LARGE_MM {
+        return None;
+    }
+    // The straps in its seams are told by their notches.
+    let mut pieces = pattern
+        .cuts
+        .iter()
+        .flat_map(|c| c.pieces.iter().chain(&c.turned));
+    let is_marked = pieces.any(|piece| {
+        let panel = design.panel_of(piece);
+        panel.is_some_and(|p| !p.marks.is_empty() || !p.darts.is_empty())
+            || !patches(design, piece).is_empty()
+    });
+    if is_rectangle(&pattern.cut_line) && !is_marked {
+        let mut materials = pattern
+            .cuts
+            .iter()
+            .map(|c| design.materials.get(&c.material));
+        let has_grain =
+            !materials.all(|m| m.is_some_and(|m| m.construction == Construction::Nonwoven));
+        let grain = if !has_grain || (wide - high).abs() < SAME_PLACE_MM {
+            ""
+        } else {
+            " with the second length along the grain"
+        };
+        return Some(format!("measured on the fabric{grain}"));
+    }
+    if !(pattern.notches.is_empty() && pattern.marks.is_empty() && pattern.openings.is_empty()) {
         return None;
     }
     let from_corner = |line: &[Point]| -> Vec<Point> {
@@ -530,13 +574,6 @@ fn instead(pattern: &Pattern, all: &[Pattern]) -> Option<String> {
         line.iter().map(|p| *p - low.to_vec2()).collect()
     };
     let own = from_corner(&pattern.cut_line);
-    let is_rectangle = own.iter().all(|p| {
-        let is_end = |v: f64, far: f64| v.abs() < 0.01 || (v - far).abs() < 0.01;
-        is_end(p.x, wide) && is_end(p.y, high)
-    });
-    if is_rectangle {
-        return Some("measured on the fabric".into());
-    }
     let is_cover = |p: &&Pattern| {
         !std::ptr::eq(*p, pattern) && is_same_line(&from_corner(&p.sewing_line), &own)
     };
@@ -580,6 +617,19 @@ impl Told {
         if !on.iter().any(|known| known == piece) {
             on.push(piece.to_owned());
         }
+    }
+
+    /// The letters of the seams at an edge, or a few of them where many pieces share a pattern. Empty for so many
+    /// that none of them helps to match the edge, as in a patchwork.
+    fn letters(&self) -> String {
+        const MOST: usize = 4;
+        const TOO_MANY: usize = 12;
+        if self.0.len() > TOO_MANY {
+            return String::new();
+        }
+        let letters: Vec<&String> = self.0.iter().map(|(text, _)| text).collect();
+        let shown = if letters.len() > MOST { 2 } else { MOST };
+        few(&letters, shown, " / ")
     }
 
     /// A text that is not for all `count` pieces says for which.
@@ -671,11 +721,14 @@ fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
         labels: labels
             .into_iter()
             .map(|(label, told)| {
-                // Letters are matched with those of the other layers anyway.
-                let count = if label.is_letter() { 0 } else { count };
-                let text = told.text(count);
+                let text = if label.is_letter() {
+                    told.letters()
+                } else {
+                    told.text(count)
+                };
                 Label { text, ..label }
             })
+            .filter(|label| !label.text.is_empty())
             .collect(),
         marks: marks
             .into_iter()
@@ -684,6 +737,7 @@ fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
         openings,
         is_strip,
         instead: None,
+        notched: BTreeMap::new(),
     }
 }
 

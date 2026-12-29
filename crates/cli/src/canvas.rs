@@ -190,6 +190,19 @@ impl Canvas {
         self.add(at, at + shown, svg);
     }
 
+    /// This one, and another one below it.
+    pub fn above(&self, other: &Self, gap: f64) -> Self {
+        let mut out = Self::new(
+            self.width.max(other.width),
+            self.height + gap + other.height,
+        );
+        let below = Point::new(0.0, self.height + gap);
+        for (one, at) in [(self, Point::ZERO), (other, below)] {
+            out.place(one, Point::ZERO, Vec2::new(one.width, one.height), at, 1.0);
+        }
+        out
+    }
+
     /// All of it with a border around it.
     pub fn framed(&self, border: f64) -> Self {
         let size = Vec2::new(self.width, self.height).ceil();
