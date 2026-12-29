@@ -27,7 +27,8 @@ pub fn cut_list(design: &Design) -> Vec<String> {
     let layouts = layouts(design);
     let is_laid_out = |piece: &str| layouts.iter().flatten().any(|(name, _)| name == piece);
     let mut out = Vec::new();
-    for pattern in patterns(design) {
+    let patterns = patterns(design);
+    for pattern in &patterns {
         let (wide, high) = pattern.size_mm();
         for cut in &pattern.cuts {
             let count = cut.pieces.len() + cut.turned.len();
@@ -55,7 +56,7 @@ pub fn cut_list(design: &Design) -> Vec<String> {
                 format!(". {}", make_strap(units, trim))
             });
             let instead = pattern.instead.iter().map(|how| format!(", {how}"));
-            let instead: String = instead.chain(notched(&pattern, cut)).collect();
+            let instead: String = instead.chain(notched(pattern, cut)).collect();
             out.push(format!(
                 "{}: {count} of {}, {} x {}{of}{turned}{instead}{strap}",
                 cut.name,
@@ -65,6 +66,7 @@ pub fn cut_list(design: &Design) -> Vec<String> {
             ));
         }
     }
+    out.extend(one_way(design, &patterns));
     out.extend(bindings(design));
     for (name, trim) in &design.trims {
         let Made::Bought { what, .. } = &trim.made else {
@@ -86,6 +88,32 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         out.push(format!("{name}: a zip, {} long", units.tell(long)));
     }
     out
+}
+
+/// How the pieces of each fabric with an up lie on it.
+fn one_way(design: &Design, patterns: &[Pattern]) -> Vec<String> {
+    let with_up = || patterns.iter().filter(|p| p.has_up);
+    let cuts = with_up().flat_map(|p| p.cuts.iter().map(|cut| (cut, p.instead.is_none())));
+    // Each fabric, and whether a pattern with an arrow is printed for it.
+    let mut fabrics: BTreeMap<&str, bool> = BTreeMap::new();
+    let has_up = |cut: &Cut| {
+        design
+            .materials
+            .get(&cut.material)
+            .is_some_and(|m| m.one_way)
+    };
+    for (cut, is_printed) in cuts.filter(|(cut, _)| has_up(cut)) {
+        *fabrics.entry(&cut.material).or_default() |= is_printed;
+    }
+    let told = fabrics.into_iter().map(|(material, is_printed)| {
+        let arrow = if is_printed {
+            ". The arrow on a pattern points to its top"
+        } else {
+            ""
+        };
+        format!("{material}: lay all pieces with their tops the same way{arrow}")
+    });
+    told.collect()
 }
 
 /// Where the pieces of a measured rectangle are notched, once for those that are alike.

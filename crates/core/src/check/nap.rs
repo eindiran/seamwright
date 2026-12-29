@@ -13,11 +13,6 @@ pub(crate) fn upside_down(design: &Design) -> Vec<Diagnostic> {
     const PLACES: u32 = 20;
     /// How upright an edge has to be, as the cosine of its angle to the grain.
     const UPRIGHT: f64 = 0.9;
-    let is_one_way = |piece: &str| {
-        let material = design.panel_of(piece).map(|p| &p.material);
-        let material = material.and_then(|m| design.materials.get(m));
-        !design.is_strap(piece) && material.is_some_and(|m| m.one_way)
-    };
     let mut same: BTreeSet<[&str; 2]> = BTreeSet::new();
     let mut opposite: BTreeMap<[&str; 2], &str> = BTreeMap::new();
     for (name, seam) in &design.seams {
@@ -29,7 +24,7 @@ pub(crate) fn upside_down(design: &Design) -> Vec<Diagnostic> {
             let at = (f64::from(i) + 0.5) / f64::from(PLACES);
             let ways = paths.iter().filter_map(|path| {
                 let (piece, way) = way(path, at)?;
-                (is_one_way(piece) && way.y.abs() > UPRIGHT).then_some((piece, way.y > 0.0))
+                (design.has_up(piece) && way.y.abs() > UPRIGHT).then_some((piece, way.y > 0.0))
             });
             let ways: Vec<(&str, bool)> = ways.collect();
             for (k, (a, up)) in ways.iter().enumerate() {

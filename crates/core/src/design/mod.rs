@@ -82,6 +82,14 @@ impl Design {
         trim.is_some_and(|t| matches!(t.made, Made::Fabric { .. }))
     }
 
+    /// Whether a piece is of a fabric with a pile or a print that has an up. The strip of a strap can lie either way.
+    #[must_use]
+    pub fn has_up(&self, piece: &str) -> bool {
+        let material = self.panel_of(piece).map(|p| &p.material);
+        let material = material.and_then(|m| self.materials.get(m));
+        !self.is_strap(piece) && material.is_some_and(|m| m.one_way)
+    }
+
     #[must_use]
     pub fn panel_of(&self, piece: &str) -> Option<&Panel> {
         self.panels.get(&self.pieces.get(piece)?.panel)

@@ -344,8 +344,8 @@ fn draw(
         let side = |ends: &[Point]| PathSeg::Line(kurbo::Line::new(ends[0], ends[1]));
         line.windows(2).map(side).collect::<Vec<_>>()
     };
-    let grain = turned(Vec2::new(0.0, -1.0));
-    name(texts, pattern, &sewing, marks.flat_map(sides), grain, zoom);
+    let up = turned(Vec2::new(0.0, 1.0));
+    name(texts, pattern, &sewing, marks.flat_map(sides), up, zoom);
 }
 
 /// The texts on a pattern, which keep clear of each other.
@@ -380,15 +380,8 @@ impl Texts<'_> {
     }
 }
 
-/// The name of a pattern, what to cut by it, and the grain, where they have the most room.
-fn name(
-    texts: Texts,
-    pattern: &Pattern,
-    sewing: &[Point],
-    marks: impl Iterator<Item = PathSeg>,
-    grain: Vec2,
-    zoom: f64,
-) {
+/// The name of a pattern and what to cut by it, in lines, and how many of them the name takes.
+fn told(pattern: &Pattern) -> (Vec<String>, usize) {
     /// Of the pieces of one fabric.
     const MOST: usize = 8;
     /// About 30 letters.
@@ -412,6 +405,21 @@ fn name(
         };
         lines.extend(wrapped(&text, 1.0, WIDEST));
     }
+    (lines, titles)
+}
+
+/// The name of a pattern, what to cut by it, and the grain, where they have the most room. The arrow has one head, at
+/// the top of the pattern, for a fabric that has an up.
+fn name(
+    texts: Texts,
+    pattern: &Pattern,
+    sewing: &[Point],
+    marks: impl Iterator<Item = PathSeg>,
+    up: Vec2,
+    zoom: f64,
+) {
+    const SHORT_MM: f64 = 6.0;
+    let (lines, titles) = told(pattern);
     let widest = lines.iter().map(|l| text_width(l, 1.0)).fold(0.0, f64::max);
     let rows = f64::from(u32::try_from(lines.len()).unwrap_or(1));
     let mut outline = BezPath::new();
@@ -477,19 +485,41 @@ fn name(
     }
     // The grain, below the text or above it.
     let (long, wing) = ((2.0 * clear).clamp(6.0, 40.0), 1.2 * zoom);
-    let half = grain * long / 2.0;
+    let half = up * long / 2.0;
     let aside = half.y.abs() + 2.0;
     let below = first + rows * size * 1.4 + aside;
     let above = first - size - aside;
     let has_room = |middle: &Point| room(*middle - half).min(room(*middle + half)) > wing;
-    let mut places = [below, above].map(|y| Point::new(at.x, y)).into_iter();
-    let Some(middle) = places.find(has_room) else {
+    let mut beside = [below, above].map(|y| Point::new(at.x, y)).into_iter();
+    // Fabric with an up needs the arrow, so a short one goes where there is most room.
+    let elsewhere = || {
+        let half = up * SHORT_MM / 2.0;
+        let text = Rect::new(
+            middle - widest * size / 2.0,
+            first - size,
+            middle + widest * size / 2.0,
+            below - aside,
+        );
+        let free = places().filter(|at| !text.inflate(wing, half.y.abs()).contains(*at));
+        let scored = free.map(|at| (at, room(at - half).min(room(at + half))));
+        let best = scored.max_by(|a, b| a.1.total_cmp(&b.1));
+        best.map(|(at, _)| (at, half))
+    };
+    let found = beside.find(has_room).map(|at| (at, half));
+    let Some((middle, half)) = found.or_else(|| pattern.has_up.then(elsewhere).flatten()) else {
         return;
     };
-    canvas.line(&[middle - half, middle + half], false, GRAIN);
-    let across = Vec2::new(grain.y, grain.x) * wing;
-    for (tip, back) in [(middle - half, grain), (middle + half, -grain)] {
-        let back = tip + back * 2.0 * wing;
+    let heads = if pattern.has_up { 1 } else { 2 };
+    arrow(canvas, [middle - half, middle + half], wing, heads);
+}
+
+/// An arrow with a head at its second end, and with two heads at both ends.
+fn arrow(canvas: &mut Canvas, [from, to]: [Point; 2], wing: f64, heads: usize) {
+    canvas.line(&[from, to], false, GRAIN);
+    let back = (from - to) / from.distance(to) * wing;
+    let across = Vec2::new(back.y, back.x);
+    for (tip, back) in [(to, back), (from, -back)].into_iter().take(heads) {
+        let back = tip + back * 2.0;
         canvas.line(&[back - across, tip, back + across], false, GRAIN);
     }
 }
