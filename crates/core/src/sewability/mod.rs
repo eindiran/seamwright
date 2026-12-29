@@ -30,8 +30,8 @@ use crate::sewability::spread::{Outlines, Side, Spread};
 use crate::sewability::thickness::{Stack, thickness};
 use crate::work::Work;
 use crate::{
-    Attached, Code, Design, Diagnostic, EdgeName, Face, Finish, Kind, Layer, Made, Operation, Seam,
-    SeamKind, StripFold, Target,
+    Attached, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer, Made,
+    Operation, Seam, SeamKind, StripFold, Target,
 };
 
 /// How well a step can be sewn.
@@ -317,8 +317,17 @@ impl<'a> Handling<'a, '_> {
                 found.extend(thickness(Some(end), &what, thinner));
             }
             _ => {
+                let mut runs = seam.layers.iter().flat_map(|l| &l.runs);
+                let is_pile = |run: &EdgeRun| {
+                    let material = self.design.material_of(&run.piece);
+                    material.is_some_and(thickness::has_pile)
+                };
                 let thinner = if seam.kind.is_enclosed() {
                     "kind = \"plain\" or \"lapped\" has half as many layers there"
+                } else if runs.any(is_pile) {
+                    "shave the pile off the allowances, or use a fabric with a shorter one"
+                } else if seam.layers.len() < 3 {
+                    "use a thinner fabric, or trim the allowances of the seams that cross it"
                 } else {
                     "grade the allowances, or use a thinner fabric for the inner layers"
                 };

@@ -148,7 +148,7 @@ impl<'a> Handling<'a, '_> {
                 let area = signed_area(&line).abs() + around * ALLOWANCE_MM;
                 let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
                 let bounds = bounds.reduce(|a, b| a.union(b))?;
-                out.0 += area * self.thickness_of(name)?.thick_mm;
+                out.0 += area * self.pulled_thickness(name)?;
                 out.1 = out.1.max(bounds.width()).max(bounds.height());
             }
             Some(out)
