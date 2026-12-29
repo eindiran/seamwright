@@ -191,9 +191,17 @@ flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
 | `flap.hinge`, `flap.edge("hinge")` | An edge |
 | `flap.hinge.length` | Its length |
 | `flap.hinge.part(0, 0.5)` | Its first half, counted from the edge's own first point |
+| `flap.hinge.middle`, `flap.hinge.at(2 * cm)` | Places on it, also as a share of its length. A negative one counts from its end |
 | `flap.corner("side_r")` | The angle inside the panel at a point |
 | `flap.distance("top", "snap")` | The straight distance between two points or marks |
 | `flap.darts`, `flap.pleats` | Lists of their seams, for `sew()` |
+
+### from_edge
+
+`from_edge(edge, distance)`
+
+The place at a distance from an edge, square into the piece. It lies across from the middle of the edge, or from a place on
+it: `from_edge(front.top.at(5 * cm), 2 * cm)`. `sew_on()` puts the near side of a pocket there, and `attach()` an end of a strap.
 
 ### edges
 
@@ -227,9 +235,9 @@ Sews two or more layers along one line. A layer is a piece, an edge, a list of e
 | --- | --- |
 | `allowance` | Fabric beside the seam |
 | `kind` | `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`: raw edges with binding around them, and an allowance of 0 |
-| `opening` | The part that stays unsewn at first, to turn the work or for a zip: `(30 * pct, 70 * pct)` of the seam. Keep it between two corners |
+| `opening` | The part that stays unsewn at first, to turn the work or for a zip: the place of its middle and its width, `(front.bottom.middle, 10 * cm)`, or two places, or two shares of the seam. Keep it between two corners |
 | `open_for` | Why an opening is never closed, such as `"the cord"` |
-| `caught` | Ends of straps between the layers, each with the place of its middle: `[(handle.start, 8 * cm)]` |
+| `caught` | Ends of straps between the layers, each with the place of its middle: `[(handle.start, front.top.at(8 * cm))]`, or a length along the seam |
 
 The layers of a French seam lie as for its second row, and its allowance is for both rows. The layers of a lapped seam
 lie with their right sides up and the last one on top, sewing line on sewing line. So they overlap by both of their
@@ -247,7 +255,7 @@ lining_front, lining_back = piece("lining_front", inside), piece("lining_back", 
 
 seam("flap", flap, flap_under, but = "hinge", allowance = sa)
 seam("around", front, back, but = "top", allowance = sa)
-seam("lining", lining_front, lining_back, but = "top", allowance = sa, opening = (45 * pct, 60 * pct))
+seam("lining", lining_front, lining_back, but = "top", allowance = sa, opening = (lining_front.bottom.middle, 12 * cm))
 ```
 
 ### layer
@@ -362,8 +370,8 @@ which is added to the instructions.
 | `turn(through)` | Turns the work right side out, through an open seam, a `zipper()`, or edges that are still open |
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes or quilts them |
-| `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is the place of its point (0, 0), as both panels are drawn, or a mark |
-| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
+| `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
+| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
 | `manual(text)` | Anything else, in your words, such as stitching along a mark. No check looks at it |
@@ -379,7 +387,7 @@ which is added to the instructions.
 steps([
     work(pocket.top),
     work(edges(pocket, but = "top")),
-    sew_on(pocket, onto = front, at = (10 * cm, 12 * cm), edges = edges(pocket, but = "top")),
+    sew_on(pocket, onto = front, at = from_edge(front.bottom, 12 * cm), edges = edges(pocket, but = "top")),
     sew("flap"),
     turn(through = flap.hinge),
     sew("top_front"),

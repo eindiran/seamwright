@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use allocative::Allocative;
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use seamwright_core::{
     Code, Curve, DartTip, Diagnostic, Face, Material, Operation, Step, Toward, Trim, TrimEnd,
     ZipSide, Zipper,
@@ -22,12 +22,13 @@ use starlark::{starlark_module, starlark_simple_value};
 
 use crate::args::edit;
 use crate::number::{Dimension, Number};
+use crate::places::{FromEdge, Spot};
 use crate::scope::draft;
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
-pub(crate) const RESERVED_EDGE_NAMES: [&str; 8] = [
-    "name", "length", "part", "edge", "corner", "distance", "darts", "pleats",
+pub(crate) const RESERVED_EDGE_NAMES: [&str; 9] = [
+    "name", "length", "part", "at", "edge", "corner", "distance", "darts", "pleats",
 ];
 
 /// A piece that is cut from a panel.
@@ -172,6 +173,10 @@ pub(crate) enum Item {
         shape: Arc<Shape>,
     },
     Edge(EdgeRef),
+    /// A place on an edge.
+    Spot(Spot),
+    /// A place beside an edge.
+    FromEdge(FromEdge),
     Seam(String),
     /// A strap or cord.
     Trim {
@@ -357,6 +362,15 @@ impl fmt::Display for ItemValue {
                 e.piece.as_ref().map_or(&e.panel, |p| &p.name),
                 e.name
             ),
+            Item::Spot(spot) => {
+                write!(f, "a place on {}", Self::new(Item::Edge(spot.edge.clone())))
+            }
+            Item::FromEdge(place) => write!(
+                f,
+                "a place {:.1} mm from {}",
+                place.distance_mm,
+                Self::new(Item::Edge(place.spot.edge.clone()))
+            ),
             Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
             Item::Pleat { edge, .. } => write!(f, "a pleat on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),
@@ -416,6 +430,15 @@ fn methods(builder: &mut MethodsBuilder) {
         };
         let ((ax, ay), (bx, by)) = (point(a)?, point(b)?);
         Ok(Number::new((bx - ax).hypot(by - ay), Dimension::LENGTH))
+    }
+
+    /// A place on an edge, at a distance or a share of its length from its first point.
+    fn at<'v>(this: &ItemValue, place: Value<'v>) -> anyhow::Result<ItemValue> {
+        let Item::Edge(edge) = &*this.0 else {
+            return Err(anyhow!("at() works on an edge, but this is {this}"));
+        };
+        let spot = Spot::new(edge, place).with_context(|| format!("on {this}"))?;
+        Ok(ItemValue::new(Item::Spot(spot)))
     }
 
     /// The part of an edge between two fractions of its length, from its first point.
@@ -519,6 +542,9 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (Item::Edge(edge), "length") => {
                 Some(heap.alloc(Number::new(edge.length_mm(), Dimension::LENGTH)))
             }
+            (Item::Edge(edge), "middle") => {
+                Some(heap.alloc(Self::new(Item::Spot(Spot::middle(edge)))))
+            }
             _ => self.edge(attribute).map(|edge| heap.alloc(edge)),
         }
     }
@@ -530,7 +556,7 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 let names = names.chain(shape.chains.keys()).cloned();
                 names.chain(["name".to_owned()]).collect()
             }
-            Item::Edge(_) => vec!["length".to_owned()],
+            Item::Edge(_) => vec!["length".to_owned(), "middle".to_owned()],
             Item::Trim { .. } => ["name", "width", "length", "start", "end"]
                 .map(str::to_owned)
                 .to_vec(),

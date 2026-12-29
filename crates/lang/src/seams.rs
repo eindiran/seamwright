@@ -21,6 +21,7 @@ use crate::args::{
 };
 use crate::lay::{Lying, paired};
 use crate::number::{Dimension, Number};
+use crate::places::{is_spot, share_on};
 use crate::scope::named;
 use crate::value::{EdgePart, EdgeRef, Item, ItemValue, Place};
 
@@ -103,58 +104,35 @@ impl Written<'_> {
         if layers.first().is_some_and(|l| l.ease.abs() > 1e-9) {
             bail!("the other layers are measured by the first one, so give the ease to them");
         }
-        if let Some((_, wanted)) = zip
-            && let Some(other) = layers
-                .iter()
-                .find(|l| (l.allowance_mm - wanted).abs() > 0.05)
-        {
-            bail!(
-                "the zip is sewn on with an allowance of {wanted:.1} mm, but a layer has {:.1} mm. Give zipper() the allowance, and leave it out here",
-                other.allowance_mm
-            );
+        if let Some((_, wanted)) = zip {
+            fits_zip(&layers, wanted)?;
         }
-        let is_whole = layers.iter().any(|l| l.whole.is_some());
-        if !is_whole && self.left_out.is_some() {
-            bail!("but leaves out edges of pieces, and the layers here are lists of edges");
-        }
-        // A binding goes around the outside of the finished work, with the backing below.
-        if kind == SeamKind::Bound && layers.iter().all(|l| l.allowance_mm <= 0.0) {
-            for (i, layer) in layers
-                .iter_mut()
-                .enumerate()
-                .filter(|(_, l)| !l.is_face_given)
-            {
-                layer.face = if i == 0 { Face::Down } else { Face::Up };
-            }
-        }
-        let is_batting_free = matches!(
-            kind,
-            SeamKind::Plain | SeamKind::French | SeamKind::FlatFelled
-        );
-        if is_whole {
-            let left_out = self.left_out.unwrap_or_default();
-            if is_batting_free {
-                face_around_batting(&mut layers, design, kind);
-            }
-            pair_edges(&mut layers, design, kind, &left_out)?;
-        }
-        if is_batting_free {
-            face_around_batting(&mut layers, design, kind);
-        }
+        let left_out = self.left_out.take();
+        arrange(&mut layers, design, kind, left_out)?;
         if self.open_for.is_some() && self.opening.is_none() {
             bail!("open_for says why an opening stays open, but the seam has no opening");
         }
         let total: f64 = layers
             .first()
             .map_or(0.0, |l| l.edges.iter().map(EdgeRef::length_mm).sum());
-        let mut opening = self
-            .opening
+        // Places that are named by an edge are found on the finished seam.
+        let (named_opening, opening_shares) = match self.opening {
+            Some((from, to)) if is_spot(from) || is_spot(to) => (Some((from, to)), None),
+            shares => (None, shares),
+        };
+        let mut opening = opening_shares
             .map(|(from, to)| opening(from, to))
             .transpose()?;
-        let caught = self
-            .caught
-            .into_iter()
-            .map(|(end, at)| caught_end(end, at, total));
+        let (named_ends, ends): (Vec<_>, Vec<_>) =
+            self.caught.into_iter().partition(|(_, at)| is_spot(*at));
+        let caught = ends.into_iter().map(|(end, at)| {
+            caught_end(end, || {
+                Ok(match place(at, "the place on the seam")? {
+                    Place::Fraction(share) => share,
+                    Place::Millimeters(mm) => mm / total.max(1e-9),
+                })
+            })
+        });
         let mut caught: Vec<Caught> = caught.collect::<anyhow::Result<_>>()?;
 
         let joined = |backward| -> usize {
@@ -183,15 +161,69 @@ impl Written<'_> {
             }
         }
         let layers = layers.into_iter().enumerate();
-        Ok(Seam {
+        let mut seam = Seam {
             kind,
             layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
             opening,
             open_for: self.open_for,
             caught,
             zip: zip.map(|z| z.0),
-        })
+        };
+        for (end, at) in named_ends {
+            let end = caught_end(end, || share_on(design, &seam, at))?;
+            seam.caught.push(end);
+        }
+        if let Some((from, to)) = named_opening {
+            seam.opening = Some(opening_at(design, &seam, from, to, total)?);
+        }
+        Ok(seam)
     }
+}
+
+/// A zip fixes the allowance of the seam that holds it.
+fn fits_zip(layers: &[WrittenLayer], wanted: f64) -> anyhow::Result<()> {
+    let mut others = layers.iter().map(|l| l.allowance_mm);
+    if let Some(other) = others.find(|mm| (mm - wanted).abs() > 0.05) {
+        bail!(
+            "the zip is sewn on with an allowance of {wanted:.1} mm, but a layer has {other:.1} mm. Give zipper() the allowance, and leave it out here"
+        );
+    }
+    Ok(())
+}
+
+/// Decides how each layer lies, and which edges of whole pieces are sewn.
+fn arrange(
+    layers: &mut [WrittenLayer],
+    design: &Design,
+    kind: SeamKind,
+    left_out: Option<Vec<String>>,
+) -> anyhow::Result<()> {
+    let is_whole = layers.iter().any(|l| l.whole.is_some());
+    if !is_whole && left_out.is_some() {
+        bail!("but leaves out edges of pieces, and the layers here are lists of edges");
+    }
+    // A binding goes around the outside of the finished work, with the backing below.
+    if kind == SeamKind::Bound && layers.iter().all(|l| l.allowance_mm <= 0.0) {
+        for (i, layer) in layers.iter_mut().enumerate() {
+            if !layer.is_face_given {
+                layer.face = if i == 0 { Face::Down } else { Face::Up };
+            }
+        }
+    }
+    let has_loose_batting = matches!(
+        kind,
+        SeamKind::Plain | SeamKind::French | SeamKind::FlatFelled
+    );
+    if is_whole {
+        if has_loose_batting {
+            face_around_batting(layers, design, kind);
+        }
+        pair_edges(layers, design, kind, &left_out.unwrap_or_default())?;
+    }
+    if has_loose_batting {
+        face_around_batting(layers, design, kind);
+    }
+    Ok(())
 }
 
 /// Finds the edges of layers that are written as pieces. Their faces are known, but for that of batting.
@@ -286,10 +318,39 @@ fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamK
     }
 }
 
+/// An opening between two places on edges, or around one of them with a width.
+fn opening_at(
+    design: &Design,
+    seam: &Seam,
+    from: Value<'_>,
+    to: Value<'_>,
+    seam_mm: f64,
+) -> anyhow::Result<(f64, f64)> {
+    if is_spot(from) && is_spot(to) {
+        let [a, b] = [share_on(design, seam, from)?, share_on(design, seam, to)?];
+        return opening_within(a.min(b), a.max(b));
+    }
+    if !is_spot(from) {
+        bail!("an opening is a place and its width, or two places, or two shares of the seam");
+    }
+    let middle = share_on(design, seam, from)?;
+    let half = length(to, "the width of the opening")? / seam_mm.max(1e-9) / 2.0;
+    opening_within(middle - half, middle + half)
+}
+
 fn opening(from: Value<'_>, to: Value<'_>) -> anyhow::Result<(f64, f64)> {
     let what = "an end of the opening";
+    if Number::read(to).is_ok_and(|n| n.dimension == Dimension::LENGTH) {
+        bail!(
+            "an opening in lengths needs a place on an edge: opening = (front.bottom.middle, 10 * cm)"
+        );
+    }
     let from = Number::expect(from, Dimension::NONE, what)?;
     let to = Number::expect(to, Dimension::NONE, what)?;
+    opening_within(from, to)
+}
+
+fn opening_within(from: f64, to: f64) -> anyhow::Result<(f64, f64)> {
     if from < -1e-9 || to > 1.0 + 1e-9 || from >= to {
         bail!(
             "the opening goes from {:.0} to {:.0} percent of the seam, but has to lie within it. Is it longer than the seam?",
@@ -452,8 +513,11 @@ impl WrittenLayer {
     }
 }
 
-/// The end of a strap, with its middle at a place on a seam of this length.
-fn caught_end(value: Value<'_>, at: Value<'_>, seam_mm: f64) -> anyhow::Result<Caught> {
+/// The end of a strap, with its middle at a share of a seam.
+fn caught_end(
+    value: Value<'_>,
+    at: impl FnOnce() -> anyhow::Result<f64>,
+) -> anyhow::Result<Caught> {
     let item = ItemValue::of(value);
     let Some(Item::TrimEnd { trim, end }) = item.as_deref() else {
         return Err(wrong(
@@ -461,14 +525,10 @@ fn caught_end(value: Value<'_>, at: Value<'_>, seam_mm: f64) -> anyhow::Result<C
             "an end of a strap or cord, such as handle.start",
         ));
     };
-    let at = match place(at, "the place on the seam")? {
-        Place::Fraction(share) => share,
-        Place::Millimeters(mm) => mm / seam_mm.max(1e-9),
-    };
     Ok(Caught {
         trim: trim.clone(),
         end: *end,
-        at,
+        at: at()?,
     })
 }
 
