@@ -5,6 +5,7 @@
 //! the machine. The limits of what is difficult are rules of thumb, named where they are used.
 
 pub(crate) mod clip;
+pub(crate) mod fullness;
 mod gap;
 mod hem;
 mod machine;
@@ -325,6 +326,7 @@ impl<'a> Handling<'a, '_> {
             }
         }
         found.extend(self.beside_stuffing(name));
+        found.extend(fullness::rate(self.design, seam, &paths));
         found
     }
 

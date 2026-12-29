@@ -11,12 +11,13 @@ use crate::geometry::path::{edge_name, layer_lengths, lines_between, run_names};
 use crate::geometry::trim::{caught_allowance, strap_on_line, zip_length_mm};
 use crate::pattern::{Cut, Pattern, few, patches, patterns, seam_letters};
 use crate::sewability::clip::clips;
+use crate::sewability::fullness;
 use crate::work::Work;
 use crate::work::nest::two_tubes;
 use crate::work::stack::stack_layers;
 use crate::{
-    Attached, BoughtKind, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made, Operation,
-    Panel, Seam, SeamKind, Step, StripFold, Target, Trim, Units,
+    Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made,
+    Operation, Panel, Seam, SeamKind, Step, StripFold, Target, Trim, Units,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
@@ -67,6 +68,7 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         }
     }
     out.extend(one_way(design, &patterns));
+    out.extend(stretchy(design));
     out.extend(bindings(design));
     for (name, trim) in &design.trims {
         let Made::Bought { what, .. } = &trim.made else {
@@ -92,6 +94,23 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         out.push(format!("{name}: a zip, {} long", units.tell(long)));
     }
     out
+}
+
+/// How a knit is sewn whose seams have to stretch with it.
+fn stretchy(design: &Design) -> Vec<String> {
+    /// The seams of a stiffer knit, such as a plush, hold without.
+    const STRETCHES: f64 = 0.25;
+    let is_used = |name: &String| design.panels.values().any(|p| p.material == *name);
+    let knits = design.materials.iter().filter(|(name, m)| {
+        let stretch = m.stretch.map_or(0.0, |s| s.warp.max(s.weft));
+        m.construction == Construction::Knit && stretch >= STRETCHES && is_used(name)
+    });
+    let told = knits.map(|(name, _)| {
+        format!(
+            "{name}: sew it with a stretch stitch, such as a narrow zigzag, and a ballpoint needle"
+        )
+    });
+    told.collect()
 }
 
 /// How the pieces of each fabric with an up lie on it.
@@ -566,6 +585,15 @@ impl Words<'_> {
                 "put {low} and {high} into each other, {together} sides together"
             ));
         }
+        if let Some((piece, face)) = folded_band(self.design, seam) {
+            let inside = match face {
+                Face::Up => "right",
+                Face::Down => "wrong",
+            };
+            said.push(format!(
+                "fold {piece} in half along its length, {inside} sides together"
+            ));
+        }
         said.push(format!(
             "sew {titled}: {}{how}{allowance}",
             self.layers(seam)
@@ -579,15 +607,7 @@ impl Words<'_> {
                 "trim the allowance to half, turn {second} sides together, press, and sew it again, {half} from the fold"
             ));
         }
-        for layer in &seam.layers {
-            let percent = 100.0 * (layer.ease_ratio - 1.0);
-            if percent.abs() > 1e-4 {
-                let edges = self.runs(layer);
-                said.push(format!(
-                    "{edges} is {percent:.0} percent longer: ease it in"
-                ));
-            }
-        }
+        said.extend(fullness::told(self.design, seam, |layer| self.runs(layer)));
         if !seam.caught.is_empty() {
             let ends = seam.caught.iter();
             let ends = ends.map(|c| format!("{}.{}", c.trim, c.end.edge()));
@@ -704,6 +724,40 @@ fn sewn_by(step: &Step) -> Option<&str> {
 fn whole(edges: &[EdgeName]) -> Vec<EdgeRun> {
     let whole = |e: &EdgeName| EdgeRun::whole(&e.piece, &e.edge);
     edges.iter().map(whole).collect()
+}
+
+/// A piece that is folded over the edge of others, such as a neckband: two layers of a seam are its two long sides, across
+/// from each other. With it, the face of the lower one.
+fn folded_band<'s>(design: &Design, seam: &'s Seam) -> Option<(&'s String, Face)> {
+    fn only(layer: &Layer) -> Option<&EdgeRun> {
+        match &layer.runs[..] {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
+    let is_across = |low: &EdgeRun, high: &EdgeRun| {
+        let ends = [low, high].map(|run| {
+            let panel = design.panel_of(&run.piece)?;
+            let points = EdgeShape::new(panel, panel.edges.get(&run.edge)?)?.points;
+            Some((points[0], points[points.len() - 1]))
+        });
+        let [Some((a, b)), Some((c, d))] = ends else {
+            return false;
+        };
+        let (one, other) = (b - a, d - c);
+        // Around a piece, the two sides run opposite ways.
+        let is_opposite = one.dot(other) < -0.9 * one.hypot() * other.hypot();
+        let apart = one.cross(c.midpoint(d) - a).abs() / one.hypot().max(1e-9);
+        is_opposite && apart <= one.hypot().min(other.hypot())
+    };
+    if seam.layers.len() < 3 {
+        return None;
+    }
+    seam.layers.windows(2).find_map(|pair| {
+        let (low, high) = (only(&pair[0])?, only(&pair[1])?);
+        let is_folded = low.piece == high.piece && pair[0].face != pair[1].face;
+        (is_folded && is_across(low, high)).then_some((&low.piece, pair[0].face))
+    })
 }
 
 /// Edges that follow each other. Most of a piece is told by the edges that are left out.

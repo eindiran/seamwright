@@ -391,6 +391,12 @@ expect(abs(-3 * cm) == 3 * cm and abs(-2) == 2 and abs(-0.5) == 0.5)
             ),
             ("a.top.part(0.5, 1.2)", "from 0.5 to 1.2", None),
             ("a.top.part(0.8, 0.2).length", "from 0.8 to 0.2", None),
+            ("layer(a.top, ease = -5)", "a share of the length", None),
+            (
+                "seam(\"s\", layer(a.top, ease = 5 * pct), a.bottom, allowance = 1 * cm)",
+                "give the ease to them",
+                None,
+            ),
         ] {
             let found = error(&format!("{start}x = {line}\n"));
             assert!(found.message.contains(says), "{line}: {}", found.message);

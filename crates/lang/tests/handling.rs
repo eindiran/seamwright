@@ -1294,3 +1294,62 @@ steps([sew("wall")])
     );
     assert!(!told.contains("allowance of strip"), "{told}");
 }
+
+/// A layer of `more` times the length on a band of rib, which stretches by 80 percent across its grain.
+fn on_a_band(more: &str) -> String {
+    let source = format!(
+        r#"{START}
+rib = material("rib", construction = "knit", usable_width = 70 * cm, stretch = (20 * pct, 80 * pct))
+band, body = piece("band", rectangle("band", rib, 30 * cm, 4 * cm)), piece("body", rectangle("body", canvas, 30 * cm * (1 + {more}), 40 * cm))
+seam("neck", band.bottom, layer(body.top, face = "down", ease = {more}), allowance = 7 * mm)
+raw(edges(band, but = "bottom") + edges(body, but = "top"))
+steps([sew("neck")])
+"#
+    );
+    instructions(&design(&source)).remove(0).text
+}
+
+/// A neckband that is listed first is stretched to the neckline. A skirt is gathered onto its waistband.
+#[test]
+fn a_band_is_stretched_and_a_skirt_is_gathered() {
+    let neck = on_a_band("18 * pct");
+    assert!(
+        neck.contains("body.top is 18 percent longer: stretch band.bottom to fit"),
+        "{neck}"
+    );
+    let waist = on_a_band("100 * pct");
+    assert!(
+        waist.contains("body.top is 100 percent longer: gather it"),
+        "{waist}"
+    );
+    let sleeve = on_a_band("4 * pct");
+    assert!(
+        sleeve.contains("body.top is 4 percent longer: ease it in"),
+        "{sleeve}"
+    );
+}
+
+/// A bag that is folded at its base has the two halves of one side in a seam, and is not folded along its length.
+#[test]
+fn only_a_band_is_folded_along_its_length() {
+    let source = format!(
+        r#"{START}
+def long(name):
+    return panel(name, fabric = canvas,
+        points = {{"a": (0 * cm, 0 * cm), "b": (30 * cm, 0 * cm), "m": (30 * cm, 35 * cm), "c": (30 * cm, 70 * cm), "d": (0 * cm, 70 * cm), "n": (0 * cm, 35 * cm)}},
+        edges = {{"low": line("a", "b"), "r1": line("b", "m"), "r2": line("m", "c"), "high": line("c", "d"), "l1": line("d", "n"), "l2": line("n", "a")}})
+outer, inner = piece("outer", long("outer")), piece("inner", long("inner"), mirrored = True)
+seam("right", layer(inner.l1, face = "down"), layer(outer.r1, face = "up"), layer(outer.r2, face = "down"), layer(inner.l2, face = "up"), allowance = 1 * cm)
+seam("left", layer(inner.r2, face = "down"), layer(outer.l2, face = "up"), layer(outer.l1, face = "down"), layer(inner.r1, face = "up"), allowance = 1 * cm)
+raw([outer.low, outer.high, inner.low, inner.high])
+steps([sew("right"), sew("left"), turn(through = [outer.low, outer.high])])
+"#
+    );
+    for one in instructions(&design(&source)) {
+        assert!(
+            !one.text.contains("in half along its length"),
+            "{}",
+            one.text
+        );
+    }
+}

@@ -253,7 +253,7 @@ A layer of a seam that needs more than its edges.
 | Argument | Meaning |
 | --- | --- |
 | `face` | Where its right side points: `"up"` or `"down"` |
-| `ease` | `4 * pct` makes it 4 percent longer than the first layer, to be eased in |
+| `ease` | `4 * pct` makes it 4 percent longer than the first layer, to be eased in. Above 10 percent it is gathered, or the first layer is stretched, when that is a rib or another fabric that gives so far. `-15 * pct` makes it shorter, to be stretched itself |
 | `allowance` | An allowance of its own |
 
 What a seam catches between two pieces, such as a flap, is turned first, and its two layers lie face down and face up.
