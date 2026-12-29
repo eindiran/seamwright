@@ -1,8 +1,8 @@
 //! The PDF: how to print it, what to cut, how to sew it, and the patterns over as many pages as they take.
 
 use seamwright_core::{
-    Design, EdgeShape, Pattern, Point, Step, Units, Vec2, cut_list, instructions, layouts,
-    patterns, worked_lines,
+    Design, EdgeShape, Instruction, Pattern, Point, Step, Units, Vec2, cut_list, instructions,
+    layouts, patterns, worked_lines,
 };
 
 use crate::canvas::{
@@ -74,10 +74,14 @@ pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<(us
         let picture = layout::draw(design, &layout, room);
         pages.figure("Layout, seen from the right side", &picture);
     }
+    let steps = instructions(design);
+    let picture = |one: &Instruction| picture(design, &design.steps[one.steps.clone()]);
+    // On the page of the first step.
+    let first = steps.first().and_then(picture);
+    pages.need(HEADING + first.map_or(0.0, |p| p.height));
     pages.heading("Sew");
-    for one in instructions(design) {
-        let picture = picture(design, &design.steps[one.steps.clone()]);
-        pages.item(&one.number(), &one.text, picture.as_ref());
+    for one in &steps {
+        pages.item(&one.number(), &one.text, picture(one).as_ref());
     }
     let mut all = pages.done;
     all.push(pages.page);
@@ -94,6 +98,9 @@ fn footer(page: &mut Canvas, title: &str) {
     let at = Point::new(page.width - MARGIN, page.height - MARGIN / 2.0);
     page.text(&text, at, 2.6, GRAY, Anchor::End);
 }
+
+/// The height of a heading, with the room below it.
+const HEADING: f64 = 12.0;
 
 /// Text that goes on from page to page.
 struct Pages<'a> {
@@ -142,12 +149,11 @@ impl<'a> Pages<'a> {
         self.need(30.0);
         self.page
             .title(text, Point::new(MARGIN, self.y + 4.0), 5.0, Anchor::Start);
-        self.y += 12.0;
+        self.y += HEADING;
     }
 
     /// A picture as wide as the text, under a heading that it stays with.
     fn figure(&mut self, heading: &str, picture: &Canvas) {
-        const HEADING: f64 = 12.0;
         self.need(HEADING + picture.height);
         self.heading(heading);
         let size = Vec2::new(picture.width, picture.height);

@@ -738,9 +738,7 @@ fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
             labels[at].1.add(label.text, &own.name);
         }
         for (name, line) in own.marks {
-            let back: Vec<Point> = line.iter().rev().copied().collect();
-            let is_same =
-                |(known, _): &(Vec<Point>, Told)| is_close(known, &line) || is_close(known, &back);
+            let is_same = |(known, _): &(Vec<Point>, Told)| is_same_mark(known, &line);
             let at = marks.iter().position(is_same).unwrap_or_else(|| {
                 marks.push((line.clone(), Told::default()));
                 marks.len() - 1
@@ -795,6 +793,12 @@ fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
         instead: None,
         measured: BTreeMap::new(),
     }
+}
+
+/// Whether two marks lie on each other, whichever point each starts at and whichever way it goes.
+fn is_same_mark(a: &[Point], b: &[Point]) -> bool {
+    let is_on = |p: &Point, line: &[Point]| line.iter().any(|q| p.distance(*q) < SAME_PLACE_MM);
+    a.len() == b.len() && a.iter().all(|p| is_on(p, b)) && b.iter().all(|p| is_on(p, a))
 }
 
 fn is_close(a: &[Point], b: &[Point]) -> bool {

@@ -436,11 +436,9 @@ fn every_text_is_whole_on_its_page() {
     assert!(words(1).contains("the end"), "{}", words(1));
     assert!(words(2).contains("last"), "{}", words(2));
     assert_eq!(words(2).matches('x').count(), 300);
-    assert!(
-        words(3).contains("1 of cream cotton canvas"),
-        "{}",
-        words(3)
-    );
+    // On a narrow piece, a line ends between two words.
+    let on_piece = words(3).replace(' ', "");
+    assert!(on_piece.contains("1ofcreamcottoncanvas"), "{on_piece}");
 }
 
 /// What is wrong in several sizes is told once, with the sizes.

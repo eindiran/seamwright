@@ -94,6 +94,8 @@ pub(crate) fn straps_on(design: &Design, piece: &str) -> Vec<(String, Vec<Point>
             let all = spans(design, seam, caught);
             for path in paths(design, seam) {
                 for (low, high) in &all {
+                    // One line, also where the strap goes on over a joint of the piece.
+                    let mut line: Vec<Point> = Vec::new();
                     for leg in path.legs.iter().filter(|l| l.run.piece == piece) {
                         let (from, to) = (low.max(leg.begin), high.min(leg.end));
                         if (to - from) * path.length_mm < 0.5 {
@@ -105,14 +107,16 @@ pub(crate) fn straps_on(design: &Design, piece: &str) -> Vec<(String, Vec<Point>
                         let inward = -outward(direction);
                         let room = room_ahead(design, piece, a.midpoint(b), inward);
                         let away = inward * SHOWN_MM.min(trim.length_mm).min(0.6 * room);
-                        let mut line = vec![a + away, b + away];
-                        // No line where the strap goes on over a joint.
+                        // No side where it goes on over a joint to another piece.
                         if from <= low + 1e-9 {
-                            line.insert(0, a);
+                            line.push(a);
                         }
+                        line.extend([a + away, b + away]);
                         if to >= high - 1e-9 {
                             line.push(b);
                         }
+                    }
+                    if !line.is_empty() {
                         out.push((caught.trim.clone(), line));
                     }
                 }
