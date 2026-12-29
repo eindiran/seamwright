@@ -3,6 +3,7 @@
 # expect: ok
 # expect: says "chair slipcover: 0 errors, 0 warnings, 3 of 3 requirements met"
 # expect: says "Fold pleat C (skirt_front.left) along its fold line, lay the fold 5 in to the left, seen from the right side"
+# expect: says "the top edge at 5 1/2 in from the left for the fold line of C, and at 1/2 in for its placement line"
 
 load("@blocks/shapes.star", "rectangle")
 

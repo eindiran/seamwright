@@ -1024,6 +1024,40 @@ for p in [pad, other, large, small]:
     assert_eq!([how("cover"), how("other"), how("small")], [None; 3]);
 }
 
+/// Pleats, and corners that are cut out, are told by distances too, and on each half of a pair as it lies.
+#[test]
+fn a_rectangle_is_measured_with_its_pleats_and_cut_outs() {
+    let design = design(
+        r#"
+def stepped(name, side):
+    x, y = side, 1.5 * side
+    return panel(name, fabric = canvas,
+        points = {"a": (0 * cm, 0 * cm), "b": (x - 5 * cm, 0 * cm), "c": (x - 5 * cm, 8 * cm), "d": (x, 8 * cm), "e": (x, y), "f": (0 * cm, y)},
+        edges = {"bottom": line("a", "b"), "up": line("b", "c"), "step": line("c", "d"), "right": line("d", "e"), "top": line("e", "f"), "left": line("f", "a")})
+large = stepped("large", 60 * cm)
+one, other = piece("one", large), piece("other", large, mirrored = True)
+small = piece("small", stepped("small", 30 * cm))
+pleated = piece("pleated", panel("pleated", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (60 * cm, 0 * cm), "c": (60 * cm, 30 * cm), "d": (0 * cm, 30 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    pleats = {"p": pleat("top", at = 10 * cm, depth = 3 * cm, toward = "left")}))
+for p in [one, other, small, pleated]:
+    finish(edges(p), "raw", allowance = 1 * cm)
+steps([sew(p) for p in pleated.pleats])
+"#,
+    );
+    let all = patterns(&design);
+    let told = |piece: &str| {
+        let how = pattern(&all, piece).measured.get(piece);
+        how.map(|m| [m.cut_out.as_str(), m.notches.as_str()])
+    };
+    assert_eq!(told("one"), Some(["50 x 80 mm at the bottom right", ""]));
+    assert_eq!(told("other"), Some(["50 x 80 mm at the bottom left", ""]));
+    assert_eq!(told("small"), None);
+    let fold = "the top edge at 540 mm from the left for the fold line of A, and at 480 mm for its placement line";
+    assert_eq!(told("pleated"), Some(["", fold]));
+}
+
 /// Straps with one strip are made in different ways when their ends differ.
 #[test]
 fn straps_that_are_made_differently_have_patterns_of_their_own() {

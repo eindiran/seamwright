@@ -56,7 +56,7 @@ pub fn cut_list(design: &Design) -> Vec<String> {
                 format!(". {}", make_strap(units, trim))
             });
             let instead = pattern.instead.iter().map(|how| format!(", {how}"));
-            let instead: String = instead.chain(notched(pattern, cut)).collect();
+            let instead: String = instead.chain(measured(pattern, cut)).collect();
             out.push(format!(
                 "{}: {count} of {}, {} x {}{of}{turned}{instead}{strap}",
                 cut.name,
@@ -116,11 +116,21 @@ fn one_way(design: &Design, patterns: &[Pattern]) -> Vec<String> {
     told.collect()
 }
 
-/// Where the pieces of a measured rectangle are notched, once for those that are alike.
-fn notched(pattern: &Pattern, cut: &Cut) -> Option<String> {
+/// What is cut out of the pieces of a measured rectangle, and where they are notched.
+fn measured(pattern: &Pattern, cut: &Cut) -> Vec<String> {
+    let cut_out = alike(cut, |piece| Some(&pattern.measured.get(piece)?.cut_out));
+    let notches = alike(cut, |piece| Some(&pattern.measured.get(piece)?.notches));
+    let told = [("Cut out", cut_out), ("Notches", notches)].into_iter();
+    let told = told.filter(|(_, text)| !text.is_empty());
+    told.map(|(what, text)| format!(". {what}, seen from the right side: {text}"))
+        .collect()
+}
+
+/// A text for each piece, once for those that are alike.
+fn alike<'a>(cut: &'a Cut, text: impl Fn(&'a String) -> Option<&'a String>) -> String {
     let mut found: Vec<(&String, Vec<&String>)> = Vec::new();
     for piece in &cut.pieces {
-        let Some(text) = pattern.notched.get(piece) else {
+        let Some(text) = text(piece).filter(|t| !t.is_empty()) else {
             continue;
         };
         match found.iter_mut().find(|(known, _)| *known == text) {
@@ -134,8 +144,7 @@ fn notched(pattern: &Pattern, cut: &Cut) -> Option<String> {
         }
         format!("on {}, {text}", few(pieces, 4, ", "))
     });
-    let told = told.collect::<Vec<_>>().join("; ");
-    (!told.is_empty()).then(|| format!(". Notches, seen from the right side: {told}"))
+    told.collect::<Vec<_>>().join("; ")
 }
 
 /// The binding for each bound seam, and for the edges that are finished with it.
