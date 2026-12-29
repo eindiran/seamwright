@@ -214,6 +214,13 @@ fn paths_that_cannot_be_are_explained() {
             evaluate("test.star", &source(&format!("{first}, {rest}"), "")).expect_err(first);
         assert!(found.message.contains(says), "{first}: {}", found.message);
     }
+    let notched = format!(r#"go("a", right = 20 * cm, notch = (0.5, 2 * cm, 1 * cm)), {rest}"#);
+    let found = evaluate("test.star", &(source(&notched, "") + "p.edge(\"a\")\n"));
+    let found = found.expect_err("a divided edge").message;
+    assert!(
+        found.contains("no edge \"a\". It has a_1, a_in_1"),
+        "{found}"
+    );
     let open = r#"go("a", right = 20 * cm), go("b", up = 20 * cm), go("c", left = 15 * cm, down = 20 * cm)"#;
     let found = evaluate("test.star", &source(open, ""))
         .unwrap_err()

@@ -263,6 +263,13 @@ pub(crate) struct ItemValue(#[allocative(skip)] pub Arc<Item>);
 starlark_simple_value!(ItemValue);
 
 impl ItemValue {
+    fn edge_names(&self) -> Vec<&str> {
+        let (Item::Panel { shape, .. } | Item::Piece { shape, .. }) = &*self.0 else {
+            return Vec::new();
+        };
+        shape.edges.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
     /// The edges of a piece one after the other, counterclockwise as its panel is drawn, or the other way
     /// around. The first one is the one after those that are left out.
     pub fn around(&self, left_out: &[String], is_backward: bool) -> anyhow::Result<Vec<Self>> {
@@ -410,8 +417,10 @@ fn no_point(item: &ItemValue, shape: &Shape, name: &str) -> anyhow::Error {
 fn methods(builder: &mut MethodsBuilder) {
     /// An edge by name, for a name that is held in a variable.
     fn edge(this: &ItemValue, name: &str) -> anyhow::Result<ItemValue> {
-        this.edge(name)
-            .ok_or_else(|| anyhow!("{this} has no edge \"{name}\""))
+        this.edge(name).ok_or_else(|| {
+            let edges = this.edge_names().join(", ");
+            anyhow!("{this} has no edge \"{name}\". It has {edges}")
+        })
     }
 
     /// The angle inside the panel at one of its points. It is 180 where two edges run on smoothly.
