@@ -388,6 +388,16 @@ steps(pocket.steps[:2] + shell.steps + [turn(through = shell.front.top)] + pocke
             "",
         ),
         (
+            "a French seam in leather",
+            belt("1.6 * mm").replace(
+                "allowance = 3 * mm",
+                "allowance = 12 * mm, kind = \"french\"",
+            ),
+            1,
+            Impossible,
+            "6.4 mm of fabric lie on each other",
+        ),
+        (
             "a line of quilting through a baby quilt",
             quilt("90 * cm", "2 * mm"),
             3,

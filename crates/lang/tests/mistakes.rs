@@ -990,6 +990,33 @@ steps([sew("top"), sew("right"), sew("left"), sew("bottom"), turn(through = "bot
     assert_eq!(found(&plain.replace(right, wrong)), []);
 }
 
+/// Leather does not fray, so it is sewn close to its edge. Canvas beside it needs its allowance as before.
+#[test]
+fn leather_is_sewn_close_to_its_edge() {
+    let roll = r#"
+hide = material("hide", construction = "leather", usable_width = 1 * m)
+leather = panel("leather", fabric = hide,
+    points = {"a": (0 * cm, 0 * cm), "b": (40 * cm, 0 * cm), "c": (40 * cm, 40 * cm), "d": (0 * cm, 40 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")})
+front, back = piece("front", leather), piece("back", leather)
+seam("side", front.right, back.left, allowance = 3 * mm)
+plain([front.top, front.bottom, front.left, back.top, back.bottom, back.right])
+steps([sew("side")])
+"#;
+    mistake(
+        roll,
+        "allowance = 3 * mm",
+        "allowance = 1 * mm",
+        Code::NoAllowance,
+    );
+    mistake(
+        roll,
+        "piece(\"back\", leather)",
+        "piece(\"back\", square)",
+        Code::NoAllowance,
+    );
+}
+
 /// What passed without a word: seams without room for their stitches, a cord with nothing left to tie, and
 /// a strap end at the very edge.
 #[test]
