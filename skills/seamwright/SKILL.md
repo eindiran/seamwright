@@ -39,6 +39,7 @@ Write the files with `export_design`, and tell the user:
 - The `print-shop` files have the same patterns without pages to tape. Shops take the PDF, whose sheets are A0. In the US
   that is an engineering print from a 36 inch roll. Ask for actual size, and measure the square before cutting. The SVG
   has everything on one long sheet, for a plotter
+- Large rectangles are not printed. The cut list has their sizes and notches, to measure them on the fabric
 - The DXF files are for a cutting service: one closed outline each, in millimeters, with how many to cut in the name
 - Every assumption, and the steps that are hard to sew
 - To wash the fabric before cutting, because no pattern allows for shrinking

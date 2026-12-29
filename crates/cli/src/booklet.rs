@@ -1,14 +1,15 @@
 //! The PDF: how to print it, what to cut, how to sew it, and the patterns over as many pages as they take.
 
 use seamwright_core::{
-    Design, EdgeShape, Operation, Pattern, Point, Vec2, cut_list, instructions, patterns,
-    worked_lines,
+    Design, EdgeShape, Pattern, Point, Step, Units, Vec2, cut_list, instructions, layouts,
+    patterns, worked_lines,
 };
 
 use crate::canvas::{
     Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, pdf, shortened, text_width, wrapped,
 };
-use crate::sheet::{MARGIN, Medium, OVERLAP, Paper, SQUARE, Sheet, colors, square_at};
+use crate::layout;
+use crate::sheet::{MARGIN, Medium, OVERLAP, Paper, Sheet, colors, square, square_at};
 
 const THIN: Line = Line {
     color: GRAY,
@@ -52,10 +53,12 @@ pub fn for_shop(design: &Design, title: &str) -> anyhow::Result<Option<(usize, V
 pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<(usize, Vec<u8>)> {
     let printed = printed(design);
     let mut pages = Pages::new(title, paper);
-    front(
-        &mut pages,
-        &Sheet::new(design, &printed, paper, Medium::Screen),
-    );
+    if printed.is_empty() {
+        pages.name();
+    } else {
+        let all = Sheet::new(design, &printed, paper, Medium::Screen);
+        front(&mut pages, &all, design.units);
+    }
     if !design.assumptions.is_empty() {
         pages.heading("Assumed");
         for text in &design.assumptions {
@@ -66,10 +69,15 @@ pub fn booklet(design: &Design, title: &str, paper: Paper) -> anyhow::Result<(us
     for text in cut_list(design) {
         pages.item("-", &text, None);
     }
+    for layout in layouts(design) {
+        let room = Vec2::new(paper.area().x, paper.height - 5.0 * MARGIN);
+        let picture = layout::draw(design, &layout, room);
+        pages.figure("Layout, seen from the right side", &picture);
+    }
     pages.heading("Sew");
-    for (i, text) in instructions(design).iter().enumerate() {
-        let picture = picture(design, &design.steps[i].operation);
-        pages.item(&(i + 1).to_string(), text, picture.as_ref());
+    for one in instructions(design) {
+        let picture = picture(design, &design.steps[one.steps.clone()]);
+        pages.item(&one.number(), &one.text, picture.as_ref());
     }
     let mut all = pages.done;
     all.push(pages.page);
@@ -107,6 +115,17 @@ impl<'a> Pages<'a> {
         }
     }
 
+    /// The title on the first page.
+    fn name(&mut self) {
+        self.need(0.0);
+        for line in wrapped(self.title, 8.0, self.paper.area().x) {
+            let at = Point::new(MARGIN, self.y);
+            self.page.title(&line, at, 8.0, Anchor::Start);
+            self.y += 10.0;
+        }
+        self.y += 5.0;
+    }
+
     /// Goes to a new page when so much does not fit any more.
     fn need(&mut self, height: f64) {
         if self.y + height > self.paper.height - 1.5 * MARGIN {
@@ -126,18 +145,37 @@ impl<'a> Pages<'a> {
         self.y += 12.0;
     }
 
+    /// A picture as wide as the text, under a heading that it stays with.
+    fn figure(&mut self, heading: &str, picture: &Canvas) {
+        const HEADING: f64 = 12.0;
+        self.need(HEADING + picture.height);
+        self.heading(heading);
+        let size = Vec2::new(picture.width, picture.height);
+        let at = Point::new(MARGIN, self.y);
+        self.page.place(picture, Point::ZERO, size, at, 1.0);
+        self.y += picture.height + 8.0;
+    }
+
     fn item(&mut self, mark: &str, text: &str, picture: Option<&Canvas>) {
         /// A text that is higher goes on over the page.
         const TOGETHER: f64 = 100.0;
         let left = MARGIN + 10.0;
         let aside = picture.map_or(0.0, |_| PICTURE + 6.0);
         let lines = wrapped(text, TEXT, self.paper.width - MARGIN - left - aside);
-        let rows = f64::from(u32::try_from(lines.len()).unwrap_or(1));
+        // The numbers of several steps stand above the text.
+        let is_wide = text_width(mark, TEXT) > left - 3.0 - MARGIN;
+        let rows = f64::from(u32::try_from(lines.len() + usize::from(is_wide)).unwrap_or(1));
         let height = picture.map_or(0.0, |p| p.height).max(rows * LEADING);
         self.need(height.min(TOGETHER));
         let (top, page) = (self.y, self.done.len());
-        let at = Point::new(left - 3.0, top + 2.0);
-        self.page.title(mark, at, TEXT, Anchor::End);
+        if is_wide {
+            let at = Point::new(MARGIN, top + 2.0);
+            self.page.title(mark, at, TEXT, Anchor::Start);
+            self.y += LEADING;
+        } else {
+            let at = Point::new(left - 3.0, top + 2.0);
+            self.page.title(mark, at, TEXT, Anchor::End);
+        }
         if let Some(picture) = picture {
             let at = Point::new(self.paper.width - MARGIN - PICTURE, top);
             let size = Vec2::new(picture.width, picture.height);
@@ -157,17 +195,12 @@ impl<'a> Pages<'a> {
 }
 
 /// How to print and join the pages, with all patterns at a small scale.
-fn front(pages: &mut Pages, sheet: &Sheet) {
-    pages.need(0.0);
-    let mut top = 2.0 * MARGIN;
-    for line in wrapped(pages.title, 8.0, pages.paper.area().x) {
-        let at = Point::new(MARGIN, top);
-        pages.page.title(&line, at, 8.0, Anchor::Start);
-        top += 10.0;
-    }
-    top += 5.0;
-    square_at(&mut pages.page, Point::new(MARGIN, top));
-    let beside = MARGIN + SQUARE + 8.0;
+fn front(pages: &mut Pages, sheet: &Sheet, units: Units) {
+    pages.name();
+    let top = pages.y;
+    square_at(&mut pages.page, Point::new(MARGIN, top), units);
+    let square = square(units).0;
+    let beside = MARGIN + square + 8.0;
     let notes = [
         "Print at 100 percent, and measure this square.",
         "Lay the crosses of neighboring pages on each other, and tape them.",
@@ -184,7 +217,7 @@ fn front(pages: &mut Pages, sheet: &Sheet) {
         }
         y += 2.0;
     }
-    pages.y = top + SQUARE + 10.0;
+    pages.y = top + square + 10.0;
 
     let size = Vec2::new(sheet.canvas.width, sheet.canvas.height);
     let step = pages.paper.step();
@@ -237,8 +270,8 @@ fn tile(sheet: &Sheet, name: &str, corner: Point, title: &str) -> Canvas {
     page
 }
 
-/// The pieces of a step in rows, as they are cut, each with its name and the lines that it is worked along.
-fn picture(design: &Design, step: &Operation) -> Option<Canvas> {
+/// The pieces of a step, or of a few steps, in rows, as they are cut, each with its name and the lines that it is worked along.
+fn picture(design: &Design, steps: &[Step]) -> Option<Canvas> {
     /// More are too small to tell apart.
     const MOST: usize = 16;
     const GAP: f64 = 3.0;
@@ -255,7 +288,16 @@ fn picture(design: &Design, step: &Operation) -> Option<Canvas> {
         fill: String,
     }
     let colors = colors(design);
-    let worked = worked_lines(design, step);
+    let mut worked: Vec<(String, Vec<Vec<Point>>)> = Vec::new();
+    for (piece, lines) in steps
+        .iter()
+        .flat_map(|s| worked_lines(design, &s.operation))
+    {
+        match worked.iter_mut().find(|(known, _)| *known == piece) {
+            Some((_, all)) => all.extend(lines),
+            None => worked.push((piece, lines)),
+        }
+    }
     let more = worked.len().saturating_sub(MOST);
     let shown = worked.into_iter().take(MOST).filter_map(|(name, lines)| {
         // Seen from its right side, a piece that is cut turned over is drawn turned over.

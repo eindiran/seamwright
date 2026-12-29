@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use seamwright_core::{Code, Design, Diagnostic, SourceSpan, solve};
+use seamwright_core::{Code, Design, Diagnostic, SourceSpan, Units, solve};
 use starlark::environment::{Globals, GlobalsBuilder, LibraryExtension, Module};
 use starlark::errors::Frame;
 use starlark::eval::Evaluator;
@@ -73,6 +73,39 @@ fn globals() -> Globals {
 fn syntax(file: &str, source: &str) -> starlark::Result<AstModule> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     AstModule::parse(file, source.to_owned(), &dialect())
+}
+
+/// Inches for a file that gives more lengths in them than in centimeters and meters. Millimeters do not count: the
+/// thickness of a fabric is given in them everywhere.
+fn units(source: &str) -> Units {
+    let mut counts = [0_usize; 2];
+    for line in source.lines() {
+        // What stands in a text, or in a comment, is no unit.
+        let mut code = String::new();
+        for part in line.split(['"', '\'']).step_by(2) {
+            let (before, is_comment) = part
+                .split_once('#')
+                .map_or((part, false), |(b, _)| (b, true));
+            code.push_str(before);
+            if is_comment {
+                break;
+            }
+        }
+        for after in code.split('*').skip(1) {
+            let after = after.trim_start();
+            let end = after.find(|c: char| !c.is_alphanumeric() && c != '_');
+            match &after[..end.unwrap_or(after.len())] {
+                "inch" => counts[0] += 1,
+                "cm" | "m" => counts[1] += 1,
+                _ => {}
+            }
+        }
+    }
+    if counts[0] > counts[1] {
+        Units::Inches
+    } else {
+        Units::Millimeters
+    }
 }
 
 /// What a design file comes to in one of its sizes.
@@ -168,7 +201,10 @@ impl Program<'_> {
     /// Runs the file once.
     fn run(&self, size: Option<usize>, trial: Option<Trial>) -> Result<Design, Diagnostic> {
         let ast = syntax(self.file, self.source).map_err(|e| diagnostic(Code::Syntax, &e))?;
+        let mut design = Design::default();
+        design.units = units(self.source);
         let draft = Draft {
+            design: design.into(),
             trial,
             size,
             ..Draft::default()
@@ -323,6 +359,27 @@ expect(1 * mm != 1)
 ";
         let run = compile("t.star", source).remove(0);
         assert_eq!(run.design.err(), None);
+    }
+
+    #[test]
+    fn a_file_mostly_in_inches_is_told_in_inches() {
+        for (source, is_it) in [
+            ("a = 3 * inch\nb = 0.25 * mm\n", true),
+            ("a = [3, 4] * inch + 1*inch\nb = 140 * cm\n", true),
+            ("a = 3 * inch\nb = 4 * cm\n", false),
+            ("a = 3 * mm\n", false),
+            (
+                "a = 3 * cm  # 4 * inch, 5 * inch\nprint(\"6 * inch # 7 * inch\", 1 * m)\n",
+                false,
+            ),
+            ("color = \"#fff\"; a = 4 * inch\n", true),
+        ] {
+            let units = units(source);
+            assert_eq!(units == Units::Inches, is_it, "{source}");
+        }
+        let source = "require(\"wide\", 88.9 * mm, equals = 3.5 * inch)\n";
+        let design = compile("t.star", source).remove(0).design.unwrap();
+        assert_eq!(design.requirements[0].actual.to_string(), "3 1/2 in");
     }
 
     #[test]

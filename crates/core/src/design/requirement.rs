@@ -1,8 +1,12 @@
 //! Conditions on the finished product, the numbers that are left to the solver, and how it ended.
 
+use super::Units;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
     Millimeter,
+    /// A length in millimeters like the others, which is told in inches.
+    Inch,
     Degree,
     /// A plain number: a count, or a ratio where 0.04 is 4 percent.
     One,
@@ -22,12 +26,24 @@ impl Quantity {
             unit: Unit::Millimeter,
         }
     }
+
+    /// The same quantity, with a length told in these units.
+    #[must_use]
+    pub fn told_in(self, units: Units) -> Self {
+        let unit = match (self.unit, units) {
+            (Unit::Millimeter | Unit::Inch, Units::Millimeters) => Unit::Millimeter,
+            (Unit::Millimeter | Unit::Inch, Units::Inches) => Unit::Inch,
+            (other, _) => other,
+        };
+        Self { unit, ..self }
+    }
 }
 
 impl std::fmt::Display for Quantity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let unit = match self.unit {
-            Unit::Millimeter => " mm",
+            Unit::Millimeter => return f.write_str(&Units::Millimeters.tell_exact(self.value)),
+            Unit::Inch => return f.write_str(&Units::Inches.tell_exact(self.value)),
             Unit::Degree => " deg",
             Unit::One => "",
         };
@@ -56,6 +72,16 @@ pub struct Requirement {
 }
 
 impl Requirement {
+    /// See [`Quantity::told_in`].
+    #[must_use]
+    pub fn told_in(self, units: Units) -> Self {
+        Self {
+            actual: self.actual.told_in(units),
+            target: self.target.told_in(units),
+            ..self
+        }
+    }
+
     /// How far the actual number is on the wrong side of the target. Negative when it is too small.
     #[must_use]
     pub fn miss(&self) -> f64 {

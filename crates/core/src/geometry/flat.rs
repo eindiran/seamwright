@@ -121,3 +121,22 @@ fn onto(from: &[Point; 3], to: &[Point; 3]) -> Affine {
     let shift: Vec2 = to[0] - turn * from[0];
     Affine::translate(shift) * turn
 }
+
+/// A picture of pieces that lie beside each other, such as a patchwork: each piece with its outline, y up, as seen
+/// from the right side.
+pub type Layout = Vec<(String, Vec<Point>)>;
+
+/// The patchworks of a design: parts of at least nine pieces that lie flat.
+#[must_use]
+pub fn layouts(design: &Design) -> Vec<Layout> {
+    const LEAST: usize = 9;
+    let parts = lay_flat(design, |_| true);
+    let large = parts.iter().filter(|part| part.0.len() >= LEAST);
+    let named = |part: &Flat| {
+        let lines = part.outlines(design).into_iter();
+        lines
+            .map(|(piece, line)| (piece.to_owned(), line))
+            .collect()
+    };
+    large.map(named).collect()
+}

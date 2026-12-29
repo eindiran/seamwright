@@ -1232,7 +1232,9 @@ steps([sew("around")])
 "#
     );
     let steps = instructions(&design(&source));
-    let hints = steps.iter().filter_map(|step| step.split_once(" Clip "));
+    let hints = steps
+        .iter()
+        .filter_map(|step| step.text.split_once(" Clip "));
     hints.map(|(_, hint)| hint.to_owned()).collect()
 }
 

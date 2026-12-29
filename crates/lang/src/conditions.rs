@@ -111,6 +111,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         let quantity = Number::read(value)?.to_quantity()?;
         let name = told(eval, name);
         edit(eval, |design, _| {
+            let quantity = quantity.told_in(design.units);
             design
                 .assumptions
                 .push(format!("{name} is {quantity}: {reason}"));
@@ -189,7 +190,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 bail!("there already is a requirement named \"{name}\"");
             }
             design.set_source(Kind::Requirement, name, at);
-            design.requirements.push(found);
+            design.requirements.push(found.told_in(design.units));
             Ok(NoneType)
         })
     }
@@ -211,7 +212,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 bail!("there already is a preference named \"{name}\"");
             }
             design.set_source(Kind::Preference, name, at);
-            design.preferences.push(found);
+            design.preferences.push(found.told_in(design.units));
             Ok(NoneType)
         })
     }
@@ -250,10 +251,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             design.set_source(Kind::Unknown, name, at);
             design.unknowns.push(Unknown {
                 name: name.to_owned(),
-                value: Quantity {
-                    value,
-                    unit: quantity.unit,
-                },
+                value: Quantity { value, ..quantity }.told_in(design.units),
                 start: quantity.value,
                 low: limits.map(|l| l.0),
                 high: limits.map(|l| l.1),

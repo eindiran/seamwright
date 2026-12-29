@@ -9,6 +9,7 @@ mod panel;
 mod requirement;
 mod seam;
 mod trim;
+mod units;
 
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat};
 pub use requirement::{LimitHit, Quantity, Relation, Requirement, Solution, Unit, Unknown};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
 pub use trim::{BoughtKind, Caught, HeldZip, Made, StripFold, Trim, TrimEnd, ZipSide, Zipper};
+pub use units::Units;
 
 /// What an item is, to find where the design file makes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -42,6 +44,7 @@ pub struct Design {
     pub name: String,
     /// `None` for a design in one size.
     pub size: Option<String>,
+    pub units: Units,
     /// What the author chose without being told, in words.
     pub assumptions: Vec<String>,
     pub materials: BTreeMap<String, Material>,

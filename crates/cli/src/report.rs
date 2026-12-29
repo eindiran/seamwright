@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Display};
 
-use seamwright_core::{Design, Diagnostic, Requirement, Severity, Unknown, cut_list, instructions};
+use seamwright_core::{
+    Diagnostic, Instruction, Requirement, Severity, Unknown, cut_list, instructions,
+};
 use serde::Serialize;
 
 use crate::project::{Project, Version, title};
@@ -28,7 +30,14 @@ struct Checked {
     unknowns: Vec<Value>,
     assumptions: Vec<String>,
     cut: Vec<String>,
-    steps: Vec<String>,
+    steps: Vec<Told>,
+}
+
+/// An instruction, with the number of its step or steps.
+#[derive(Serialize)]
+struct Told {
+    number: String,
+    text: String,
 }
 
 #[derive(Serialize)]
@@ -76,20 +85,23 @@ impl Checked {
             value: u.value.to_string(),
         };
         // The words rely on what the checks looked at.
-        let told = |of: fn(&Design) -> Vec<String>| {
-            if version.is_ok() {
-                of(design)
-            } else {
-                Vec::new()
-            }
+        let (cut, steps) = if version.is_ok() {
+            let told = |one: Instruction| Told {
+                number: one.number(),
+                text: one.text,
+            };
+            let steps = instructions(design).into_iter().map(told);
+            (cut_list(design), steps.collect())
+        } else {
+            (Vec::new(), Vec::new())
         };
         Self {
             name: title(design),
             requirements: design.requirements.iter().map(condition).collect(),
             unknowns: design.unknowns.iter().map(unknown).collect(),
             assumptions: design.assumptions.clone(),
-            cut: told(cut_list),
-            steps: told(instructions),
+            cut,
+            steps,
             ..checked
         }
     }
@@ -99,13 +111,18 @@ impl Checked {
         of_it.count()
     }
 
-    fn write_list(&self, f: &mut fmt::Formatter, name: &str, items: &[String]) -> fmt::Result {
-        if items.is_empty() {
+    fn write_list<'a>(
+        &self,
+        f: &mut fmt::Formatter,
+        name: &str,
+        items: impl Iterator<Item = (String, &'a String)>,
+    ) -> fmt::Result {
+        let mut items = items.peekable();
+        if items.peek().is_none() {
             return Ok(());
         }
         writeln!(f, "{name}{}:", in_sizes(self.size.as_slice()))?;
-        let mut all = (1..).zip(items);
-        all.try_for_each(|(i, item)| writeln!(f, "  {i}. {item}"))
+        items.try_for_each(|(number, item)| writeln!(f, "  {number}. {item}"))
     }
 
     fn write_verdict(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -202,9 +219,14 @@ impl Display for Report {
             writeln!(f, "{kind}: and {} more like these", count - MOST)?;
         }
         if let Some(design) = self.designs.first().filter(|_| self.ok) {
-            design.write_list(f, "Assumed", &design.assumptions)?;
-            design.write_list(f, "Cut", &design.cut)?;
-            design.write_list(f, "Sew", &design.steps)?;
+            let numbered = |items: &'_ [String]| -> Vec<String> {
+                (1..=items.len()).map(|i| i.to_string()).collect()
+            };
+            for (name, items) in [("Assumed", &design.assumptions), ("Cut", &design.cut)] {
+                design.write_list(f, name, numbered(items).into_iter().zip(items))?;
+            }
+            let steps = design.steps.iter().map(|s| (s.number.clone(), &s.text));
+            design.write_list(f, "Sew", steps)?;
         }
         // One without a name failed, and has no more to tell.
         let mut named = self.designs.iter().filter(|d| !d.name.is_empty());

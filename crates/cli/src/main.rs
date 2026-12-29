@@ -4,6 +4,7 @@
 mod booklet;
 mod canvas;
 mod dxf;
+mod layout;
 mod mcp;
 mod project;
 mod report;

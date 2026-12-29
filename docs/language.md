@@ -23,6 +23,9 @@ arguments after `*` are given by name.
 | `pct` | 0.01, so `4 * pct` is the plain number 0.04 |
 | `pi` | 3.14159... |
 
+A file that gives more lengths in `inch` than in `cm` and `m` gets its cut list, steps, and requirements in inches.
+Findings are always in millimeters.
+
 Every length and angle needs its unit. Numbers with units add, compare, multiply, and divide, and a unit applies
 to a whole list.
 
@@ -472,6 +475,10 @@ waist goes in through a gap in the hem itself: say so in the note.
 
 **Batting.** Loose batting has the finished size and raw edges with an allowance of 0. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
+
+**Patchwork.** Sew the pieces of each row, `top[r][c].right` to `top[r][c + 1].left`, and then the rows, from the right
+to the left: `[p.top for p in reversed(top[r])]` to `[p.bottom for p in reversed(top[r + 1])]`. The picture and the PDF
+show the layout.
 
 **Quilt or pot holder.** Make every layer a layer of one `"bound"` seam with an allowance of 0. The backing comes first,
 right side down: `edges(back, backward = True)`.
