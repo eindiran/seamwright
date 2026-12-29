@@ -9,6 +9,7 @@ pub(crate) mod fullness;
 mod gap;
 mod hem;
 mod machine;
+mod passage;
 mod room;
 pub(crate) mod spread;
 mod surface;
@@ -175,7 +176,11 @@ impl<'a> Handling<'a, '_> {
                 found
             }
             Operation::Close { seam } => self.close(seam).into_iter().collect(),
-            Operation::Turn { through } => self.turn(through).into_iter().collect(),
+            Operation::Turn { through } => {
+                let way = self.work.way_in(through, "reached").ok();
+                let behind = way.and_then(|way| self.narrow_place(way.piece));
+                self.turn(through).into_iter().chain(behind).collect()
+            }
             Operation::Stuff {
                 through,
                 size_mm: Some(size),
