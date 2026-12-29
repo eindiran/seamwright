@@ -19,7 +19,9 @@ use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, reach_outside, self_crossing,
     sewing_line, signed_area,
 };
-use crate::geometry::path::{LayerLength, edge_names, layer_lengths, pleats_across, run_names};
+use crate::geometry::path::{
+    LayerLength, edge_names, known_place, layer_lengths, pleats_across, run_names,
+};
 use crate::pattern::{Pattern, patterns};
 use crate::work::order;
 use crate::{
@@ -385,8 +387,8 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
             let same_edge = a.piece == b.piece && a.edge == b.edge;
             if same_edge && a.start.max(b.start) + 1e-6 < a.end.min(b.end) {
                 let message = format!(
-                    "{}.{} is used by seam \"{seam_a}\" and again by seam \"{seam_b}\"",
-                    a.piece, a.edge
+                    "{} is used by seam \"{seam_a}\" and again by seam \"{seam_b}\"",
+                    known_place(design, &a.piece, &a.edge, 0.0).0
                 );
                 found.push(
                     Diagnostic::warning(Code::EdgeUsedTwice, message)

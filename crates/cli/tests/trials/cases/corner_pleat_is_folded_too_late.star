@@ -1,5 +1,5 @@
 # The waistband crosses the side seam, where the front has a pleat that is folded later.
-# expect: error step-order "seam "waist" crosses from front.top_2 to back.top before "front.side" joins them"
+# expect: error step-order "seam "waist" crosses from front.top to back.top before "front.side" joins them"
 
 load("@blocks/shapes.star", "rectangle")
 load("parts/cloth.star", "cotton")

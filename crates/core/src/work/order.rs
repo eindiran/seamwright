@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geometry::joined::{ends_of, joined_by, joints};
 use crate::geometry::mouth::{other_end, pleat_name};
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, edge_names, open_length, paths};
+use crate::geometry::path::{
+    Leg, Path, SAME_PLACE_MM, edge_names, known_place, open_length, paths,
+};
 use crate::sewability::spread::Outlines;
 use crate::sewability::{rate, rate_straps};
 use crate::work::nest::{check_outlines, check_pushed, check_seam, meeting};
@@ -318,16 +320,23 @@ impl<'a> Work<'a> {
                     continue;
                 }
                 let other = pleat_name(self.design, other);
+                let known = |run: &EdgeRun| known_place(self.design, &run.piece, &run.edge, 0.0).0;
                 let message = if here == there {
+                    let edge = known(here);
                     format!(
-                        "seam \"{name}\" goes all around {}.{} before \"{other}\" closes it to a ring",
-                        here.piece, here.edge
+                        "seam \"{name}\" goes all around {edge} before \"{other}\" closes it to a ring"
                     )
                 } else {
-                    format!(
-                        "seam \"{name}\" crosses from {}.{} to {}.{} before \"{other}\" joins them",
-                        here.piece, here.edge, there.piece, there.edge
-                    )
+                    let (here, there) = (known(here), known(there));
+                    if here == there {
+                        format!(
+                            "seam \"{name}\" goes along {here} before \"{other}\" is sewn on that edge"
+                        )
+                    } else {
+                        format!(
+                            "seam \"{name}\" crosses from {here} to {there} before \"{other}\" joins them"
+                        )
+                    }
                 };
                 return Some(
                     out_of_order(message).with_help(format!("sew \"{other}\" before \"{name}\"")),

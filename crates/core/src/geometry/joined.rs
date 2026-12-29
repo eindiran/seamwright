@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kurbo::Point;
 
 use crate::geometry::outline::bounds;
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, known_place, paths};
 use crate::{Design, EdgeRun, Panel, Seam};
 
 /// A place on an edge of a piece, as a fraction of the edge from its first point.
@@ -49,15 +49,11 @@ impl<'a> Place<'a> {
 
     /// A name for the place. Edges that share a corner give it the same name.
     pub fn name(&self, design: &Design) -> String {
-        match self.corner(design) {
-            Some(corner) => format!("{}.{corner}", self.piece),
-            None => format!(
-                "{}.{} at {:.1} percent",
-                self.piece,
-                self.edge,
-                self.at * 100.0
-            ),
+        if let Some(corner) = self.corner(design) {
+            return format!("{}.{corner}", self.piece);
         }
+        let (edge, at) = known_place(design, self.piece, self.edge, self.at);
+        format!("{edge} at {:.1} percent", at * 100.0)
     }
 }
 

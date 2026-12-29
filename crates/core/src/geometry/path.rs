@@ -139,13 +139,96 @@ pub fn layer_lengths(design: &Design, seam: &Seam) -> Vec<LayerLength> {
 
 /// How many darts and pleats a layer passes.
 pub(crate) fn pleats_across(design: &Design, seam: &Seam, layer: usize) -> usize {
-    let path = Path::new(design, seam, layer);
-    let is_folded = |pair: &&[Leg]| {
-        let end = pair[0].shape.at(pair[0].on_edge(pair[0].end)).0;
-        let start = pair[1].shape.at(pair[1].on_edge(pair[1].begin)).0;
-        pair[0].run.piece == pair[1].run.piece && end.distance(start) > SAME_PLACE_MM
+    let between = |pair: &[EdgeRun]| {
+        let [here, there] = pair else { return 0 };
+        let panel = design.panel_of(&here.piece);
+        let Some(panel) = panel.filter(|_| here.piece == there.piece) else {
+            return 0;
+        };
+        let count = panel.outline.len();
+        let place = |run: &EdgeRun| panel.outline.iter().position(|e| *e == run.edge);
+        let (Some(here), Some(there)) = (place(here), place(there)) else {
+            return 0;
+        };
+        let is_leg = |at: usize| {
+            let edge = &panel.outline[at % count];
+            panel.darts.values().any(|d| d.legs.contains(edge))
+        };
+        // The layer can follow the outline either way.
+        let mut ways = [(here, there), (there, here)]
+            .into_iter()
+            .map(|(from, to)| {
+                let legs = 1..(to + count - from) % count;
+                legs.clone()
+                    .all(|i| is_leg(from + i))
+                    .then(|| legs.len() / 2)
+            });
+        ways.find_map(|way| way).unwrap_or(0)
     };
-    path.legs.windows(2).filter(is_folded).count()
+    let runs = &seam.layers[layer].runs;
+    runs.windows(2).map(between).sum()
+}
+
+/// The part of an edge as its author knows it, when it lies on one that darts or pleats have split: fractions of the
+/// whole edge.
+fn on_whole_edge(design: &Design, run: &EdgeRun) -> Option<EdgeRun> {
+    let panel = design.panel_of(&run.piece)?;
+    let split = panel.darts.values();
+    let mut split = split.filter_map(|d| panel.chains.get_key_value(&d.edge));
+    let (name, parts) = split.find(|(_, parts)| parts.contains(&run.edge))?;
+    let length = |part: &String| {
+        let shape = EdgeShape::new(panel, panel.edges.get(part)?)?;
+        Some(shape.length_mm)
+    };
+    let lengths: Vec<f64> = parts.iter().map(length).collect::<Option<_>>()?;
+    let own = parts.iter().position(|part| *part == run.edge)?;
+    let before: f64 = lengths[..own].iter().sum();
+    let all: f64 = lengths.iter().sum();
+    let on = |at: f64| (before + at * lengths[own]) / all.max(1e-9);
+    Some(EdgeRun {
+        piece: run.piece.clone(),
+        edge: name.clone(),
+        start: on(run.start),
+        end: on(run.end),
+    })
+}
+
+/// An edge, and a place on it, by the name and the fraction that its author knows.
+pub(crate) fn known_place(design: &Design, piece: &str, edge: &str, at: f64) -> (String, f64) {
+    let here = EdgeRun {
+        piece: piece.to_owned(),
+        edge: edge.to_owned(),
+        start: at,
+        end: at,
+    };
+    let here = on_whole_edge(design, &here).unwrap_or(here);
+    (format!("{piece}.{}", here.edge), here.start)
+}
+
+/// Runs that follow each other on one split edge as one part of it, and how many they are.
+fn merged(design: &Design, runs: &[EdgeRun]) -> Option<(EdgeRun, usize)> {
+    const SAME: f64 = 1e-6;
+    let mut all = runs.iter().map(|run| on_whole_edge(design, run));
+    let mut one = all.next()??;
+    let mut used = 1;
+    for next in all.map_while(|next| next) {
+        if next.piece != one.piece || next.edge != one.edge {
+            break;
+        }
+        if (next.start - one.end).abs() < SAME {
+            one.end = next.end;
+        } else if (next.end - one.start).abs() < SAME {
+            one.start = next.start;
+        } else {
+            break;
+        }
+        used += 1;
+    }
+    // The sum of the parts can miss the end by a rounding error.
+    if one.end > 1.0 - SAME {
+        one.end = 1.0;
+    }
+    Some((one, used))
 }
 
 /// Names for the edges of a layer, as an author would write them: the parts of an edge that darts
@@ -170,17 +253,20 @@ pub fn run_names(design: &Design, runs: &[EdgeRun]) -> Vec<String> {
             .flatten()
             .filter(|(_, parts)| fits(parts))
             .max_by_key(|(_, parts)| parts.len());
-        let (name, used) = longest.map_or((&first.edge, 1), |(name, parts)| (name, parts.len()));
-        let part = if first.is_whole() {
+        let longest =
+            longest.map(|(name, parts)| (EdgeRun::whole(&first.piece, name), parts.len()));
+        let known = longest.or_else(|| merged(design, rest));
+        let (run, used) = known.unwrap_or_else(|| (first.clone(), 1));
+        let part = if run.is_whole() {
             String::new()
         } else {
             format!(
                 " ({:.0} to {:.0} percent)",
-                first.start * 100.0,
-                first.end * 100.0
+                run.start * 100.0,
+                run.end * 100.0
             )
         };
-        out.push(format!("{}.{name}{part}", first.piece));
+        out.push(format!("{}.{}{part}", run.piece, run.edge));
         rest = &rest[used..];
     }
     out

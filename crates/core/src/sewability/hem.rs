@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use kurbo::Vec2;
 
 use crate::geometry::outline::{EdgeShape, SMOOTH_DEG, corner_angles};
+use crate::geometry::path::known_place;
 use crate::sewability::{Ease, Found};
 use crate::{Design, EdgeName, Finish};
 
@@ -50,9 +51,8 @@ pub(crate) fn on_curve(design: &Design, edge: &EdgeName) -> Option<Found> {
     }
     let does = if change < 0.0 { "stretch" } else { "bunch up" };
     let reason = format!(
-        "{}.{} curves {}, so its hem of {depth_mm:.0} mm has to {does} by {:.0} percent",
-        edge.piece,
-        edge.edge,
+        "{} curves {}, so its hem of {depth_mm:.0} mm has to {does} by {:.0} percent",
+        known_place(design, &edge.piece, &edge.edge, 0.0).0,
         if change < 0.0 { "inward" } else { "outward" },
         needed * 100.0
     );

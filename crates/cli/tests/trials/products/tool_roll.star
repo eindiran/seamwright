@@ -2,6 +2,7 @@
 # A row of pockets is stitched onto the inside with raw edges, and the top folds down over the tools.
 # expect: ok
 # expect: says "tool roll: 0 errors, 0 warnings, 2 of 2 requirements met"
+# expect: says "lapped over each other by 3/4 in, 3/8 in allowance"
 
 load("@blocks/shapes.star", "rectangle")
 
@@ -27,7 +28,7 @@ def strip(name, widths):
 # Seen from the inside, the right half of the outer side lies at the left.
 small, large = strip("small", tools[0]), strip("large", tools[1])
 
-middle = seam("middle", left.right, right.left, allowance = lap, kind = "lapped")
+middle = seam("middle", left.right, right.left, allowance = lap / 2, kind = "lapped")
 low = pocket_height / (height + flap)
 edge_small = seam("edge_small", layer([right.right.part(0, low), right.bottom], face = "down"), layer([small.left, small.bottom], face = "up"), allowance = edge)
 edge_large = seam("edge_large", layer([left.bottom, left.left.part(1 - low, 1)], face = "down"), layer([large.bottom, large.right], face = "up"), allowance = edge)

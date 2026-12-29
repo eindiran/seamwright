@@ -88,8 +88,7 @@ pub(crate) fn cut_out(design: &Design, piece: &str, cut_line: &[Point]) -> Strin
     told.collect::<Vec<_>>().join("; ")
 }
 
-/// Where a place on the sewing line of a rectangle lies, seen from its right side: the side, as in [`SIDES`], and the
-/// distance along it on the cut line. `None` for a place at the edge of what is cut out.
+/// The sides of a rectangle, as the lower left and the upper right corner of its cut line and of its sewing line.
 struct Sides {
     cut: (Point, Point),
     sewn: (Point, Point),
@@ -105,7 +104,8 @@ impl Sides {
         })
     }
 
-    /// `out` points out of the piece.
+    /// Where a place on the sewing line lies, seen from the right side of the piece: the side, as in [`SIDES`], and the
+    /// distance along it on the cut line. `None` at the edge of what is cut out. `out` points out of the piece.
     fn place(&self, at: Point, out: Vec2) -> Option<(usize, f64)> {
         let ((low, high), (first, last)) = (self.cut, self.sewn);
         let (is_upright, is_right, is_top) = (out.x.abs() > out.y.abs(), out.x > 0.0, out.y > 0.0);

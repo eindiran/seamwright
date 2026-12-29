@@ -9,7 +9,7 @@ use crate::check::fit;
 use crate::geometry::joined::{
     Groups, Image, Place, Stretch, is_symmetric, joined_by, joints, piece_of, stretches,
 };
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, edge_name, paths, run_names};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, edge_name, known_place, paths, run_names};
 use crate::{Code, Design, Diagnostic, EdgeRun, Face, Kind, Layer, Seam, Severity};
 
 pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
@@ -84,15 +84,15 @@ fn jumps(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 if !reported.insert((edge.piece, edge.edge, piece, name, *seam, *next_seam)) {
                     continue;
                 }
+                let known = |p: &Place| known_place(design, p.piece, p.edge, p.at);
+                let ((edge, _), (other, from), (_, to)) = (known(edge), known(place), known(next));
                 let message = format!(
-                    "{}.{} runs on from seam \"{seam}\" into seam \"{next_seam}\", but {piece}.{name} jumps from {:.0} to {:.0} percent of its length there",
-                    edge.piece,
-                    edge.edge,
-                    place.at * 100.0,
-                    next.at * 100.0
+                    "{edge} runs on from seam \"{seam}\" into seam \"{next_seam}\", but {other} jumps from {:.0} to {:.0} percent of its length there",
+                    from * 100.0,
+                    to * 100.0
                 );
                 let help = format!(
-                    "check the part() of {piece}.{name} in both seams. Fractions count from the edge's first point, whichever way the seam runs, so part(0, 0.4) of a right edge lies on part(0.6, 1) of a left one"
+                    "check the part() of {other} in both seams. Fractions count from the edge's first point, whichever way the seam runs, so part(0, 0.4) of a right edge lies on part(0.6, 1) of a left one"
                 );
                 found.push(
                     Diagnostic::error(Code::SeamJump, message)
