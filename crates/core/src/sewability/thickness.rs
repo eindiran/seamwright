@@ -10,7 +10,7 @@ use crate::geometry::path::Path;
 use crate::geometry::trim::{corners, spans};
 use crate::sewability::machine::{LIFT, THICKNESS};
 use crate::sewability::{Ease, Found, Handling};
-use crate::{Construction, EdgeName, Finish, Made, Seam, StripFold, TrimEnd};
+use crate::{Construction, EdgeName, Finish, Made, Material, Seam, StripFold, TrimEnd};
 
 /// Layers that lie on each other.
 #[derive(Debug, Clone, Copy, Default)]
@@ -67,24 +67,46 @@ const TAPE_MM: f64 = 0.6;
 /// number 3 zip, and not measured.
 const ZIP_END_MM: f64 = 2.0 * TAPE_MM + 2.0;
 
+/// A fabric thicker than this is soft in part: a batting, a felt, a fleece, or a fur.
+const LOFTY_MM: f64 = 1.5;
+
+/// True for a fleece, a plush, or a fur. A thick woven fabric is dense, unless it has an up as velvet has.
+pub(super) fn has_pile(material: &Material) -> bool {
+    let is_soft = material.construction == Construction::Knit
+        || (material.construction == Construction::Woven && material.one_way);
+    is_soft && material.thickness_mm.is_some_and(|mm| mm > LOFTY_MM)
+}
+
 impl<'a> Handling<'a, '_> {
-    /// Under the foot. Batting and felt give way, and other fabrics hardly do.
+    /// Under the foot. Batting, felt, and a pile give way, and other fabrics hardly do.
     pub(super) fn thickness_of(&self, piece: &str) -> Option<Stack> {
         const BATTING_LEFT: f64 = 0.35;
-        const LOFTY_MM: f64 = 1.5;
         const LEATHER: f64 = 2.0;
+        /// What the foot leaves of a pile. The cloth that it stands on does not give way.
+        const PILE_LEFT: f64 = 0.2;
         let material = &self.design.panel_of(piece)?.material;
         let material = self.design.materials.get(material)?;
         let loose = material.thickness_mm?;
         let (left, load) = match material.construction {
             Construction::Nonwoven if loose > LOFTY_MM => (BATTING_LEFT, 1.0),
             Construction::Leather => (1.0, LEATHER),
+            _ if has_pile(material) => ((LOFTY_MM + PILE_LEFT * (loose - LOFTY_MM)) / loose, 1.0),
             _ => (1.0, 1.0),
         };
         Some(Stack {
             thick_mm: left * loose,
             load_mm: load * left * loose,
         })
+    }
+
+    /// In a bundle that is pulled through a gap. A pile gives way there, and less than under the foot.
+    pub(super) fn pulled_thickness(&self, piece: &str) -> Option<f64> {
+        let pressed = self.thickness_of(piece)?.thick_mm;
+        let material = self.design.material_of(piece)?;
+        if has_pile(material) {
+            return Some(f64::midpoint(pressed, material.thickness_mm?));
+        }
+        Some(pressed)
     }
 
     /// All that lies on each other at a piece, not pressed. `None` when a thickness is not known.
