@@ -1,11 +1,12 @@
-//! Rectangles that are measured on the fabric, and where their edges are notched: distances take the place of the
-//! printed pattern.
+//! Rectangles that are measured on the fabric, with what is cut out at their corners, and where their edges are
+//! notched: distances take the place of the printed pattern.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kurbo::Point;
+use kurbo::{Point, Vec2};
 
-use crate::geometry::outline::{bounds, outward, signed_area};
+use crate::geometry::mouth::Mouth;
+use crate::geometry::outline::{bounds, outward, sewing_line, signed_area};
 use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths};
 use crate::geometry::trim::spans;
 use crate::{Design, Seam};
@@ -22,13 +23,111 @@ const SIDES: [(&str, &str); 4] = [
     ("left", "bottom"),
 ];
 
-/// Whether a closed line is an upright rectangle. It may have points between its corners.
-pub(crate) fn is_rectangle(line: &[Point]) -> bool {
+const CORNERS: [&str; 4] = ["bottom left", "bottom right", "top right", "top left"];
+
+/// The width and height of the upright rectangle that is missing at each corner of an upright rectangle, in the order
+/// of [`CORNERS`], and 0 for a whole corner. `None` for a closed line of another shape. It may have points between its
+/// corners.
+pub(crate) fn cut_corners(line: &[Point]) -> Option<[(f64, f64); 4]> {
+    const SAME_MM: f64 = 0.01;
     let (low, high) = bounds(line);
-    let is_end = |v: f64, a: f64, b: f64| (v - a).abs() < 0.01 || (v - b).abs() < 0.01;
-    let is_on = |p: &Point| is_end(p.x, low.x, high.x) || is_end(p.y, low.y, high.y);
-    let full = (high.x - low.x) * (high.y - low.y);
-    line.iter().all(is_on) && (signed_area(line).abs() - full).abs() < 1.0
+    let corners = [
+        low,
+        Point::new(high.x, low.y),
+        high,
+        Point::new(low.x, high.y),
+    ];
+    let from = |corner: &Point, p: &Point| ((p.x - corner.x).abs(), (p.y - corner.y).abs());
+    let missing = |corner: &Point| {
+        let distances = || line.iter().map(|p| from(corner, p));
+        let wide = distances().filter(|d| d.1 < SAME_MM).map(|d| d.0);
+        let high = distances().filter(|d| d.0 < SAME_MM).map(|d| d.1);
+        let least = |all: &mut dyn Iterator<Item = f64>| all.fold(f64::INFINITY, f64::min);
+        let whole = |mm: f64| if mm < SAME_MM { 0.0 } else { mm };
+        (whole(least(&mut { wide })), whole(least(&mut { high })))
+    };
+    let missing = corners.each_ref().map(missing);
+    let is_on = |p: &Point| {
+        let mut each = corners.iter().zip(&missing);
+        each.any(|(corner, (wide, high))| {
+            let (x, y) = from(corner, p);
+            let is_beside = (x - wide).abs() < SAME_MM && y < high + SAME_MM;
+            let is_above = (y - high).abs() < SAME_MM && x < wide + SAME_MM;
+            x < SAME_MM || y < SAME_MM || is_beside || is_above
+        })
+    };
+    let out: f64 = missing.iter().map(|(wide, high)| wide * high).sum();
+    let left = (high.x - low.x) * (high.y - low.y) - out;
+    let is_it = line.iter().all(is_on) && (signed_area(line).abs() - left).abs() < 1.0;
+    is_it.then_some(missing)
+}
+
+/// What to cut out at the corners of a rectangle, seen from its right side. Empty when all of them are whole.
+pub(crate) fn cut_out(design: &Design, piece: &str, cut_line: &[Point]) -> String {
+    let units = design.units;
+    let mut missing = cut_corners(cut_line).unwrap_or_default();
+    if design.pieces.get(piece).is_some_and(|p| p.mirrored) {
+        missing = [1, 0, 3, 2].map(|i| missing[i]);
+    }
+    let sizes = missing.iter().zip(CORNERS);
+    let mut found: Vec<(String, Vec<&str>)> = Vec::new();
+    for ((wide, high), corner) in sizes.filter(|((wide, high), _)| wide * high > 0.0) {
+        let size = format!("{} x {}", units.about(*wide), units.tell(*high));
+        match found.iter_mut().find(|(known, _)| *known == size) {
+            Some((_, corners)) => corners.push(corner),
+            None => found.push((size, vec![corner])),
+        }
+    }
+    let told = found.iter().map(|(size, corners)| {
+        if corners.len() == CORNERS.len() {
+            return format!("{size} at each corner");
+        }
+        let corners = corners.iter().map(|corner| format!("the {corner}"));
+        format!("{size} at {}", listed(corners.collect()))
+    });
+    told.collect::<Vec<_>>().join("; ")
+}
+
+/// Where a place on the sewing line of a rectangle lies, seen from its right side: the side, as in [`SIDES`], and the
+/// distance along it on the cut line. `None` for a place at the edge of what is cut out.
+struct Sides {
+    cut: (Point, Point),
+    sewn: (Point, Point),
+    is_mirrored: bool,
+}
+
+impl Sides {
+    fn new(design: &Design, piece: &str, cut_line: &[Point]) -> Option<Self> {
+        Some(Self {
+            cut: bounds(cut_line),
+            sewn: bounds(&sewing_line(design.panel_of(piece)?)),
+            is_mirrored: design.pieces.get(piece)?.mirrored,
+        })
+    }
+
+    /// `out` points out of the piece.
+    fn place(&self, at: Point, out: Vec2) -> Option<(usize, f64)> {
+        let ((low, high), (first, last)) = (self.cut, self.sewn);
+        let (is_upright, is_right, is_top) = (out.x.abs() > out.y.abs(), out.x > 0.0, out.y > 0.0);
+        let off = match (is_upright, is_right, is_top) {
+            (true, true, _) => last.x - at.x,
+            (true, false, _) => at.x - first.x,
+            (false, _, true) => last.y - at.y,
+            (false, _, false) => at.y - first.y,
+        };
+        let side = match (is_upright, is_right, is_top) {
+            (true, is_right, _) if is_right != self.is_mirrored => 1,
+            (true, ..) => 3,
+            (false, _, true) => 2,
+            (false, _, false) => 0,
+        };
+        let distance = match (is_upright, self.is_mirrored) {
+            (true, _) => at.y - low.y,
+            (false, true) => high.x - at.x,
+            (false, false) => at.x - low.x,
+        };
+        (off.abs() < SAME_PLACE_MM).then_some((side, distance))
+    }
 }
 
 /// The notches along one side with one use: their distances, and the letters of their seams.
@@ -98,16 +197,55 @@ fn wanted(design: &Design, seam: &Seam, letter: &str, all: &[Path], own: usize) 
     out
 }
 
+/// The pleats of a rectangle, each with the places of its two lines.
+fn folded(
+    design: &Design,
+    letters: &BTreeMap<String, String>,
+    piece: &str,
+    sides: &Sides,
+) -> Option<Vec<String>> {
+    let units = design.units;
+    let panel = design.panel_of(piece)?;
+    let mut out = Vec::new();
+    for (name, dart) in &panel.darts {
+        let Some(pleat) = &dart.pleat else { continue };
+        // The other end of one that runs across.
+        if pleat.partner.as_ref().is_some_and(|other| other < name) {
+            continue;
+        }
+        let mouth = Mouth::new(panel, dart)?;
+        let place = |end: usize| sides.place(mouth.ends[end], -mouth.ahead());
+        let ((side, fold), (_, onto)) = (place(pleat.over)?, place(1 - pleat.over)?);
+        let (edge, from) = SIDES[side];
+        let across = if pleat.partner.is_some() {
+            ", and right across from there"
+        } else {
+            ""
+        };
+        let letter = design.seams.iter().find(|(_, seam)| {
+            let run = &seam.layers[0].runs[0];
+            run.piece == piece && run.edge == dart.legs[0]
+        });
+        let letter = letter.and_then(|(seam, _)| letters.get(seam))?;
+        out.push(format!(
+            "the {edge} edge at {} {unit} from the {from} for the fold line of {letter}, and at {} {unit} for its placement line{across}",
+            units.about(fold),
+            units.about(onto),
+            unit = units.name()
+        ));
+    }
+    Some(out)
+}
+
 /// How to notch a rectangle, seen from its right side, by distances along its cut edges. Empty when it is matched
-/// by its corners alone.
+/// by its corners alone, and `None` when a notch is at the edge of what is cut out, which has no words.
 pub(crate) fn notched(
     design: &Design,
     letters: &BTreeMap<String, String>,
     piece: &str,
     cut_line: &[Point],
-) -> String {
-    let (low, high) = bounds(cut_line);
-    let is_mirrored = design.pieces.get(piece).is_some_and(|p| p.mirrored);
+) -> Option<String> {
+    let sides = Sides::new(design, piece, cut_line)?;
     let mut found: BTreeMap<(usize, Use), Notches> = BTreeMap::new();
     for (name, seam) in &design.seams {
         if seam.kind.is_within_piece() {
@@ -126,18 +264,7 @@ pub(crate) fn notched(
                     continue;
                 }
                 let (on_line, along) = leg.shape.at(place);
-                let out = outward(along);
-                let side = match (out.x.abs() > out.y.abs(), out.x > 0.0, out.y > 0.0) {
-                    (true, is_right, _) if is_right != is_mirrored => 1,
-                    (true, ..) => 3,
-                    (false, _, true) => 2,
-                    (false, _, false) => 0,
-                };
-                let distance = match (side % 2 == 1, is_mirrored) {
-                    (true, _) => on_line.y - low.y,
-                    (false, true) => high.x - on_line.x,
-                    (false, false) => on_line.x - low.x,
-                };
+                let (side, distance) = sides.place(on_line, outward(along))?;
                 let (known, seams) = found.entry((side, what)).or_default();
                 seams.insert(letter);
                 if !known.iter().any(|d| (d - distance).abs() < SAME_PLACE_MM) {
@@ -166,7 +293,8 @@ pub(crate) fn notched(
                 units.name()
             )
         });
-    told.collect::<Vec<_>>().join("; ")
+    let folded = folded(design, letters, piece, &sides)?;
+    Some(told.chain(folded).collect::<Vec<_>>().join("; "))
 }
 
 /// "a", "a and b", or "a, b, and c".
@@ -176,5 +304,51 @@ pub(crate) fn listed(mut all: Vec<String>) -> String {
         0 => last,
         1 => format!("{} and {last}", all[0]),
         _ => format!("{}, and {last}", all.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Point, cut_corners};
+
+    fn line(points: &[(f64, f64)]) -> Vec<Point> {
+        points.iter().map(|p| Point::from(*p)).collect()
+    }
+
+    #[test]
+    fn corners_are_cut_out_of_a_rectangle() {
+        let whole = line(&[
+            (5.0, 5.0),
+            (30.0, 5.0),
+            (30.0, 9.0),
+            (30.0, 25.0),
+            (5.0, 25.0),
+        ]);
+        assert_eq!(cut_corners(&whole), Some([(0.0, 0.0); 4]));
+        let stepped = line(&[
+            (3.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 20.0),
+            (30.0, 20.0),
+            (30.0, 25.0),
+            (0.0, 25.0),
+            (0.0, 4.0),
+            (3.0, 4.0),
+        ]);
+        let missing = [(3.0, 4.0), (0.0, 0.0), (10.0, 5.0), (0.0, 0.0)];
+        assert_eq!(cut_corners(&stepped), Some(missing));
+        let slanted = line(&[(0.0, 0.0), (40.0, 0.0), (30.0, 25.0), (0.0, 25.0)]);
+        assert_eq!(cut_corners(&slanted), None);
+        let slotted = line(&[
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 25.0),
+            (25.0, 25.0),
+            (25.0, 10.0),
+            (15.0, 10.0),
+            (15.0, 25.0),
+            (0.0, 25.0),
+        ]);
+        assert_eq!(cut_corners(&slotted), None);
     }
 }
