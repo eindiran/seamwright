@@ -1270,3 +1270,27 @@ fn an_allowance_is_clipped_where_the_other_piece_turns() {
         "{inward}"
     );
 }
+
+/// Between two fingers, a seam turns by half a circle within 13 mm. The strip that is sewn to it is straight.
+#[test]
+fn the_tight_curve_is_clipped_and_not_the_strip() {
+    let source = format!(
+        r#"{START}
+r = 4 * mm
+hand = piece("hand", panel("hand", fabric = canvas,
+    points = {{"a": (0 * mm, 0 * mm), "b": (68 * mm, 0 * mm), "c": (68 * mm, 90 * mm), "d": (38 * mm, 90 * mm), "e": (38 * mm, 34 * mm), "f": (34 * mm, 30 * mm), "g": (30 * mm, 34 * mm), "h": (30 * mm, 90 * mm), "i": (0 * mm, 90 * mm)}},
+    edges = {{"low": line("a", "b"), "right": line("b", "c"), "tip_1": line("c", "d"), "in_1": line("d", "e"), "bow_1": arc("e", "f", radius = -r), "bow_2": arc("f", "g", radius = -r), "in_2": line("g", "h"), "tip_2": line("h", "i"), "left": line("i", "a")}}))
+way = [hand.in_1, hand.bow_1, hand.bow_2, hand.in_2]
+strip = piece("strip", rectangle("strip", canvas, 2 * cm, total_length(way)))
+seam("wall", way, strip.right, allowance = 3 * mm)
+raw(edges(strip, but = "right") + [hand.edge(e) for e in ["low", "right", "tip_1", "tip_2", "left"]])
+steps([sew("wall")])
+"#
+    );
+    let told = instructions(&design(&source)).remove(0).text;
+    assert!(
+        told.ends_with("Clip the allowance of hand every 3 mm where it curves inward."),
+        "{told}"
+    );
+    assert!(!told.contains("allowance of strip"), "{told}");
+}
