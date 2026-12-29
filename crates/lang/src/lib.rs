@@ -238,11 +238,19 @@ impl Program<'_> {
 fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     // With every cause, such as the seam that a wrong opening is in.
     let message = format!("{:#}", error.without_diagnostic());
-    let is_bare_number =
-        message.contains("not supported for types") && message.contains("quantity");
+    let is_bare_number = message.contains("not supported for types")
+        && message.contains("quantity")
+        && ["`int`", "`float`"].iter().any(|t| message.contains(t));
+    let missing = ["thickness", "usable_width", "stretch"];
+    let missing = missing
+        .iter()
+        .find(|name| message.contains(&format!("has no attribute `{name}`")));
     let mut found = Diagnostic::error(code, message);
     if is_bare_number {
         found = found.with_help("give the plain number a unit, such as 18 * cm");
+    }
+    if let Some(name) = missing {
+        found = found.with_help(format!("give the material its {name}"));
     }
     if found.message.contains("there already is a")
         && let Some(help) = repeated(&found.message, error)
@@ -356,9 +364,59 @@ expect(max(1 * cm, 2 * mm) == 1 * cm)
 expect(sum([1 * cm, 2 * cm]) == 30 * mm)
 expect(hypot(3 * mm, 4 * mm) == 5 * mm)
 expect(1 * mm != 1)
+expect(30 * cm // (4 * cm) == 7 and 30 * cm % (4 * cm) == 2 * cm)
+expect(3 * inch // (1 * inch) == 3 and 3 * inch % (1 * inch) == 0 * mm)
+expect([i for i in range(20 * cm // (10 * cm))] == [0, 1])
+expect(abs(-3 * cm) == 3 * cm and abs(-2) == 2 and abs(-0.5) == 0.5)
 ";
         let run = compile("t.star", source).remove(0);
         assert_eq!(run.design.err(), None);
+    }
+
+    #[test]
+    fn slips_with_numbers_and_edges_are_explained() {
+        let start = "load(\"@blocks/shapes.star\", \"rectangle\")\nfelt = material(\"felt\", construction = \"nonwoven\")\na = piece(\"a\", rectangle(\"r\", felt, 20 * cm, 10 * cm))\n";
+        for (line, says, help) in [
+            (
+                "1 - 2 * cm",
+                "not supported",
+                Some("give the plain number a unit"),
+            ),
+            ("30 * cm // 4", "a length and a plain number", None),
+            ("-30 * cm // (4 * cm)", "cannot be counted out", None),
+            (
+                "felt.thickness",
+                "no attribute",
+                Some("give the material its thickness"),
+            ),
+            ("a.top.part(0.5, 1.2)", "from 0.5 to 1.2", None),
+            ("a.top.part(0.8, 0.2).length", "from 0.8 to 0.2", None),
+        ] {
+            let found = error(&format!("{start}x = {line}\n"));
+            assert!(found.message.contains(says), "{line}: {}", found.message);
+            let told = found.help.as_deref().unwrap_or_default();
+            assert!(!told.contains("did you mean"), "{line}: {told}");
+            assert_eq!(help.is_none(), told.is_empty(), "{line}: {told}");
+            assert!(told.contains(help.unwrap_or_default()), "{line}: {told}");
+        }
+    }
+
+    /// The start of an unknown can give a part outside of its edge, when its solved value does not.
+    #[test]
+    fn a_part_is_judged_by_the_solved_value() {
+        let source = |start: f64, end: &str| {
+            format!(
+                "load(\"@blocks/shapes.star\", \"rectangle\")\nfelt = material(\"felt\", construction = \"nonwoven\")\na = piece(\"a\", rectangle(\"r\", felt, 20 * cm, 10 * cm))\nx = free(\"x\", start = {start})\nrequire(\"part\", a.top.part(0, x).length, equals = 12 * cm)\nfixed = a.top.part(0.5, {end})\n"
+            )
+        };
+        let mistakes = |source: &str| {
+            let run = compile("t.star", source).remove(0);
+            run.design.expect("a design").mistakes
+        };
+        assert_eq!(mistakes(&source(1.3, "0.9")), []);
+        let found = mistakes(&source(0.5, "1.2"));
+        assert!(found[0].message.contains("from 0.5 to 1.2"), "{found:?}");
+        assert_eq!(found[0].source.as_ref().map(|at| at.line), Some(6));
     }
 
     #[test]

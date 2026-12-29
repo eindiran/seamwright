@@ -449,6 +449,10 @@ p = panel("p", fabric = canvas,
             "over an end",
         ),
         (
+            "darts = {'x': dart('top', at = 1.5, width = 4 * cm, depth = 9 * cm)}",
+            "it reaches from 280.0 to 320.0 mm of 200.0 mm",
+        ),
+        (
             "darts = {'x': dart('top', at = 50 * pct, width = 4 * cm, tip = (10 * cm, 40 * cm))}",
             "inside the panel",
         ),

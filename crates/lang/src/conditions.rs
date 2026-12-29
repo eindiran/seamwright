@@ -14,7 +14,7 @@ use crate::args::{Pair, edit, wrong};
 use crate::draft::Sizes;
 use crate::number::{Dimension, Number};
 use crate::scope::{draft, told};
-use crate::value::{Item, ItemValue};
+use crate::value::{Item, ItemValue, Measure};
 
 /// What `require` and `prefer` are given. `wanted` has the values for equals, at least, and at
 /// most, of which one is there.
@@ -164,12 +164,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             if list.len() != names.len() {
                 bail!("{name} has {} values for {} sizes", list.len(), names.len());
             }
+            let count = list[current].unpack_i32();
+            let count = count.filter(|_| list.iter().all(|v| v.unpack_i32().is_some()));
             let list: Vec<Number> = list
                 .into_iter()
                 .map(Number::read)
                 .collect::<anyhow::Result<_>>()?;
             check_order(&name, &names, &list)?;
-            values.push((name, list[current]));
+            let value = count.map_or(Measure::Number(list[current]), Measure::Count);
+            values.push((name, value));
         }
         let name = names[current].clone();
         let known = draft(eval).sizes.replace(Some(Sizes { names, base }));

@@ -37,7 +37,8 @@ places = [8, 28] * cm
 
 | Function | Returns |
 | --- | --- |
-| `sum(numbers)`, `min(...)`, `max(...)` | As in Python |
+| `sum(numbers)`, `min(...)`, `max(...)`, `abs(x)` | As in Python |
+| `a // b`, `a % b` | How many times one length fits into another, as a whole number for `range()`, and what is left |
 | `sqrt(x)`, `hypot(a, b)` | Square root, and the length of the diagonal |
 | `sin(angle)`, `cos(angle)`, `tan(angle)` | Plain numbers |
 | `atan2(y, x)` | The angle of the direction (x, y) |
@@ -190,15 +191,16 @@ flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
 | `flap.hinge.part(0, 0.5)` | Its first half, counted from the edge's own first point |
 | `flap.corner("side_r")` | The angle inside the panel at a point |
 | `flap.distance("top", "snap")` | The straight distance between two points or marks |
-| `flap.darts`, `flap.pleats` | Their seams, for `sew()` |
+| `flap.darts`, `flap.pleats` | Lists of their seams, for `sew()` |
 
 ### edges
 
 `edges(piece, *, but = None, backward = False)`
 
 All edges of a piece in order. `but` leaves out one or several, and the list starts after them. `backward` lists them
-the other way around, for the layer of a seam that lies face down. A mirrored piece is turned around already, so it
-needs none there.
+the other way around, for the layer of a seam that lies face down. It starts with the same edge, so that edge has to be symmetric. For
+other shapes, such as a star, cut the second piece with `mirrored = True`: it is turned around already, and needs no
+`backward`.
 
 ## Seams
 
@@ -297,7 +299,7 @@ A strap, belt, or tie, with its finished size. The strip to cut follows from it,
 | --- | --- |
 | `fabric` or `bought` | A material, or the name of a bought tape: `bought = "cotton webbing"` |
 | `length` | Without what a seam catches, which is added |
-| `fold` | `"in_four"`: four layers, stitched along both sides. `"tube"`: two layers, sewn and turned |
+| `fold` | `"in_four"`: four layers, stitched along both sides. `"tube"`: two layers, sewn and turned. |
 | `ends` | Of a strap of fabric: `"open"` for an end that disappears in a seam, or `"closed"` for one that shows or is sewn on. A pair for the start and the end |
 | `allowance` | Of a tube |
 
@@ -344,7 +346,7 @@ which is added to the instructions.
 
 | Step | Does |
 | --- | --- |
-| `sew(seam)` | Sews a seam, a dart, or a pleat |
+| `sew(seam)` | Sews a seam, a dart, or a pleat. A list, such as `sew(front.darts)`, makes a step for each |
 | `close(seam)` | Closes the opening of a seam |
 | `insert_zip(seam, *, what = "zip")` | Sews a zip into the opening of a seam |
 | `work(edges)` | Works the hem or the finish of edges, in one go |

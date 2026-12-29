@@ -411,9 +411,16 @@ fn openings(
     darts: &[&DartPlan],
 ) -> Result<(Vec<Mouth>, Vec<CubicBez>), String> {
     let length = curve.arclen(ACCURACY);
+    // Where a dart is over an end, its width tells the author more than what the drafting makes of it.
+    let plainly = |dart: &DartPlan, message: String| {
+        let (middle, half) = (dart.at * length, dart.width_mm / 2.0);
+        let range = (middle - half, middle + half);
+        let found = check_place(dart, range, (0.0, false), length);
+        found.err().unwrap_or(message)
+    };
     let scales: Vec<f64> = darts
         .iter()
-        .map(|d| scale_of(d, curve, length))
+        .map(|d| scale_of(d, curve, length).map_err(|message| plainly(d, message)))
         .collect::<Result<_, _>>()?;
     let mouths = |common: f64| -> Result<Vec<Mouth>, String> {
         let (mut reached, mut last) = ((0.0, false), curve.p0);
@@ -422,7 +429,8 @@ fn openings(
             let is_pleat = matches!(dart.tip, DartTip::Fold(_));
             let scale = if is_pleat { 1.0 } else { own * common };
             let mut mouth = Mouth::new(dart, dart.width_mm * scale, curve, length)?;
-            check_place(dart, mouth.range, reached, length)?;
+            check_place(dart, mouth.range, reached, length)
+                .map_err(|message| plainly(dart, message))?;
             if is_pleat && (mouth.range.0 - reached.0).abs() < 2.0 * ON_LINE_MM {
                 (mouth.range.0, mouth.ends[0]) = (reached.0, last);
             }

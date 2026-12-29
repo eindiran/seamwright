@@ -43,7 +43,10 @@ const NARROW_DOUBLE_MM: f64 = 9.0;
 /// need names that resolve and outlines that close.
 #[must_use]
 pub fn check(design: &Design) -> Vec<Diagnostic> {
-    let mut found = structure(design);
+    let mut found = design.mistakes.clone();
+    // A part that is a mistake where it is written is one in its seam as well.
+    let is_new = |d: &Diagnostic| d.code != Code::BadEdgeRun || design.mistakes.is_empty();
+    found.extend(structure(design).into_iter().filter(is_new));
     if !found.is_empty() {
         return found;
     }

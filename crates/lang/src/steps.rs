@@ -14,7 +14,8 @@ use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::{UnpackValue, Value};
 
 use crate::args::{
-    Pair, edges_or_target, edit, piece_name, point, seam_name, trim_name, whole_edges, wrong,
+    Pair, edges_or_target, edit, one_or_many, piece_name, point, seam_name, trim_name, whole_edges,
+    wrong,
 };
 use crate::scope::draft;
 use crate::value::{Item, ItemValue};
@@ -58,7 +59,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         list: UnpackListOrTuple<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
-        for value in list.items {
+        // `sew()` of several seams is a list in the list.
+        for value in list.items.into_iter().flat_map(one_or_many) {
             let item = ItemValue::of(value);
             let Some(Item::Step(step)) = item.as_deref() else {
                 return Err(wrong(value, "a step, such as sew(\"base\")"));
@@ -73,17 +75,23 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
+    /// One step for a seam, and a list of steps for a list of seams.
     fn sew<'v>(
         seam: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
         eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<ItemValue> {
-        Ok(ItemValue::step(
-            Operation::Sew {
-                seam: seam_name(seam, eval)?,
-            },
-            note,
-        ))
+    ) -> anyhow::Result<Value<'v>> {
+        let step = |value: Value<'v>| {
+            let seam = seam_name(value, eval)?;
+            Ok(ItemValue::step(Operation::Sew { seam }, note.clone()))
+        };
+        if UnpackListOrTuple::<Value>::unpack_value(seam).is_ok_and(|l| l.is_some()) {
+            let steps = one_or_many(seam).into_iter().map(step);
+            let steps: Vec<ItemValue> = steps.collect::<anyhow::Result<_>>()?;
+            return Ok(eval.heap().alloc(steps));
+        }
+        let step = step(seam)?;
+        Ok(eval.heap().alloc(step))
     }
 
     fn close<'v>(

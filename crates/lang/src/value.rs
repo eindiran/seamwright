@@ -11,14 +11,18 @@ use std::sync::Arc;
 use allocative::Allocative;
 use anyhow::anyhow;
 use seamwright_core::{
-    Curve, DartTip, Face, Material, Operation, Step, Toward, Trim, TrimEnd, ZipSide, Zipper,
+    Code, Curve, DartTip, Diagnostic, Face, Material, Operation, Step, Toward, Trim, TrimEnd,
+    ZipSide, Zipper,
 };
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
+use starlark::eval::Evaluator;
 use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike, starlark_value};
 use starlark::{starlark_module, starlark_simple_value};
 
+use crate::args::edit;
 use crate::number::{Dimension, Number};
+use crate::scope::draft;
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
@@ -218,8 +222,16 @@ pub(crate) enum Item {
     /// The size that the file runs for, with its measurements.
     Size {
         name: String,
-        values: Vec<(String, Number)>,
+        values: Vec<(String, Measure)>,
     },
+}
+
+/// A measurement of the current size.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Measure {
+    /// How many there are, which `range()` takes.
+    Count(i32),
+    Number(Number),
 }
 
 /// The name of the seam that sews a dart shut.
@@ -403,12 +415,32 @@ fn methods(builder: &mut MethodsBuilder) {
     }
 
     /// The part of an edge between two fractions of its length, from its first point.
-    fn part<'v>(this: &ItemValue, start: Value<'v>, end: Value<'v>) -> anyhow::Result<ItemValue> {
+    fn part<'v>(
+        this: &ItemValue,
+        start: Value<'v>,
+        end: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
         let Item::Edge(edge) = &*this.0 else {
             return Err(anyhow!("part() works on an edge, but this is {this}"));
         };
         let start = Number::expect(start, Dimension::NONE, "the start of the part")?;
         let end = Number::expect(end, Dimension::NONE, "the end of the part")?;
+        if !(start > -1e-9 && start < end && end < 1.0 + 1e-9) {
+            let message = format!(
+                "a part goes from a smaller to a larger fraction of the edge, both from 0 to 1, but this one goes from {start} to {end}"
+            );
+            let has_unknowns = !draft(eval).design.borrow().unknowns.is_empty();
+            if !has_unknowns {
+                return Err(anyhow!(message));
+            }
+            // A trial value of an unknown can lie outside, and the final one not.
+            edit(eval, |design, at| {
+                let mistake = Diagnostic::error(Code::BadEdgeRun, message);
+                design.mistakes.push(mistake.at(at));
+                Ok(())
+            })?;
+        }
         Ok(ItemValue::new(Item::Edge(edge.between(start, end))))
     }
 }
@@ -464,7 +496,10 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             ) => Some(heap.alloc(name.as_str())),
             (Item::Size { values, .. }, _) => {
                 let (_, value) = values.iter().find(|(name, _)| name == attribute)?;
-                Some(value.alloc(heap))
+                Some(match value {
+                    Measure::Count(count) => heap.alloc(*count),
+                    Measure::Number(number) => number.alloc(heap),
+                })
             }
             (Item::Material { material, .. }, _) => property(material, attribute, heap),
             (Item::Piece { piece, shape, .. }, "darts" | "pleats") => {
@@ -498,9 +533,16 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             Item::Zipper { .. } => ["name", "left", "right", "visible", "allowance", "width"]
                 .map(str::to_owned)
                 .to_vec(),
-            Item::Material { .. } => ["name", "stretch", "usable_width", "thickness"]
-                .map(str::to_owned)
-                .to_vec(),
+            Item::Material { material, .. } => {
+                let known = [
+                    ("name", true),
+                    ("stretch", material.stretch.is_some()),
+                    ("usable_width", material.usable_width_mm.is_some()),
+                    ("thickness", material.thickness_mm.is_some()),
+                ];
+                let known = known.into_iter().filter(|(_, is_known)| *is_known);
+                known.map(|(name, _)| name.to_owned()).collect()
+            }
             Item::Seam(_) => vec!["name".to_owned()],
             Item::Size { values, .. } => {
                 let names = values.iter().map(|(name, _)| name.clone());

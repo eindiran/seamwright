@@ -508,7 +508,7 @@ p, q = piece(\"p\", s), piece(\"q\", s)
         sheet(whole, "seam(\"s\", [], p.x, allowance = 1 * cm)"),
         sheet(
             whole,
-            "seam(\"s\", p.x.part(0.5, 0.2), q.x, allowance = 1 * cm)",
+            "u = free(\"u\", start = 0.2)\nseam(\"s\", p.x.part(0.5, u), q.x, allowance = 1 * cm)",
         ),
     ] {
         let (folder, file) = written(&source);

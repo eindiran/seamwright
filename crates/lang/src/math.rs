@@ -52,6 +52,14 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         Ok(total.alloc(heap))
     }
 
+    fn abs<'v>(value: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        if let Some(count) = value.unpack_i32() {
+            return Ok(heap.alloc(count.abs()));
+        }
+        let number = Number::read(value)?;
+        Ok(Number::new(number.value.abs(), number.dimension).alloc(heap))
+    }
+
     fn sqrt<'v>(value: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
         let number = Number::read(value)?;
         let Dimension(length, angle) = number.dimension;
