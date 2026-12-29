@@ -217,7 +217,7 @@ Sews two or more layers along one line. A layer is an edge, a list of edges that
 | Argument | Meaning |
 | --- | --- |
 | `allowance` | Fabric beside the seam |
-| `kind` | `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`: raw edges with binding around them, and an allowance of 0 |
+| `kind` | `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`: raw edges with binding around them, and an allowance of 0. The layers of a French seam lie as for its second row, and its allowance is for both rows |
 | `opening` | The part that stays unsewn at first, to turn the work or for a zip: `(30 * pct, 70 * pct)` of the seam. Keep it between two corners |
 | `open_for` | Why an opening is never closed, such as `"the cord"` |
 | `caught` | Ends of straps between the layers, each with the place of its middle: `[(handle.start, 8 * cm)]` |

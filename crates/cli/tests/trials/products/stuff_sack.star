@@ -3,6 +3,8 @@
 # expect: says "stuff sack L: 0 errors, 0 warnings, 3 of 3 requirements met"
 # expect: says "drawstring: 690 mm of nylon cord, 3 mm wide"
 # expect: says "body: 1 of ripstop nylon, 460 x 310 mm"
+# expect: says "as a French seam, 10 mm allowance in all. Sew it first with wrong sides together, 5 mm from the edges."
+# expect: says "Trim the allowance to half, turn right sides together, press, and sew it again, 5 mm from the fold."
 
 load("@blocks/shapes.star", "circle", "rectangle")
 
