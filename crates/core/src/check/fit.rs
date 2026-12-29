@@ -582,7 +582,17 @@ fn apart(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
             at * first_path.length_mm
         );
         let help = match hand(design, &first, &second) {
-            hint if hint.is_empty() => "check the order of the edges in both layers".to_owned(),
+            hint if hint.is_empty() => {
+                let is_turned = |name: &String| design.pieces.get(name).is_some_and(|p| p.mirrored);
+                let order = "check the order of the edges in both layers";
+                if is_turned(&first) || is_turned(&second) {
+                    order.to_owned()
+                } else {
+                    format!(
+                        "{order}. The order is the same in both when one is cut the other way around: piece(\"{second}\", ..., mirrored = True)"
+                    )
+                }
+            }
             hint => hint.trim_start_matches(". ").to_owned(),
         };
         Some(Diagnostic::warning(Code::CornersApart, message).with_help(help))

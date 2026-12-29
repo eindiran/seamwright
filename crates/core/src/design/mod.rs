@@ -13,7 +13,7 @@ mod units;
 
 use std::collections::BTreeMap;
 
-use crate::SourceSpan;
+use crate::{Diagnostic, SourceSpan};
 
 pub use material::{Construction, Material, WarpWeft};
 pub use operation::{Attached, EdgeName, Operation, Step, Target};
@@ -60,6 +60,8 @@ pub struct Design {
     pub unknowns: Vec<Unknown>,
     /// `None` for a design without unknowns.
     pub solution: Option<Solution>,
+    /// Mistakes in values that nothing else in the design shows, such as a part of an edge past its end.
+    pub mistakes: Vec<Diagnostic>,
     sources: BTreeMap<(Kind, String), SourceSpan>,
 }
 

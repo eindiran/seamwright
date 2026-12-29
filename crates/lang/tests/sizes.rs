@@ -94,6 +94,16 @@ fn mistakes_in_a_table_are_explained() {
     }
 }
 
+#[test]
+fn a_number_of_things_stays_whole() {
+    let source = "size = sizes([1, 2], base = 1, pleats = [2, 3], share = [1, 1.5])\nprint([i for i in range(size.pleats)], size.share)\n";
+    let printed: Vec<_> = compile("t.star", source)
+        .into_iter()
+        .flat_map(|run| run.printed)
+        .collect();
+    assert_eq!(printed, ["[0, 1] 1.0", "[0, 1, 2] 1.5"]);
+}
+
 /// The other sizes are still there when one of them cannot be made, and each has what it printed.
 #[test]
 fn a_size_that_stops_with_an_error_is_named() {

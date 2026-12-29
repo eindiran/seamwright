@@ -134,6 +134,26 @@ impl Number {
         };
         Ok(Self::new(self.value * factor, dimension))
     }
+
+    /// How many times `other` fits into this.
+    fn fits(self, other: Self) -> anyhow::Result<i32> {
+        /// 3 inches hold 3 times 1 inch, and a little less when calculated.
+        const ROUNDING: f64 = 1e-9;
+        if self.dimension != other.dimension {
+            bail!(
+                "// and % need two numbers of one kind, but got {} and {}: divide with /",
+                self.dimension.name(),
+                other.dimension.name()
+            );
+        }
+        let times = self.product(other, -1)?.value;
+        let count = (times + ROUNDING).floor();
+        if !(0.0..=f64::from(i32::MAX)).contains(&count) {
+            bail!("{self} cannot be counted out in parts of {other}");
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "it is in the range")]
+        Ok(count as i32)
+    }
 }
 
 impl fmt::Display for Number {
@@ -191,6 +211,21 @@ impl<'v> StarlarkValue<'v> for Number {
     fn div(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {
         let quotient = Self::read(other).and_then(|other| self.product(other, -1));
         quotient.map(|n| n.alloc(heap)).map_err(error)
+    }
+
+    /// How often the other quantity fits into this one, as a whole number.
+    fn floor_div(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {
+        let count = Self::read(other).and_then(|other| self.fits(other));
+        count.map(|count| heap.alloc(count)).map_err(error)
+    }
+
+    /// What is left then.
+    fn percent(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {
+        let rest = Self::read(other).and_then(|other| {
+            let taken = f64::from(self.fits(other)?) * other.value;
+            Ok(Self::new((self.value - taken).max(0.0), self.dimension))
+        });
+        rest.map(|rest| rest.alloc(heap)).map_err(error)
     }
 
     #[expect(
