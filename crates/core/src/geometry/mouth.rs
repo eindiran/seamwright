@@ -18,10 +18,12 @@ pub enum Pressed {
     Right,
 }
 
-/// Where a dart opens on the outline, with the edges on both sides of it.
+/// Where a dart opens on the outline, with the parts of its edge on both sides of it.
 pub(crate) struct Mouth<'a> {
-    names: [&'a str; 2],
-    /// The edge that arrives at the dart, and the one that leaves it.
+    /// The part that arrives at the dart, and the one that leaves it. One is missing where a pleat reaches to an end
+    /// of the edge.
+    beside: [Option<&'a str>; 2],
+    /// Those of the only part, twice, where one is missing.
     shapes: [EdgeShape; 2],
     pub ends: [Point; 2],
     pub tip: Point,
@@ -37,16 +39,23 @@ fn mirrored(p: Point, on: Point, along: Vec2) -> Point {
 
 impl<'a> Mouth<'a> {
     pub fn new(panel: &'a Panel, dart: &Dart) -> Option<Self> {
-        let n = panel.outline.len();
-        let at = panel.outline.iter().position(|e| *e == dart.legs[0])?;
-        let names = [at + n - 1, at + 2].map(|i| panel.outline[i % n].as_str());
+        let place = |edge: &String| panel.outline.iter().position(|e| e == edge);
+        let own = place(&dart.legs[0])?;
+        let parts = panel.chains.get(&dart.edge)?.iter();
+        let (before, after): (Vec<&String>, Vec<&String>) =
+            parts.partition(|part| place(part).is_some_and(|at| at < own));
+        let beside = [before.last(), after.first()].map(|part| part.map(|p| p.as_str()));
         let shape = |edge: &str| EdgeShape::new(panel, panel.edges.get(edge)?);
-        let shapes = [shape(names[0])?, shape(names[1])?];
-        let ends = [*shapes[0].points.last()?, *shapes[1].points.first()?];
-        let tip = shape(&dart.legs[0])?.points[1];
+        let shapes = [
+            shape(beside[0].or(beside[1])?)?,
+            shape(beside[1].or(beside[0])?)?,
+        ];
+        let [first, second] = [shape(&dart.legs[0])?, shape(&dart.legs[1])?];
+        let ends = [*first.points.first()?, *second.points.last()?];
+        let tip = *second.points.first()?;
         let (under, pressed) = side(panel, ends, tip, shapes[0].end_directions[1]);
         Some(Self {
-            names,
+            beside,
             shapes,
             ends,
             tip,
@@ -58,9 +67,10 @@ impl<'a> Mouth<'a> {
 
     /// What the fabric beside each end of the mouth is for.
     pub fn covers(&self, design: &Design, piece: &str) -> [Cover; 2] {
-        let before = edge_covers(design, piece, self.names[0]).pop();
-        let after = edge_covers(design, piece, self.names[1]).into_iter().next();
-        [before, after].map(|c| c.map_or(Cover::Nothing, |c| c.2))
+        let covers = |edge: &str| edge_covers(design, piece, edge);
+        let before = self.beside[0].and_then(|edge| covers(edge).pop());
+        let after = self.beside[1].and_then(|edge| covers(edge).into_iter().next());
+        [before.or(after), after.or(before)].map(|c| c.map_or(Cover::Nothing, |c| c.2))
     }
 
     /// The direction into the piece, past the tip of a dart or square to the edge at a pleat.

@@ -42,6 +42,8 @@ pub struct Panel {
 /// Fabric that is taken up within a piece and stays on it: a wedge that is sewn shut, or a pleat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dart {
+    /// The edge that it is on, by its name in [`Panel::chains`].
+    pub edge: String,
     /// The two edges that are sewn to each other, in outline order: from the outline to the tip,
     /// and back.
     pub legs: [String; 2],

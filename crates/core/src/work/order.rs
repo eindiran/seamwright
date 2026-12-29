@@ -259,6 +259,28 @@ impl<'a> Work<'a> {
         )))
     }
 
+    /// The seam or the pleat that is sewn later, although it brings two places of this seam together. At a corner, a
+    /// pleat joins its edge to the corner, and another seam goes on from there.
+    fn joined_later(&self, name: &str, end: &str, start: &str) -> Option<&'a str> {
+        let all = self.design.seams.iter().map(|(n, s)| (n.as_str(), s));
+        let all: Vec<(&'a str, &'a Seam)> = all.filter(|(n, _)| *n != name).collect();
+        let is_pleat = |seam: &Seam| seam.kind == SeamKind::Pleat;
+        let pleats = || all.iter().copied().filter(|(_, s)| is_pleat(s));
+        let joins = |other: Option<(&'a str, &'a Seam)>, left_out: &str| {
+            let some = pleats().chain(other).filter(|(n, _)| *n != left_out);
+            joined_by(self.design, some).has_both(end, start)
+        };
+        let mut others = all.iter().copied().filter(|(_, s)| !is_pleat(s));
+        let other = if joins(None, "") {
+            None
+        } else {
+            Some(others.find(|one| joins(Some(*one), ""))?)
+        };
+        let names = other.into_iter().chain(pleats()).map(|(n, _)| n);
+        let mut later = names.filter(|n| !self.sewn.contains(n));
+        later.find(|n| !joins(other, n))
+    }
+
     /// A seam passes from one edge to the next where another seam or a dart joins them, so that
     /// one is sewn before.
     fn crosses_too_early(&self, name: &str, seam: &Seam) -> Option<Diagnostic> {
@@ -285,16 +307,8 @@ impl<'a> Work<'a> {
                 if end == start || ready.has_both(&end, &start) {
                     continue;
                 }
-                let later = self
-                    .design
-                    .seams
-                    .iter()
-                    .filter(|(n, _)| *n != name && !self.sewn.contains(n.as_str()));
-                let mut later = later.filter(|(n, s)| {
-                    joined_by(self.design, [(n.as_str(), *s)]).has_both(&end, &start)
-                });
                 // Without one, nothing joins the two edges, which is reported with the seams.
-                let Some((other, _)) = later.next() else {
+                let Some(other) = self.joined_later(name, &end, &start) else {
                     continue;
                 };
                 // Flat layers that are pleated alike can be sewn first and folded as one.

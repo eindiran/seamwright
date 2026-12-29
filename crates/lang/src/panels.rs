@@ -115,6 +115,7 @@ fn shape_of(panel: &Panel) -> Shape {
     Shape {
         edges: panel.outline.iter().map(length).collect(),
         chains: panel.chains.clone(),
+        legs: panel.darts.values().flat_map(|d| d.legs.clone()).collect(),
         darts: panel
             .darts
             .iter()

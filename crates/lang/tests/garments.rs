@@ -6,7 +6,7 @@ use common::{evaluate, example};
 use kurbo::{Affine, Point, Vec2};
 use seamwright_core::{
     Code, Design, EdgeShape, Instruction, Layout, Pattern, Severity, check, instructions, layouts,
-    patterns, worked_lines,
+    patterns, signed_area, worked_lines,
 };
 
 /// A canvas and a function for rectangles, which every design here starts with.
@@ -725,6 +725,44 @@ require("bottom", f.bottom.length, equals = 20 * cm {})
         "plain([f.bottom, f.right_r, f.right_l, f.top])",
     );
     assert_eq!(check(&folded), []);
+}
+
+/// A pleat hides the seam at a corner when it starts there. Pleats side by side leave no edge between them, and one at
+/// the fold is an inverted pleat with its image.
+#[test]
+fn pleats_reach_to_the_ends_of_their_edge() {
+    let skirt = |pleats: &str, more: &str, top: u32| {
+        design(&format!(
+            r#"
+p = panel("p", fabric = canvas, {more}
+    points = {{"a": (0 * mm, 0 * mm), "b": (30 * cm, 0 * mm), "c": (30 * cm, 20 * cm), "d": (0 * mm, 20 * cm)}},
+    edges = {{"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")}},
+    pleats = {{{pleats}}})
+f = piece("f", p)
+plain(edges(f))
+steps([sew(x) for x in f.pleats])
+require("top", f.top.length, equals = {top} * cm)
+"#
+        ))
+    };
+    let at =
+        |at: &str| format!("pleat(\"top\", at = {at} * cm, depth = 3 * cm, toward = \"left\")");
+    let both_ends = skirt(&format!("'one': {}, 'two': {}", at("3"), at("27")), "", 18);
+    let side_by_side = skirt(&format!("'one': {}, 'two': {}", at("9"), at("15")), "", 18);
+    let on_the_fold = skirt(&format!("'one': {}", at("27")), "fold = 'left',", 48);
+    for whole in [both_ends, side_by_side, on_the_fold] {
+        assert_eq!(check(&whole), []);
+        assert_eq!(whole.panels["p"].darts.len(), 2);
+        // The cut line runs straight on past the pleats.
+        let line = &patterns(&whole)[0].cut_line;
+        let area = signed_area(line);
+        let width = if whole.panels["p"].fold_x_mm.is_some() {
+            610.0
+        } else {
+            310.0
+        };
+        assert!((area - width * 210.0).abs() < 1e-3, "{area}: {line:?}");
+    }
 }
 
 /// The other half of a pair is folded the other way.

@@ -4,7 +4,7 @@
     reason = "starlark's ProvidesStaticType derive writes an unsafe impl, and nothing here adds one"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -139,6 +139,8 @@ pub(crate) struct Shape {
     pub edges: Vec<(String, f64)>,
     /// Names for edges that darts or a fold have split, with their parts.
     pub chains: BTreeMap<String, Vec<String>>,
+    /// The edges that darts and pleats fold away.
+    pub legs: BTreeSet<String>,
     pub darts: Vec<String>,
     /// One name for each pleat, also when it has two ends.
     pub pleats: Vec<String>,
@@ -253,7 +255,8 @@ impl ItemValue {
             let longest = chains.max_by_key(|(_, parts)| parts.len());
             longest.map_or(name, |(chain, _)| chain).clone()
         };
-        let mut names: Vec<String> = shape.edges.iter().map(|(name, _)| whole(name)).collect();
+        let seen = shape.edges.iter().filter(|(e, _)| !shape.legs.contains(e));
+        let mut names: Vec<String> = seen.map(|(name, _)| whole(name)).collect();
         names.dedup();
         if names.len() > 1 && names.first() == names.last() {
             names.pop();
