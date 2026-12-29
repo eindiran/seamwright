@@ -5,6 +5,7 @@
 //! them only from time to time, so a string that doubles in a loop can still take gigabytes.
 
 mod args;
+mod bends;
 mod conditions;
 mod draft;
 mod lay;

@@ -27,22 +27,7 @@ impl EdgeShape {
     pub fn new(panel: &Panel, edge: &Edge) -> Option<Self> {
         let from = *panel.points.get(&edge.from)?;
         let to = *panel.points.get(&edge.to)?;
-        let mut stops = vec![from, to];
-        if let Curve::Cubic {
-            control_1,
-            control_2,
-        } = edge.curve
-        {
-            stops.splice(1..1, [control_1, control_2]);
-        }
-        // A control point on top of an end gives no direction there. The next one does.
-        let leaving = stops.iter().map(|p| *p - from).find(|v| v.hypot() > 1e-9);
-        let arriving = stops
-            .iter()
-            .rev()
-            .map(|p| to - *p)
-            .find(|v| v.hypot() > 1e-9);
-        let end_directions = [leaving, arriving].map(|v| unit(v.unwrap_or_default()));
+        let end_directions = end_directions(from, edge.curve, to);
         Some(match edge.curve {
             Curve::Line => Self {
                 points: vec![from, to],
@@ -131,6 +116,39 @@ impl EdgeShape {
         out.push(self.at(end).0);
         out
     }
+}
+
+/// The length of an edge between two places.
+#[must_use]
+pub fn curve_length(from: Point, curve: Curve, to: Point) -> f64 {
+    match curve {
+        Curve::Line => from.distance(to),
+        Curve::Cubic {
+            control_1,
+            control_2,
+        } => CubicBez::new(from, control_1, control_2, to).arclen(1e-9),
+    }
+}
+
+/// The unit directions of an edge where it leaves its first point and where it arrives at its last one.
+#[must_use]
+pub fn end_directions(from: Point, curve: Curve, to: Point) -> [Vec2; 2] {
+    let mut stops = vec![from, to];
+    if let Curve::Cubic {
+        control_1,
+        control_2,
+    } = curve
+    {
+        stops.splice(1..1, [control_1, control_2]);
+    }
+    // A control point on top of an end gives no direction there. The next one does.
+    let leaving = stops.iter().map(|p| *p - from).find(|v| v.hypot() > 1e-9);
+    let arriving = stops
+        .iter()
+        .rev()
+        .map(|p| to - *p)
+        .find(|v| v.hypot() > 1e-9);
+    [leaving, arriving].map(|v| unit(v.unwrap_or_default()))
 }
 
 /// The angle inside the outline at each point where one edge follows another, in degrees. It is

@@ -21,6 +21,7 @@ use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike, starl
 use starlark::{starlark_module, starlark_simple_value};
 
 use crate::args::edit;
+use crate::bends::Bend;
 use crate::number::{Dimension, Number};
 use crate::places::{FromEdge, Spot};
 use crate::scope::draft;
@@ -117,6 +118,12 @@ pub(crate) enum PathShape {
     Arc {
         radius_mm: f64,
     },
+    /// Part of a circle, by how far it rises over the straight line between its ends.
+    Bulge {
+        rise_mm: f64,
+    },
+    /// Its directions can depend on its neighbors.
+    Bend(Bend),
 }
 
 /// A property of a material, for a design to calculate with.

@@ -102,7 +102,7 @@ runs along the lengthwise grain.
 | Argument | Meaning |
 | --- | --- |
 | `points` | Name to place `(x, y)` |
-| `edges` | Name to `line()`, `arc()`, or `curve()`. List them **counterclockwise**, each from the point where the last one ended |
+| `edges` | Name to `line()`, `arc()`, `bend()`, or `curve()`. List them **counterclockwise**, each from the point where the last one ended |
 | `marks` | Name to a place `(x, y)`, or to a list of places for a line. They are printed on the pattern |
 | `darts`, `pleats` | Name to `dart()` or `pleat()` |
 | `fold` | The name of a straight edge along y. The panel is drawn as a half, and is mirrored at this edge |
@@ -118,7 +118,7 @@ flap_shape = panel(
     fabric = canvas,
     points = {"top": (0 * cm, 12 * cm), "low": (0 * cm, 0 * cm), "side": (9 * cm, 4 * cm), "corner": (9 * cm, 12 * cm)},
     edges = {
-        "round": curve("low", (5 * cm, 0 * cm), (9 * cm, 0 * cm), "side"),
+        "round": bend("low", "side", leave = "right", arrive = "up"),
         "side": line("side", "corner"),
         "hinge": line("corner", "top"),
         "center": line("top", "low"),
@@ -136,15 +136,28 @@ A straight edge between two named points.
 
 ### arc
 
-`arc(from, to, *, radius)`
+`arc(from, to, *, radius)` or `arc(from, to, *, bulge)`
 
-Part of a circle, up to a quarter of it. It bulges outward, and inward with a negative radius.
+Part of a circle, up to a quarter of it. `bulge` is how far it rises over the straight line between its ends. It goes
+outward, and inward with a negative radius or bulge.
+
+### bend
+
+`bend(from, to, *, leave = "smooth", arrive = "smooth", full = 0.4)` or with `length` in place of `full`
+
+A curve by the directions at its ends. Use it for armholes, necklines, and other free shapes.
+
+| Argument | Meaning |
+| --- | --- |
+| `leave`, `arrive` | The direction in which the curve starts and ends, along the outline: `"smooth"` runs on from the neighboring edge, `"square"` is square to it, or `"up"`, `"down"`, `"left"`, `"right"`, or an angle from the right, such as `100 * deg` |
+| `full` | How far it keeps these directions, as a share of the straight distance. 0.4 is about a circle for a quarter turn, and 0 is straight. A pair is for the two ends |
+| `length` | Makes the curve this long instead, such as `back.armhole.length`, without a `free()` |
 
 ### curve
 
 `curve(from, control_1, control_2, to)`
 
-A cubic Bezier curve. The control points are places `(x, y)`.
+A cubic Bezier curve. The control points are places `(x, y)`. `bend()` is easier to get right.
 
 ### dart
 
