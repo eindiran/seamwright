@@ -2,6 +2,9 @@
 # expect: ok
 # expect: says "fitted sheet: 0 errors, 0 warnings, 3 of 3 requirements met"
 # expect: says "69 x 106 in, measured on the fabric with the second length along the grain. Cut out, seen from the right side: 15 x 15 in at each corner"
+# expect: says "length of the elastic, as a part of the hem is 75 percent"
+# expect: says "elastic: 170 1/2 in of elastic, 1/2 in wide, 1 in of it to lap its ends"
+# expect: says "lap its ends by 1 in, and sew them together"
 
 design("fitted sheet")
 

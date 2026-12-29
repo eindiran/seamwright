@@ -76,9 +76,13 @@ pub fn cut_list(design: &Design) -> Vec<String> {
             let ends = seam.caught.iter().filter(|c| c.trim == *name);
             ends.map(|_| caught_allowance(seam))
         });
-        let long = trim.length_mm + caught.sum::<f64>();
+        let lap = lap(design, name);
+        let long = trim.length_mm + caught.sum::<f64>() + lap.unwrap_or(0.0);
+        let lapped = lap.map_or(String::new(), |lap| {
+            format!(", {} of it to lap its ends", units.tell_exact(lap))
+        });
         out.push(format!(
-            "{name}: {} of {what}, {} wide",
+            "{name}: {} of {what}, {} wide{lapped}",
             units.tell(long),
             units.tell_exact(trim.width_mm)
         ));
@@ -114,6 +118,31 @@ fn one_way(design: &Design, patterns: &[Pattern]) -> Vec<String> {
         format!("{material}: lay all pieces with their tops the same way{arrow}")
     });
     told.collect()
+}
+
+/// By how much the ends of an elastic lie on each other, when it is threaded through a hem and nothing else holds
+/// them.
+fn lap(design: &Design, trim: &str) -> Option<f64> {
+    let Made::Bought {
+        kind: BoughtKind::Elastic,
+        ..
+    } = &design.trims[trim].made
+    else {
+        return None;
+    };
+    let caught = design.seams.values().flat_map(|s| &s.caught);
+    let is_caught = caught.map(|c| &c.trim).any(|name| name == trim);
+    let is_threaded = design.steps.iter().any(
+        |step| matches!(&step.operation, Operation::Thread { trim: name, .. } if name == trim),
+    );
+    let is_attached = design.steps.iter().any(|step| {
+        matches!(&step.operation, Operation::Attach { what: Attached::Trim { trim: name, .. }, .. } if name == trim)
+    });
+    let lap = match design.units {
+        Units::Millimeters => 25.0,
+        Units::Inches => 25.4,
+    };
+    (is_threaded && !is_caught && !is_attached).then_some(lap)
 }
 
 /// What is cut out of the pieces of a measured rectangle, and where they are notched.
@@ -448,21 +477,10 @@ impl Words<'_> {
                 )
             }
             Operation::Thread { trim, through } => {
-                let seams = self.design.seams.values();
-                let is_held = seams.flat_map(|s| &s.caught).any(|c| c.trim == *trim);
-                let made = &self.design.trims[trim].made;
-                let is_elastic = matches!(
-                    made,
-                    Made::Bought {
-                        kind: BoughtKind::Elastic,
-                        ..
-                    }
-                );
-                let ends = if is_elastic && !is_held {
-                    ", and sew its ends together"
-                } else {
-                    ""
-                };
+                let ends = lap(self.design, trim).map_or(String::new(), |lap| {
+                    let lap = self.design.units.tell_exact(lap);
+                    format!(", lap its ends by {lap}, and sew them together")
+                });
                 format!(
                     "pull {trim} through the hem of {}{ends}",
                     self.edges(through)
@@ -515,7 +533,13 @@ impl Words<'_> {
         let how = match seam.kind {
             SeamKind::French => ", as a French seam".into(),
             SeamKind::FlatFelled => ", flat-felled".into(),
-            SeamKind::Lapped => ", one lapped over the other".into(),
+            SeamKind::Lapped => {
+                let widths = seam.layers.iter().map(|l| l.allowance_mm);
+                match widths.take(2).sum::<f64>() {
+                    0.0 => ", one lapped over the other".into(),
+                    both => format!(", lapped over each other by {}", units.tell_exact(both)),
+                }
+            }
             SeamKind::Bound => {
                 let long = length_mm(self.design, seam);
                 format!(", and bind the edge with {} of binding", units.tell(long))

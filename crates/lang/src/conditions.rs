@@ -1,7 +1,7 @@
 //! What the author assumes, what has to be true of the product, and what the solver is to find.
 
 use anyhow::{Context, bail};
-use seamwright_core::{Kind, Quantity, Relation, Requirement, Unknown};
+use seamwright_core::{Kind, Quantity, Relation, Requirement, Unit, Unknown};
 use starlark::collections::SmallMap;
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -112,9 +112,20 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         let name = told(eval, name);
         edit(eval, |design, _| {
             let quantity = quantity.told_in(design.units);
+            // Only a share is a plain number below 1.
+            let told = if quantity.unit == Unit::One && quantity.value > 0.0 && quantity.value < 1.0
+            {
+                let percent = Quantity {
+                    value: quantity.value * 100.0,
+                    ..quantity
+                };
+                format!("{percent} percent")
+            } else {
+                quantity.to_string()
+            };
             design
                 .assumptions
-                .push(format!("{name} is {quantity}: {reason}"));
+                .push(format!("{name} is {told}: {reason}"));
             Ok(value)
         })
     }
