@@ -149,10 +149,10 @@ fn often(units: Units, radius_mm: f64) -> String {
 }
 
 /// How a layer turns along a part of a seam.
-struct Turn<'a> {
+pub(crate) struct Turn<'a> {
     piece: &'a str,
     /// In radians. It is positive where the piece bulges toward its allowance.
-    outward: f64,
+    pub outward: f64,
     /// The part of it that is in corners.
     corner: f64,
     /// Of its curves, as if they were one.
@@ -161,7 +161,7 @@ struct Turn<'a> {
 }
 
 /// `None` where the layer goes from one piece on to another, or has a fold.
-fn turn<'a>(path: &Path<'a>, from: f64, to: f64) -> Option<Turn<'a>> {
+pub(crate) fn turn<'a>(path: &Path<'a>, from: f64, to: f64) -> Option<Turn<'a>> {
     let legs = path.legs.iter();
     let legs: Vec<_> = legs
         .filter(|leg| leg.begin < to - 1e-6 && leg.end > from + 1e-6)

@@ -173,7 +173,24 @@ impl<'a> Handling<'a, '_> {
         /// Shares of the shorter side of the pad. A foam pad gives way less than a soft one.
         const EASY: f64 = 0.6;
         const LEAST: f64 = 0.25;
+        /// A soft pad is made larger than its cover, by up to a quarter each way.
+        const PLUMP: f64 = 1.5;
         let way = self.work.way_in(through, "reached").ok()?;
+        let form = self.work.form_of(way.piece);
+        let room = form.iter().map(|piece| self.area(piece)).sum::<f64>() / 2.0;
+        let needed = size[0] * size[1];
+        // One piece alone is a cover that is still flat, which is another finding.
+        if form.len() > 1 && needed > PLUMP * room {
+            let reason = format!(
+                "a pad of {:.0} x {:.0} mm has {:.0} cm2 on each side, and its cover {:.0} cm2",
+                size[0],
+                size[1],
+                needed / 100.0,
+                room / 100.0
+            );
+            let instead = "make the cover larger, or the pad smaller".to_owned();
+            return Some((Ease::Impossible, reason, Some(instead)));
+        }
         let short = size[0].min(size[1]);
         let gap = way.gap_mm;
         let ease = match gap / short.max(1.0) {

@@ -6,15 +6,19 @@ use kurbo::{ParamCurveNearest, Point, Vec2};
 
 use crate::geometry::joined::{ends_of, joints};
 use crate::geometry::outline::{SMOOTH_DEG, corner_angles, reach_outside, sewing_line};
-use crate::geometry::path::{edge_names, paths};
+use crate::geometry::path::{Path, edge_names, paths};
 use crate::geometry::trim::{
     catching, corners, has_open_end, seam_length, spans, strap_on_line, tunnel_length_mm,
 };
 use crate::pattern::patches;
+use crate::sewability::clip::turn;
 use crate::{
     Attached, BoughtKind, Code, Design, Diagnostic, EdgeName, Finish, HeldZip, Kind, Layer, Made,
     Operation, Seam, Trim, TrimEnd, ZipSide, Zipper,
 };
+
+/// Common elastic reaches about twice its length, and holds well at 0.75 to 0.95.
+const TIGHTEST: f64 = 0.55;
 
 fn end_name(trim: &str, end: TrimEnd) -> String {
     format!("{trim}.{}", end.edge())
@@ -293,13 +297,51 @@ fn ends_held(design: &Design, name: &str, trim: &Trim) -> Vec<Diagnostic> {
     found
 }
 
+/// Whether a piece is folded or bent in the finished work: it is sewn to itself, or its edge follows one that turns
+/// where it does not, as a side goes around a base. Then its places are closer to each other than on the flat piece.
+fn is_bent(design: &Design, piece: &str) -> bool {
+    const BENT_DEG: f64 = 60.0;
+    let is_own = |path: &Path| path.legs.iter().any(|leg| leg.run.piece == piece);
+    let within = |path: &Path, piece: &str| {
+        let mut legs = path.legs.iter().filter(|leg| leg.run.piece == piece);
+        let first = legs.next()?;
+        Some((first.begin, legs.next_back().unwrap_or(first).end))
+    };
+    design.seams.values().any(|seam| {
+        if seam.kind.is_within_piece() {
+            return false;
+        }
+        let paths = paths(design, seam);
+        let own: Vec<&Path> = paths.iter().filter(|path| is_own(path)).collect();
+        let [own] = own[..] else {
+            return own.len() > 1;
+        };
+        let Some((begin, end)) = within(own, piece) else {
+            return false;
+        };
+        let others = paths.iter().filter(|path| !is_own(path));
+        let mut beside = others.flat_map(|path| {
+            let pieces: BTreeSet<&str> = path.legs.iter().map(|l| l.run.piece.as_str()).collect();
+            pieces.into_iter().map(move |other| (path, other))
+        });
+        beside.any(|(path, other)| {
+            let Some((from, to)) = within(path, other) else {
+                return false;
+            };
+            let (from, to) = (from.max(begin), to.min(end));
+            let turns = (from < to).then(|| (turn(own, from, to), turn(path, from, to)));
+            matches!(turns, Some((Some(a), Some(b))) if (a.outward - b.outward).abs().to_degrees() > BENT_DEG)
+        })
+    })
+}
+
 /// A strap that is shorter than the piece between its two ends.
 fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
     let places = |end: TrimEnd| {
         let caught = catching(design, name).filter(move |(_, _, c)| c.end == end);
         let on_pieces = caught.flat_map(|(_, seam, caught)| {
             let paths = paths(design, seam);
-            let place = |path: &crate::geometry::path::Path| {
+            let place = |path: &Path| {
                 let leg = path.leg_at(caught.at)?;
                 Some((
                     leg.run.piece.clone(),
@@ -308,12 +350,26 @@ fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
             };
             paths.iter().filter_map(place).collect::<Vec<_>>()
         });
-        on_pieces.collect::<BTreeMap<String, Point>>()
+        let attached = design.steps.iter().filter_map(|step| {
+            let Operation::Attach { what, piece, mark } = &step.operation else {
+                return None;
+            };
+            let is_it =
+                matches!(what, Attached::Trim { trim, end: Some(e) } if trim == name && *e == end);
+            let [place] = design.panel_of(piece)?.marks.get(mark)?[..] else {
+                return None;
+            };
+            is_it.then(|| (piece.clone(), place))
+        });
+        on_pieces
+            .chain(attached)
+            .collect::<BTreeMap<String, Point>>()
     };
     let (start, end) = (places(TrimEnd::Start), places(TrimEnd::End));
     let apart = start
         .iter()
-        .filter_map(|(piece, a)| Some((piece, a.distance(*end.get(piece)?))));
+        .filter_map(|(piece, a)| Some((piece, a.distance(*end.get(piece)?))))
+        .filter(|(piece, _)| !is_bent(design, piece));
     let (piece, apart) = apart.max_by(|a, b| a.1.total_cmp(&b.1))?;
     // Along one seam, the ends are closer once its pleats are folded.
     let all: Vec<_> = catching(design, name).collect();
@@ -326,7 +382,15 @@ fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
         })
     });
     let apart = along.fold(apart, f64::min);
-    (trim.length_mm + 1.0 < apart).then(|| {
+    // An elastic that is stitched on at marks is meant to pull, as far as it stretches.
+    let reach = match trim.made {
+        Made::Bought {
+            kind: BoughtKind::Elastic,
+            ..
+        } if all.is_empty() => trim.length_mm / TIGHTEST,
+        _ => trim.length_mm,
+    };
+    (reach + 1.0 < apart).then(|| {
         let message = format!(
             "\"{name}\" is {:.0} mm long, but its ends are {apart:.0} mm apart on \"{piece}\", so it pulls the piece together",
             trim.length_mm
@@ -415,8 +479,6 @@ fn tunnels(design: &Design) -> Vec<Diagnostic> {
 }
 
 fn reaches(name: &str, length: f64, tunnel: f64, kind: BoughtKind) -> Option<Diagnostic> {
-    /// Common elastic reaches about twice its length, and holds well at 0.75 to 0.95.
-    const TIGHTEST: f64 = 0.55;
     /// Two ends that a cord lock or a knot holds.
     const TIED_MM: f64 = 80.0;
     let message = match kind {
