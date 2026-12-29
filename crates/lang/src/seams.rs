@@ -95,6 +95,9 @@ impl Written<'_> {
         let mut layers: Vec<WrittenLayer> = layers
             .map(|(i, value)| WrittenLayer::new(value, i, kind, default))
             .collect::<anyhow::Result<_>>()?;
+        if layers.first().is_some_and(|l| l.ease.abs() > 1e-9) {
+            bail!("the other layers are measured by the first one, so give the ease to them");
+        }
         if let Some((_, wanted)) = zip
             && let Some(other) = layers
                 .iter()
@@ -408,6 +411,14 @@ fn add_finishes(
     Ok(NoneType)
 }
 
+fn ease(value: Value<'_>) -> anyhow::Result<f64> {
+    let ease = Number::expect(value, Dimension::NONE, "ease")?;
+    if ease <= -0.9 {
+        bail!("ease is {ease}, but has to be a share of the length, such as 5 * pct");
+    }
+    Ok(ease)
+}
+
 #[starlark_module]
 pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     /// One layer of a seam, when it needs more than its edges.
@@ -425,7 +436,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 Some("down") => Some(Face::Down),
                 Some(other) => bail!("face is \"{other}\", but has to be up or down"),
             },
-            ease: ease.map_or(Ok(0.0), |e| Number::expect(e, Dimension::NONE, "ease"))?,
+            ease: ease.map_or(Ok(0.0), self::ease)?,
             allowance_mm: allowance.map(self::allowance).transpose()?,
         }))
     }

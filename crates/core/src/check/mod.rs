@@ -23,6 +23,7 @@ use crate::geometry::path::{
     LayerLength, edge_names, known_place, layer_lengths, pleats_across, run_names,
 };
 use crate::pattern::{Pattern, patterns};
+use crate::sewability::fullness;
 use crate::work::order;
 use crate::{
     Attached, Code, Construction, Design, Diagnostic, EdgeName, Kind, Layer, Operation, Panel,
@@ -234,11 +235,14 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
             );
             let pleats = [0, layer].map(|i| pleats_across(design, seam, i));
             let help = if pleats[0] == pleats[1] {
-                format!(
-                    "change a panel by {:.1} mm, or give the layer ease = {:.1} * pct if the difference is meant to be eased in",
-                    (actual_mm - wanted_mm).abs(),
-                    (actual_mm / first_mm - 1.0) * 100.0
-                )
+                let change = format!("change a panel by {:.1} mm", (actual_mm - wanted_mm).abs());
+                match fullness::meant(design, seam, layer, actual_mm / first_mm) {
+                    Some(meant) => format!(
+                        "{change}, or give the layer ease = {:.1} * pct if it is meant to be {meant}",
+                        (actual_mm / first_mm - 1.0) * 100.0
+                    ),
+                    None => change,
+                }
             } else {
                 format!(
                     "layer 1 has {} darts or pleats along the seam, and layer {} has {}",
