@@ -77,6 +77,8 @@ pub struct Pattern {
     pub openings: Vec<Vec<Point>>,
     /// The strip of a strap, which is easier to measure than to cut from a pattern.
     pub is_strip: bool,
+    /// Whether a piece of it has an up, see [`Design::has_up`].
+    pub has_up: bool,
     /// How it is cut without printing it, where that is easier.
     pub instead: Option<String>,
     /// For a rectangle that is measured: where its pieces are notched, in words. Pieces without a notch are left out.
@@ -461,6 +463,7 @@ fn bare_patterns(design: &Design) -> Vec<Pattern> {
             marks: Vec::new(),
             openings: Vec::new(),
             is_strip: design.is_strap(name),
+            has_up: design.has_up(name),
             instead: None,
             notched: BTreeMap::new(),
         })
@@ -497,6 +500,7 @@ pub fn patterns(design: &Design) -> Vec<Pattern> {
             marks: marks(design, name, panel),
             openings: openings(design, name),
             is_strip: design.is_strap(name),
+            has_up: design.has_up(name),
             instead: None,
             notched: BTreeMap::new(),
         };
@@ -564,7 +568,12 @@ fn instead(design: &Design, pattern: &Pattern, all: &[Pattern]) -> Option<String
         } else {
             " with the second length along the grain"
         };
-        return Some(format!("measured on the fabric{grain}"));
+        let up = match (pattern.has_up, grain) {
+            (false, _) => "",
+            (true, "") => " with the top edge marked",
+            (true, _) => " and the top edge marked",
+        };
+        return Some(format!("measured on the fabric{grain}{up}"));
     }
     if !(pattern.notches.is_empty() && pattern.marks.is_empty() && pattern.openings.is_empty()) {
         return None;
@@ -656,6 +665,7 @@ fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
     let mut marks: Vec<(Vec<Point>, Told)> = Vec::new();
     let mut openings: Vec<Vec<Point>> = Vec::new();
     let mut lines = None;
+    let has_up = group.iter().any(|own| own.has_up);
     for own in group {
         for cut in own.cuts {
             match cuts.iter_mut().find(|c| c.material == cut.material) {
@@ -736,6 +746,7 @@ fn shared(design: &Design, group: Vec<Pattern>) -> Pattern {
             .collect(),
         openings,
         is_strip,
+        has_up,
         instead: None,
         notched: BTreeMap::new(),
     }

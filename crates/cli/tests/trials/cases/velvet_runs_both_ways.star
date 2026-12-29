@@ -1,5 +1,7 @@
 # The top of the front meets the bottom of the back, so the pile of the back runs the other way.
 # expect: warning corners-apart "so their pile or print runs opposite ways"
+# expect: says "measured on the fabric with the second length along the grain and the top edge marked"
+# expect: says "velvet: lay all pieces with their tops the same way"
 
 load("parts/cloth.star", "cotton", "two_sides")
 

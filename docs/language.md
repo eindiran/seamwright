@@ -77,7 +77,7 @@ A fabric, batting, felt, or leather. Leave out what is not known: the checks tha
 | `usable_width` | Width of the fabric without its selvages. Pieces have to fit across it |
 | `thickness` | Of one layer. Without it, bulky seams are not rated |
 | `stretch` | How far it stretches, along the grain and across it: `(10 * pct, 40 * pct)`, or one number |
-| `one_way` | `True` for a pile or a print with an up |
+| `one_way` | `True` for a pile or a print with an up, which is y on every panel |
 | `color` | For drawings, such as `"#c9b48a"` |
 | `assumed` | Where these numbers come from, when the user did not give them. It is listed like `assumed()` |
 

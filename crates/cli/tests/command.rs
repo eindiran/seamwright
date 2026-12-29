@@ -265,6 +265,31 @@ fn a_line_at_the_edge_keeps_its_width() {
     }
 }
 
+/// Velvet needs its arrow on small pieces too, with a head at the top alone.
+#[test]
+fn the_arrow_of_a_pile_points_to_the_top() {
+    let arrows = |one_way: &str| {
+        let (folder, file) = written(&format!(
+            "load(\"@blocks/shapes.star\", \"rectangle\")\nf = material(\"velvet\", construction = \"woven\", usable_width = 1 * m, one_way = {one_way})\nback = piece(\"back\", rectangle(\"back\", f, 12 * cm, 14 * cm))\npaw = piece(\"paw\", rectangle(\"paw\", f, 5 * cm, 16 * mm))\nfinish(edges(back) + edges(paw), \"raw\", allowance = 5 * mm)\n"
+        ));
+        let drawing = folder.path().join("screen.svg");
+        let out = seamwright(&["render", &file, "-o", plain(&drawing)]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let svg = std::fs::read_to_string(&drawing).expect("the drawing");
+        // A head is an open line of three points, and the second one is its tip.
+        let head = |shape: &str| {
+            let points: Vec<&str> = shape.strip_prefix('M')?.split('L').collect();
+            let y = |at: usize| points[at].split_once(' ')?.1.parse::<f64>().ok();
+            (points.len() == 3).then(|| Some(y(1)? < y(0)?)).flatten()
+        };
+        let shapes = svg.split("<path d=\"").skip(1);
+        let shapes = shapes.filter_map(|s| Some(s.split_once('"')?.0));
+        shapes.filter_map(head).collect::<Vec<bool>>()
+    };
+    assert_eq!(arrows("True"), [true, true]);
+    assert_eq!(arrows("False"), [true, false]);
+}
+
 /// The side of an A0 sheet is 841 mm, and 821 mm of it are printed.
 #[test]
 fn a_print_shop_gets_large_sheets() {
