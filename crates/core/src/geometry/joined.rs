@@ -66,6 +66,7 @@ pub(crate) struct Stretch<'a> {
     pub seam: &'a str,
     /// The place of every layer at the start, and at the end.
     pub ends: [Vec<Place<'a>>; 2],
+    pub middle: Vec<Place<'a>>,
 }
 
 pub(crate) fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> Vec<Stretch<'a>> {
@@ -85,6 +86,7 @@ pub(crate) fn stretches<'a>(design: &Design, name: &'a str, seam: &'a Seam) -> V
         Stretch {
             seam: name,
             ends: [end(stop[0]), end(stop[1])],
+            middle: end(middle),
         }
     };
     stops.windows(2).map(stretch).collect()

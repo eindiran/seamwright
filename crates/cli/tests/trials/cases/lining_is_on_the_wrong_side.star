@@ -1,7 +1,7 @@
 # The left side of a lining lies at the right side of its shell. The lengths match, but the ring around the hem goes on
 # along a piece that is sewn to the other edge.
 # expect: error loose-joint "seam "hem" goes from lining_front.bottom on to lining_right.bottom, but the two do not meet"
-# expect: says "at lining_front.bl, the seam can go on along "lining_left""
+# expect: says "List them as [lining_front.bottom, lining_left.bottom, lining_back.bottom, lining_right.bottom]"
 
 load("@blocks/shapes.star", "rectangle")
 load("parts/cloth.star", "canvas", "cotton")

@@ -144,6 +144,15 @@ struct Met {
     is_corner: bool,
 }
 
+/// Whether a piece is only a part of its side of a strip, such as one of a patchwork. Each part turns elsewhere.
+fn has_others(design: &Design, piece: &str, met: &[Met]) -> bool {
+    let mut layers = met.iter().flat_map(|m| &design.seams[&m.seam].layers);
+    layers.any(|layer| {
+        let (own, others): (Vec<_>, Vec<_>) = layer.runs.iter().partition(|r| r.piece == piece);
+        !own.is_empty() && !others.is_empty()
+    })
+}
+
 /// Two sides of a box that turn their corners at different places of the strip between them.
 fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
     /// Less than this is lost in the bulk of a corner.
@@ -179,7 +188,12 @@ fn twisted(design: &Design, all: &[Stretch]) -> Vec<Diagnostic> {
                 let has = |layer: &Layer, piece: &str| layer.runs.iter().any(|r| r.piece == piece);
                 layers.any(|l| has(l, first) && has(l, second))
             };
-            if strip != other_strip || is_one_layer() || !is_same_shape(design, first, second) {
+            if strip != other_strip
+                || is_one_layer()
+                || has_others(design, first, here)
+                || has_others(design, second, there)
+                || !is_same_shape(design, first, second)
+            {
                 continue;
             }
             let Some((along, other_way)) =

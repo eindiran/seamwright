@@ -189,6 +189,31 @@ fn listed_around(design: &Design, seam: &Seam, layer: &Layer, path: &Path) -> Op
     ))
 }
 
+/// What to write instead, for a layer whose edges would all meet if they were listed from the other end.
+fn listed_backward(design: &Design, groups: &Groups, path: &Path) -> Option<String> {
+    let name = |leg: &Leg, at: f64| Place::new(leg, at).name(design);
+    let meets = |pair: &[Leg]| {
+        let (end, start) = (name(&pair[1], pair[1].end), name(&pair[0], pair[0].begin));
+        end == start || groups.has_both(&end, &start)
+    };
+    if path.legs.len() < 2 || !path.legs.windows(2).all(meets) {
+        return None;
+    }
+    let mut runs: Vec<EdgeRun> = path.legs.iter().rev().map(|leg| leg.run.clone()).collect();
+    // Around a ring, the first edge can stay the first.
+    if meets(&[path.legs[path.legs.len() - 1].clone(), path.legs[0].clone()]) {
+        runs.rotate_right(1);
+    }
+    let names = run_names(design, &runs);
+    let names = match &names[..] {
+        [first, second, .., last] if names.len() > 5 => format!("{first}, {second}, ..., {last}"),
+        names => names.join(", "),
+    };
+    Some(format!(
+        "the edges are listed the wrong way around. List them as [{names}], and check that every other layer starts at the same place"
+    ))
+}
+
 /// Where a layer has to jump from the end of one of its edges to the start of the next one: they are two
 /// places of one piece, or other seams hold them apart. `None` where they can lie next to each other.
 fn held_apart(design: &Design, groups: &Groups, path: &Path, joint: usize) -> Option<String> {
@@ -256,7 +281,8 @@ fn loose_joints(design: &Design) -> Vec<Diagnostic> {
         let others = design.seams.iter().filter(|(n, _)| *n != name);
         let groups = joined_by(design, others.map(|(n, s)| (n.as_str(), s)));
         for (path, layer) in paths(design, seam).iter().zip(&seam.layers) {
-            let around = listed_around(design, seam, layer, path);
+            let around = listed_around(design, seam, layer, path)
+                .or_else(|| listed_backward(design, &groups, path));
             for (joint, (here, there, end, start)) in joints(design, path).into_iter().enumerate() {
                 if end == start || groups.has_both(&end, &start) {
                     continue;

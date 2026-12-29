@@ -248,7 +248,13 @@ impl Words<'_> {
             ),
             Operation::Stack { .. } => {
                 let layers = stack_layers(self.design, index).into_iter();
-                let named = layers.map(|l| format!("{}{}", l.piece, l.side.map_or("", side)));
+                let named = layers.map(|l| {
+                    let with = match work.beside(l.piece).len() {
+                        0 | 1 => "",
+                        _ => " with all that is sewn to it",
+                    };
+                    format!("{}{with}{}", l.piece, l.side.map_or("", side))
+                });
                 format!(
                     "lay on each other, from the bottom: {}. Baste or quilt them",
                     named.collect::<Vec<_>>().join(", ")
