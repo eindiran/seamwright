@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use kurbo::{BezPath, ParamCurveNearest, PathSeg, Rect, Shape};
+use kurbo::{BezPath, ParamCurve, ParamCurveNearest, PathSeg, Rect, Shape};
 use seamwright_core::{Design, Label, Pattern, Point, Units, Vec2, few};
 
 use crate::canvas::{Anchor, BLUE, Canvas, GRAY, INK, Line, RED, corners, text_width, wrapped};
@@ -308,6 +308,7 @@ fn draw(
     let is_circle = |label: &&Label| label.is_letter() && label.text.len() <= 3;
     let mut texts = Texts {
         canvas,
+        outline: closed(&placed(&pattern.cut_line)),
         taken: Vec::new(),
     };
     for label in pattern.labels.iter().filter(is_circle) {
@@ -316,15 +317,16 @@ fn draw(
         texts.write(&label.text, at, 1.15 * small, "#ffffff", Anchor::Middle);
     }
     for label in pattern.labels.iter().filter(|l| !is_circle(l)) {
-        let anchor = match inward(label).x {
+        let (at, inward) = (place(&label.at), inward(label));
+        let side = match inward.x {
             x if x > 0.4 => Anchor::Start,
             x if x < -0.4 => Anchor::End,
             _ => Anchor::Middle,
         };
-        let at = place(&label.at) + inward(label) * 3.0 * small;
-        texts.write(&label.text, at, small, RED, anchor);
+        // Closer to the edge where the pattern is narrow.
+        let near = [3.0, 2.2, 1.5].map(|far| (at + inward * far * small, side));
+        texts.write_near(&label.text, &near, small, RED);
     }
-    let (near, far) = corners(&placed(&pattern.cut_line));
     for (name, mark) in pattern.marks.iter().filter(|(name, _)| !name.is_empty()) {
         let line = placed(mark);
         let (low, high) = corners(&line);
@@ -334,17 +336,11 @@ fn draw(
         } else {
             f64::midpoint(low.y, high.y) - small
         };
-        let beside = Point::new(low.x + 2.0, y);
-        for (row, one) in (0..).zip(name.split(" / ")) {
-            let below = Vec2::new(0.0, f64::from(row) * 1.3 * small);
-            // To the left of its mark where it would run out of the pattern.
-            let (wide, left) = (text_width(one, small), (high.x - 2.0).max(low.x) - 2.0);
-            if beside.x + wide > far.x && left - wide > near.x {
-                texts.write(one, Point::new(left, y) + below, small, BLUE, Anchor::End);
-            } else {
-                texts.write(one, beside + below, small, BLUE, Anchor::Start);
-            }
-        }
+        let right = (Point::new(low.x + 2.0, y), Anchor::Start);
+        let left = (high.x - 2.0).max(low.x) - 2.0;
+        let left = (Point::new(left, y), Anchor::End);
+        let middle = Point::new(f64::midpoint(low.x, high.x), y);
+        texts.write_near(name, &[right, left, (middle, Anchor::Middle)], small, BLUE);
     }
     let marks = pattern.marks.iter().map(|(_, mark)| placed(mark));
     let sides = |line: Vec<Point>| {
@@ -355,45 +351,119 @@ fn draw(
     name(texts, pattern, &sewing, marks.flat_map(sides), up, zoom);
 }
 
-/// The texts on a pattern, which keep clear of each other.
+/// The texts on a pattern, which keep clear of each other and inside of the pattern where there is room.
 struct Texts<'a> {
     canvas: &'a mut Canvas,
+    outline: BezPath,
     taken: Vec<Rect>,
 }
 
+/// The height of a line of text, as a share of its size.
+const ROW: f64 = 1.3;
+
+/// The box around some lines of text, with the first line at a place.
+fn around(rows: &[&str], at: Point, size: f64, anchor: Anchor) -> Rect {
+    let wide = rows.iter().map(|row| text_width(row, size));
+    let wide = wide.fold(0.0, f64::max);
+    let left = match anchor {
+        Anchor::Start => 0.0,
+        Anchor::Middle => wide / 2.0,
+        Anchor::End => wide,
+    };
+    let count = f64::from(u32::try_from(rows.len()).unwrap_or(1));
+    let corner = at - Vec2::new(left, ROW / 2.0 * size);
+    Rect::from_origin_size(corner, (wide, count * ROW * size))
+}
+
 impl Texts<'_> {
-    /// Writes a text at a place, or above or below it where another text leaves no room.
+    /// Writes a text at the first of some places that has room for it, or above or below one of them. Its parts,
+    /// with a slash between them, go below each other when they do not fit in one line. Without room anywhere, it
+    /// is at the first place.
+    fn write_near(&mut self, text: &str, places: &[(Point, Anchor)], size: f64, color: &str) {
+        let parts: Vec<&str> = text.split(" / ").collect();
+        let whole = [text];
+        // Letters are short enough for one line. Names are read more easily in several.
+        let layouts: &[&[&str]] = if text.contains('(') {
+            &[&parts]
+        } else {
+            &[&whole, &parts]
+        };
+        let shifts = [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0, -6.0, 6.0];
+        let mut tried = layouts.iter().flat_map(|rows| {
+            let at = |shift: f64| {
+                let by = Vec2::new(0.0, shift * ROW * size);
+                places
+                    .iter()
+                    .map(move |(at, anchor)| (*rows, *at + by, *anchor))
+            };
+            shifts.into_iter().flat_map(at).collect::<Vec<_>>()
+        });
+        let is_free = |(rows, at, anchor): &(&[&str], Point, Anchor)| {
+            let own = around(rows, *at, size, *anchor);
+            self.is_inside(own) && self.is_free(own)
+        };
+        let first = || (layouts[0], places[0].0, places[0].1);
+        let (rows, at, anchor) = tried.find(is_free).unwrap_or_else(first);
+        self.taken.push(around(rows, at, size, anchor));
+        for (row, line) in (0..).map(f64::from).zip(rows) {
+            let below = Vec2::new(0.0, row * ROW * size);
+            self.canvas.text(line, at + below, size, color, anchor);
+        }
+    }
+
     fn write(&mut self, text: &str, at: Point, size: f64, color: &str, anchor: Anchor) {
-        let wide = text_width(text, size);
-        let left = match anchor {
-            Anchor::Start => 0.0,
-            Anchor::Middle => wide / 2.0,
-            Anchor::End => wide,
-        };
-        let around = |at: Point| {
-            let corner = at - Vec2::new(left, 0.65 * size);
-            Rect::from_origin_size(corner, (wide, 1.3 * size))
-        };
-        let is_free = |at: &Point| {
-            let own = around(*at);
-            let is_clear = |other: &Rect| own.intersect(*other).area() == 0.0;
-            own.y0 >= 0.0 && own.y1 <= self.canvas.height && self.taken.iter().all(is_clear)
-        };
-        let rows = [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0];
-        let mut places = rows.iter().map(|row| at + Vec2::new(0.0, row * 1.3 * size));
-        let at = places.find(is_free).unwrap_or(at);
-        self.taken.push(around(at));
+        self.taken.push(around(&[text], at, size, anchor));
         self.canvas.text(text, at, size, color, anchor);
+    }
+
+    fn is_free(&self, own: Rect) -> bool {
+        let mut taken = self.taken.iter();
+        taken.all(|other| own.intersect(*other).area() == 0.0)
+    }
+
+    /// No side of the outline goes through the box, as between two fingers of a glove.
+    fn is_inside(&self, own: Rect) -> bool {
+        let sides = || self.outline.segments();
+        self.outline.contains(own.center())
+            && !sides().any(|side| crosses(own, side.start(), side.end()))
     }
 }
 
+/// Whether a part of a straight line lies in a box.
+fn crosses(area: Rect, from: Point, to: Point) -> bool {
+    let along = to - from;
+    let mut part = (0.0_f64, 1.0_f64);
+    for (start, step, low, high) in [
+        (from.x, along.x, area.x0, area.x1),
+        (from.y, along.y, area.y0, area.y1),
+    ] {
+        if step.abs() < 1e-9 {
+            if start < low || start > high {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((low - start) / step, (high - start) / step);
+        part = (part.0.max(a.min(b)), part.1.min(a.max(b)));
+    }
+    part.0 <= part.1
+}
+
+fn closed(line: &[Point]) -> BezPath {
+    let mut path = BezPath::new();
+    path.move_to(line[0]);
+    line[1..].iter().for_each(|p| path.line_to(*p));
+    path.close_path();
+    path
+}
+
 /// The name of a pattern and what to cut by it, in lines, and how many of them the name takes.
-fn told(pattern: &Pattern) -> (Vec<String>, usize) {
+///
+/// No line is wider than `widest`, as a multiple of the size of the text.
+fn told(pattern: &Pattern, widest: f64) -> (Vec<String>, usize) {
     /// Of the pieces of one fabric.
     const MOST: usize = 8;
-    /// About 30 letters.
-    const WIDEST: f64 = 18.0;
-    let mut lines = wrapped(&pattern.name, 1.0, 1.5 * WIDEST);
+    let mut lines = wrapped(&pattern.name, 1.0, 1.5 * widest);
     let titles = lines.len();
     for cut in &pattern.cuts {
         let turned = match cut.turned.len() {
@@ -410,9 +480,60 @@ fn told(pattern: &Pattern) -> (Vec<String>, usize) {
         } else {
             format!("{of}: {}", few(&pieces, MOST, ", "))
         };
-        lines.extend(wrapped(&text, 1.0, WIDEST));
+        lines.extend(wrapped(&text, 1.0, widest));
     }
     (lines, titles)
+}
+
+/// The lines of [`told`], with the widest one and their count as multiples of the size of the text.
+struct Lines {
+    all: Vec<String>,
+    titles: usize,
+    widest: f64,
+    rows: f64,
+}
+
+impl Lines {
+    fn new(pattern: &Pattern, width: f64) -> Self {
+        let (all, titles) = told(pattern, width);
+        let wide = all.iter().map(|line| text_width(line, 1.0));
+        Self {
+            titles,
+            widest: wide.fold(0.0, f64::max),
+            rows: f64::from(u32::try_from(all.len()).unwrap_or(1)),
+            all,
+        }
+    }
+}
+
+/// The largest text that has room, with its place, and how much is clear around that. `roomiest` finds the place for
+/// a text of half a width.
+fn fitted(
+    layouts: &[Lines],
+    largest: f64,
+    roomiest: impl Fn(f64) -> (Point, f64),
+) -> (f64, &Lines, Point, f64) {
+    /// The last size that is tried is not much below this.
+    const SMALLEST_MM: f64 = 2.0;
+    let mut size = largest;
+    loop {
+        let tried = layouts.iter().map(|lines| {
+            let (at, clear) = roomiest(lines.widest * size / 2.0);
+            (lines, at, clear, clear - lines.rows * size * 0.7)
+        });
+        let tried: Vec<_> = tried.collect();
+        let mut fits = tried.iter().filter(|(.., spare)| *spare > 0.0);
+        let first = fits.next();
+        let found = first.or_else(|| {
+            let is_last = size < SMALLEST_MM;
+            let best = tried.iter().max_by(|a, b| a.3.total_cmp(&b.3));
+            best.filter(|_| is_last)
+        });
+        if let Some((lines, at, clear, _)) = found {
+            return (size, lines, *at, *clear);
+        }
+        size *= 0.8;
+    }
 }
 
 /// The name of a pattern, what to cut by it, and the grain, where they have the most room. The arrow has one head, at
@@ -426,13 +547,9 @@ fn name(
     zoom: f64,
 ) {
     const SHORT_MM: f64 = 6.0;
-    let (lines, titles) = told(pattern);
-    let widest = lines.iter().map(|l| text_width(l, 1.0)).fold(0.0, f64::max);
-    let rows = f64::from(u32::try_from(lines.len()).unwrap_or(1));
-    let mut outline = BezPath::new();
-    outline.move_to(sewing[0]);
-    sewing[1..].iter().for_each(|p| outline.line_to(*p));
-    outline.close_path();
+    /// About 30 letters, and fewer for a narrow pattern.
+    const WIDTHS: [f64; 3] = [18.0, 12.0, 8.0];
+    let outline = closed(sewing);
     let edges: Vec<_> = outline.segments().chain(marks).collect();
     let room = |at: Point| {
         let distance = |s: &PathSeg| s.nearest(at, 0.1).distance_sq;
@@ -447,7 +564,7 @@ fn name(
             -nearest
         }
     };
-    let Texts { canvas, taken } = texts;
+    let Texts { canvas, taken, .. } = texts;
     let area = outline.bounding_box();
     let room = |at: Point| {
         let distance = |text: &Rect| {
@@ -466,25 +583,26 @@ fn name(
             .flat_map(|i| (1..20).map(move |j| (f64::from(i) / 20.0, f64::from(j) / 20.0)))
             .map(|(i, j)| Point::new(area.x0 + i * area.width(), area.y0 + j * area.height()))
     };
-    let mut size = 4.5 * zoom;
-    let (at, clear) = loop {
-        let half = widest * size / 2.0;
+    let layouts = WIDTHS.map(|width| Lines::new(pattern, width));
+    let roomiest = |half: f64| {
         let scored = places().map(|at| (at, score(at, half)));
-        let best = scored
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .expect("there are places");
-        if best.1 > rows * size * 0.7 || size < 2.0 {
-            break best;
-        }
-        size *= 0.8;
+        let best = scored.max_by(|a, b| a.1.total_cmp(&b.1));
+        best.expect("there are places")
     };
+    let (size, lines, at, clear) = fitted(&layouts, 4.5 * zoom, roomiest);
+    let Lines {
+        all,
+        titles,
+        widest,
+        rows,
+    } = lines;
     let first = at.y - (rows - 1.0) * size * 0.7;
     // Wholly on the sheet.
     let half = widest * size / 2.0;
     let middle = at.x.min(canvas.width - half).max(half);
-    for ((i, row), line) in (0..).zip((0..).map(f64::from)).zip(&lines) {
+    for ((i, row), line) in (0..).zip((0..).map(f64::from)).zip(all) {
         let at = Point::new(middle, first + row * size * 1.4);
-        if i < titles {
+        if i < *titles {
             canvas.title(line, at, size, Anchor::Middle);
         } else {
             canvas.text(line, at, size, GRAY, Anchor::Middle);
