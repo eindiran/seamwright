@@ -7,8 +7,8 @@ use kurbo::Point;
 use crate::geometry::flat::layouts;
 use crate::geometry::mouth::{Pressed, pleat_move, pressed};
 use crate::geometry::outline::EdgeShape;
-use crate::geometry::path::{edge_name, layer_lengths, lines_between, run_names};
-use crate::geometry::trim::{caught_allowance, strap_on_line, zip_length_mm};
+use crate::geometry::path::{edge_name, layer_lengths, lines_between, paths, run_names};
+use crate::geometry::trim::{caught_allowance, holding, strap_on_line, zip_length_mm};
 use crate::pattern::{Cut, Pattern, few, patches, patterns, seam_letters};
 use crate::sewability::clip::clips;
 use crate::sewability::fullness;
@@ -422,6 +422,7 @@ impl Words<'_> {
             Target::Seam { seam } => self.seam(seam),
             Target::Edges { edges } => self.edges(edges),
             Target::Piece { piece } => piece.clone(),
+            Target::Zip { zipper } => zipper.clone(),
         }
     }
 
@@ -623,12 +624,29 @@ impl Words<'_> {
                 units.tell(long)
             ));
         }
+        said.extend(self.zip_ends(seam));
         if seam.opening.is_some() {
             said.push("leave it open between the notches".into());
         }
         said.extend(clips(self.design, seam));
         let said: Vec<String> = said.iter().map(|s| sentence(s)).collect();
         said.join(" ")
+    }
+
+    /// The ends of zips that a seam crosses.
+    fn zip_ends(&self, seam: &Seam) -> Vec<String> {
+        let paths = paths(self.design, seam);
+        let ends = paths.iter().flat_map(|path| {
+            path.zips.iter().map(|end| {
+                let wide = (end.end - end.begin) * path.length_mm;
+                format!(
+                    "an end of {} lies in this layer, {} wide: stitch over it slowly, with the slider out of the way",
+                    end.zipper,
+                    self.design.units.tell_exact(wide)
+                )
+            })
+        });
+        ends.collect()
     }
 
     /// The layers of a seam, from the bottom when they do not lie right sides together.
@@ -877,6 +895,13 @@ pub fn worked_lines(design: &Design, step: &Operation) -> Vec<(String, Vec<Vec<P
         | Operation::Topstitch {
             target: Target::Seam { seam },
         } => all(seam),
+        Operation::Turn {
+            through: Target::Zip { zipper },
+        }
+        | Operation::Stuff {
+            through: Target::Zip { zipper },
+            ..
+        } => holding(design, zipper).flat_map(all).collect(),
         Operation::Finish { edges: on }
         | Operation::Thread { through: on, .. }
         | Operation::Turn {

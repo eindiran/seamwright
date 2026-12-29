@@ -13,9 +13,19 @@ pub struct EdgeName {
 /// What an operation works on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    Seam { seam: String },
-    Edges { edges: Vec<EdgeName> },
-    Piece { piece: String },
+    Seam {
+        seam: String,
+    },
+    Edges {
+        edges: Vec<EdgeName>,
+    },
+    Piece {
+        piece: String,
+    },
+    /// A zip that two seams hold by its sides, as a way in.
+    Zip {
+        zipper: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

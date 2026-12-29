@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use kurbo::Point;
 
 use crate::geometry::outline::EdgeShape;
-use crate::{Design, EdgeName, EdgeRun, Seam};
+use crate::{Design, Edge, EdgeName, EdgeRun, HeldZip, Layer, Seam};
 
 /// Two places on a seam closer than this are one place.
 pub(crate) const SAME_PLACE_MM: f64 = 1.0;
@@ -36,13 +36,96 @@ impl Leg<'_> {
     }
 }
 
+/// Where a layer goes over the end of a zip, from the piece at one side of it to the piece at the other.
+#[derive(Debug, Clone)]
+pub(crate) struct ZipEnd {
+    pub zipper: String,
+    /// Fractions of the layer's length.
+    pub begin: f64,
+    pub end: f64,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Path<'a> {
     pub legs: Vec<Leg<'a>>,
+    pub zips: Vec<ZipEnd>,
     pub length_mm: f64,
 }
 
+/// The zip between the place where one leg ends and the place where another begins, when each lies at an end of an
+/// edge that holds one of its sides. With it, how wide it is there.
+fn zip_between(design: &Design, here: &Leg, there: &Leg) -> Option<(String, f64)> {
+    let one = zips_at(design, here, here.end);
+    let other = zips_at(design, there, there.begin);
+    let is_across = |a: &&&HeldZip| {
+        let mut other = other.iter();
+        other.any(|b| a.zipper == b.zipper && a.side != b.side)
+    };
+    let name = &one.iter().find(is_across)?.zipper;
+    Some((name.clone(), design.zippers.get(name)?.visible_mm()))
+}
+
+fn edge_of<'d>(design: &'d Design, run: &EdgeRun) -> Option<&'d Edge> {
+    design.panel_of(&run.piece)?.edges.get(&run.edge)
+}
+
+/// The corner of its panel where a leg begins or ends. `None` inside an edge.
+fn corner_at<'d>(design: &'d Design, leg: &Leg, end: f64) -> Option<&'d str> {
+    let edge = edge_of(design, leg.run)?;
+    match leg.on_edge(end) {
+        at if at < 1e-6 => Some(&edge.from),
+        at if at > 1.0 - 1e-6 => Some(&edge.to),
+        _ => None,
+    }
+}
+
+/// Whether a layer of a seam has an edge of a piece that ends at a corner.
+fn touches(design: &Design, layer: &Layer, piece: &str, corner: &str) -> bool {
+    let is_here = |run: &EdgeRun| {
+        let edge = edge_of(design, run).filter(|_| run.piece == piece);
+        edge.is_some_and(|e| e.from == corner || e.to == corner)
+    };
+    layer.runs.iter().any(is_here)
+}
+
+/// The sides of zips that are held by an edge with a corner at an end of a leg.
+fn zips_at<'d>(design: &'d Design, leg: &Leg, end: f64) -> Vec<&'d HeldZip> {
+    let Some(corner) = corner_at(design, leg, end) else {
+        return Vec::new();
+    };
+    let held = design.seams.values().filter(|seam| {
+        let mut layers = seam.layers.iter();
+        seam.zip.is_some() && layers.any(|l| touches(design, l, &leg.run.piece, corner))
+    });
+    held.filter_map(|seam| seam.zip.as_ref()).collect()
+}
+
+/// Whether the fabric goes on from the end of one leg to the beginning of another: at one place of a piece, or over
+/// a seam that joins two.
+fn goes_on(design: &Design, here: &Leg, there: &Leg) -> bool {
+    let (one, other) = (here.run, there.run);
+    let corners = [
+        corner_at(design, here, here.end),
+        corner_at(design, there, there.begin),
+    ];
+    let [Some(a), Some(b)] = corners else {
+        let apart = here.on_edge(here.end) - there.on_edge(there.begin);
+        return (&one.piece, &one.edge) == (&other.piece, &other.edge) && apart.abs() < 1e-6;
+    };
+    let is_joining = |seam: &Seam| {
+        let with = |piece: &str, corner: &str| {
+            let layers = seam.layers.iter().enumerate();
+            let with = layers.filter(|(_, l)| touches(design, l, piece, corner));
+            with.map(|(i, _)| i).collect::<Vec<_>>()
+        };
+        let (a, b) = (with(&one.piece, a), with(&other.piece, b));
+        seam.zip.is_none() && a.iter().any(|i| b.iter().any(|j| i != j))
+    };
+    (one.piece == other.piece && a == b) || design.seams.values().any(is_joining)
+}
+
 impl<'a> Path<'a> {
+    /// With the places of its legs in millimeters.
     fn new(design: &Design, seam: &'a Seam, layer: usize) -> Self {
         let mut legs: Vec<Leg> = Vec::new();
         let mut walked = 0.0;
@@ -53,23 +136,78 @@ impl<'a> Path<'a> {
             let is_mirrored = design.pieces.get(&run.piece).is_some_and(|p| p.mirrored);
             let begin = walked;
             walked += shape.length_mm * (run.end - run.start);
-            let is_reversed = seam.is_reversed(layer, is_mirrored);
             legs.push(Leg {
                 run,
                 shape,
                 begin,
                 end: walked,
-                is_reversed,
+                is_reversed: seam.is_reversed(layer, is_mirrored),
             });
-        }
-        for leg in &mut legs {
-            leg.begin /= walked.max(1e-9);
-            leg.end /= walked.max(1e-9);
         }
         Self {
             legs,
+            zips: Vec::new(),
             length_mm: walked,
         }
+    }
+
+    /// The zips between its legs, each with the count of legs before it. The last one can lie between the two ends of
+    /// a tube that it closes.
+    fn zips_between(&self, design: &Design) -> Vec<(usize, String, f64)> {
+        let next = self.legs.iter().cycle().skip(1);
+        let pairs = self.legs.iter().zip(next).enumerate();
+        let zips = pairs.filter_map(|(i, (here, there))| {
+            let (name, wide) = zip_between(design, here, there)?;
+            Some((i + 1, name, wide))
+        });
+        zips.collect()
+    }
+
+    /// Whether the fabric of this layer goes on where another one has a zip, as a base does. A waistband ends there.
+    fn goes_on_at(&self, design: &Design, place: f64, is_end: bool) -> bool {
+        if is_end {
+            let ends = self.legs.last().zip(self.legs.first());
+            return ends.is_some_and(|(last, first)| goes_on(design, last, first));
+        }
+        let mut joints = self.legs.windows(2);
+        let joint = joints.find(|pair| (pair[0].end - place).abs() < SAME_PLACE_MM);
+        joint.is_none_or(|pair| goes_on(design, &pair[0], &pair[1]))
+    }
+
+    /// Makes room for zips, and turns the places into fractions.
+    fn finish(mut self, zips: Vec<(usize, String, f64)>) -> Self {
+        for (after, zipper, wide) in zips {
+            let begin = self.legs[after - 1].end;
+            for leg in &mut self.legs[after..] {
+                (leg.begin, leg.end) = (leg.begin + wide, leg.end + wide);
+            }
+            self.zips.push(ZipEnd {
+                zipper,
+                begin,
+                end: begin + wide,
+            });
+            self.length_mm += wide;
+        }
+        let whole = self.length_mm.max(1e-9);
+        for leg in &mut self.legs {
+            (leg.begin, leg.end) = (leg.begin / whole, leg.end / whole);
+        }
+        for zip in &mut self.zips {
+            (zip.begin, zip.end) = (zip.begin / whole, zip.end / whole);
+        }
+        self
+    }
+
+    /// Whether a zip lies at a fraction of the layer.
+    pub fn is_zip(&self, fraction: f64) -> bool {
+        let mut zips = self.zips.iter();
+        zips.any(|zip| zip.begin < fraction && fraction < zip.end)
+    }
+
+    /// All places where a leg begins or ends, apart from the two ends of the layer.
+    pub fn stops(&self) -> Vec<f64> {
+        let zips = self.zips.iter().flat_map(|zip| [zip.begin, zip.end]);
+        self.joints().into_iter().chain(zips).collect()
     }
 
     /// The leg at a fraction of the layer.
@@ -88,9 +226,28 @@ impl<'a> Path<'a> {
 
 /// One path for each layer. The design must have no structure errors.
 pub(crate) fn paths<'a>(design: &Design, seam: &'a Seam) -> Vec<Path<'a>> {
-    (0..seam.layers.len())
-        .map(|layer| Path::new(design, seam, layer))
-        .collect()
+    let layers = 0..seam.layers.len();
+    let all: Vec<Path> = layers.map(|i| Path::new(design, seam, i)).collect();
+    if design.zippers.is_empty() {
+        return all.into_iter().map(|p| p.finish(Vec::new())).collect();
+    }
+    let zips = |own: usize| {
+        let mut before = 0.0;
+        let mut zips = all[own].zips_between(design);
+        // Its width counts where another layer lies across it.
+        zips.retain(|(after, _, wide)| {
+            let place = all[own].legs[after - 1].end + before;
+            let is_end = *after == all[own].legs.len();
+            let mut others = all.iter().enumerate().filter(|(i, _)| *i != own);
+            let is_counted = others.any(|(_, other)| other.goes_on_at(design, place, is_end));
+            before += if is_counted { *wide } else { 0.0 };
+            is_counted
+        });
+        zips
+    };
+    let zips: Vec<_> = (0..all.len()).map(zips).collect();
+    let finished = all.into_iter().zip(zips);
+    finished.map(|(path, zips)| path.finish(zips)).collect()
 }
 
 /// The lines on each piece along a part of a seam, between two fractions of its length.

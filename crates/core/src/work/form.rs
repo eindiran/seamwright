@@ -44,14 +44,15 @@ fn glues<'a>(design: &'a Design, seam: &'a Seam, is_open: bool) -> Vec<Glue<'a>>
     let length = pair[0].length_mm;
     let gap = seam.opening.filter(|_| is_open);
     let bounds = gap.into_iter().flat_map(|(start, end)| [start, end]);
-    let joints = pair.iter().flat_map(|p| p.joints());
+    let joints = pair.iter().flat_map(|p| p.stops());
     let mut stops: Vec<f64> = joints.chain(bounds).chain([0.0, 1.0]).collect();
     stops.sort_by(f64::total_cmp);
     stops.dedup_by(|a, b| (*a - *b).abs() * length < SAME_PLACE_MM);
     let one = |stop: &[f64]| -> Option<Glue<'a>> {
         let (start, end) = (stop[0], stop[1]);
         let middle = f64::midpoint(start, end);
-        if gap.is_some_and(|(a, b)| a < middle && middle < b) {
+        let is_open = gap.is_some_and(|(a, b)| a < middle && middle < b);
+        if is_open || pair.iter().any(|p| p.is_zip(middle)) {
             return None;
         }
         let side = |path: &Path<'a>| -> Option<Side<'a>> {
