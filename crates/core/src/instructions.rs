@@ -454,23 +454,31 @@ fn whole(edges: &[EdgeName]) -> Vec<EdgeRun> {
 fn runs(design: &Design, all: &[EdgeRun]) -> String {
     let of_piece = |runs: &[EdgeRun]| {
         let piece = &runs[0].piece;
-        let named = run_names(design, runs).join(" + ");
+        let edges = run_names(design, runs);
         let outline = design.panel_of(piece).map_or(&[][..], |p| &p.outline);
-        if outline.len() < 2 || !runs.iter().all(EdgeRun::is_whole) {
-            return named;
+        if edges.len() < 2 || !runs.iter().all(EdgeRun::is_whole) {
+            return edges.join(" + ");
         }
+        let listed = |names: &[String]| names.join(", ").replace(&format!("{piece}."), "");
+        let only = format!("{piece} ({})", listed(&edges));
+        // From where the sewn part ends, so that an edge around the first point stays in one.
         let is_out = |edge: &&String| !runs.iter().any(|r| r.edge == **edge);
-        let out = outline.iter().filter(is_out);
-        let out: Vec<EdgeRun> = out.map(|edge| EdgeRun::whole(piece, edge)).collect();
+        let sewn = outline.iter().take_while(is_out).count();
+        let out = outline.iter().cycle().skip(sewn).take(outline.len());
+        let out: Vec<EdgeRun> = out
+            .filter(is_out)
+            .map(|edge| EdgeRun::whole(piece, edge))
+            .collect();
         if out.is_empty() {
             return format!("{piece} all around");
         }
-        let out = run_names(design, &out).join(", ");
-        let but = format!(
-            "{piece} (all but {})",
-            out.replace(&format!("{piece}."), "")
-        );
-        if but.len() < named.len() { but } else { named }
+        let out = run_names(design, &out);
+        let but = format!("{piece} (all but {})", listed(&out));
+        if out.len() == 1 || but.len() < only.len() {
+            but
+        } else {
+            only
+        }
     };
     let pieces = all.chunk_by(|a, b| a.piece == b.piece);
     pieces.map(of_piece).collect::<Vec<_>>().join(" + ")
