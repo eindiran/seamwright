@@ -316,18 +316,23 @@ impl WrittenLayer {
         const LOFTY_MM: f64 = 1.5;
         let is_it = |edge: &EdgeRef| {
             let panel = design.panels.get(&edge.panel)?;
-            let material = design.materials.get(&panel.material)?;
+            let name = &edge.piece.as_ref()?.name;
+            let material = design.material_of(name)?;
             let is_thick = material.thickness_mm.is_none_or(|t| t > LOFTY_MM);
             let is_whole =
                 self.edges.iter().map(|e| e.parts.len()).sum::<usize>() == panel.outline.len();
             let has_no_sides = material.construction == Construction::Nonwoven;
-            Some(has_no_sides && (is_whole || (is_thick && !panel.material.contains("felt"))))
+            Some(
+                has_no_sides
+                    && (is_whole || (is_thick && !design.pieces[name].material.contains("felt"))),
+            )
         };
         self.edges.iter().all(|e| is_it(e).unwrap_or(false))
     }
 
     fn is_felt(&self, design: &Design) -> bool {
-        let material = |edge: &EdgeRef| Some(&design.panels.get(&edge.panel)?.material);
+        let material =
+            |edge: &EdgeRef| Some(&design.pieces.get(&edge.piece.as_ref()?.name)?.material);
         let mut materials = self.edges.iter().filter_map(material);
         materials.any(|name| name.to_lowercase().contains("felt"))
     }

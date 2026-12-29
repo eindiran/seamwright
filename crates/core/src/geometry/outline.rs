@@ -470,7 +470,6 @@ mod tests {
             },
         };
         let panel = Panel {
-            material: String::new(),
             points: [("a".into(), at(100.0, 0.0)), ("b".into(), at(0.0, 100.0))].into(),
             edges: [("arc".into(), edge)].into(),
             outline: vec!["arc".into()],
@@ -503,7 +502,6 @@ mod tests {
             control_2: at(100.0, 50.0),
         };
         let panel = Panel {
-            material: String::new(),
             points: [
                 ("a", 0.0, 0.0),
                 ("b", 100.0, 0.0),

@@ -84,8 +84,7 @@ impl<'a> Handling<'a, '_> {
         const LEATHER: f64 = 2.0;
         /// What the foot leaves of a pile. The cloth that it stands on does not give way.
         const PILE_LEFT: f64 = 0.2;
-        let material = &self.design.panel_of(piece)?.material;
-        let material = self.design.materials.get(material)?;
+        let material = self.design.material_of(piece)?;
         let loose = material.thickness_mm?;
         let (left, load) = match material.construction {
             Construction::Nonwoven if loose > LOFTY_MM => (BATTING_LEFT, 1.0),
@@ -111,10 +110,7 @@ impl<'a> Handling<'a, '_> {
 
     /// All that lies on each other at a piece, not pressed. `None` when a thickness is not known.
     pub(super) fn loose_thickness(&self, piece: &str) -> Option<f64> {
-        let thick = |name: &str| {
-            let material = &self.design.panel_of(name)?.material;
-            self.design.materials.get(material)?.thickness_mm
-        };
+        let thick = |name: &str| self.design.material_of(name)?.thickness_mm;
         let layers = self.layered_with(piece);
         if layers.len() == 1 {
             return thick(piece);

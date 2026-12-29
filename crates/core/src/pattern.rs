@@ -461,7 +461,7 @@ fn bare_patterns(design: &Design) -> Vec<Pattern> {
         let line = sewing_line(panel);
         let cut = Cut {
             name: name.clone(),
-            material: panel.material.clone(),
+            material: piece.material.clone(),
             pieces: vec![name.clone()],
             turned: Vec::new(),
         };
@@ -498,7 +498,7 @@ pub fn patterns(design: &Design) -> Vec<Pattern> {
         let one = |is_it: bool| Vec::from_iter(is_it.then(|| name.clone()));
         let cut = Cut {
             name: name.clone(),
-            material: panel.material.clone(),
+            material: piece.material.clone(),
             pieces: one(!piece.mirrored),
             turned: one(piece.mirrored),
         };

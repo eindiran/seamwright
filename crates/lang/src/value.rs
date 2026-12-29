@@ -163,6 +163,8 @@ pub(crate) enum Item {
     Panel {
         name: String,
         shape: Arc<Shape>,
+        /// For the pieces that name no fabric of their own.
+        material: Option<String>,
     },
     Piece {
         piece: PieceRef,
@@ -310,7 +312,7 @@ impl ItemValue {
 
     fn edge(&self, edge: &str) -> Option<Self> {
         let (panel, piece, shape) = match &*self.0 {
-            Item::Panel { name, shape } => (name, None, shape),
+            Item::Panel { name, shape, .. } => (name, None, shape),
             Item::Piece {
                 piece,
                 panel,

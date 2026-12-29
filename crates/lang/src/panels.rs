@@ -22,7 +22,9 @@ use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::none::NoneOr;
 use starlark::values::{UnpackValue, Value};
 
-use crate::args::{Pair, edit, insert, length, one_or_many, place, point, positive, texts, wrong};
+use crate::args::{
+    Pair, edit, insert, length, material_name, one_or_many, place, point, positive, texts, wrong,
+};
 use crate::number::{Dimension, Number};
 use crate::scope::named;
 use crate::value::{
@@ -352,7 +354,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
 
     fn panel<'v>(
         name: &str,
-        #[starlark(require = named)] fabric: Value<'v>,
+        #[starlark(require = named, default = NoneOr::None)] fabric: NoneOr<Value<'v>>,
         #[starlark(require = named)] points: UnpackDictEntries<String, Pair<'v>>,
         #[starlark(require = named)] edges: UnpackDictEntries<String, Value<'v>>,
         #[starlark(require = named, default = UnpackDictEntries::default())]
@@ -365,12 +367,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let name = &named(eval, name);
-        let item = ItemValue::of(fabric);
-        let Some(Item::Material { name: material, .. }) = item.as_deref() else {
-            return Err(wrong(fabric, "a material() as the fabric"));
-        };
+        let material = fabric.into_option().map(material_name).transpose()?;
         let mut panel = Panel {
-            material: material.clone(),
             points: BTreeMap::new(),
             edges: BTreeMap::new(),
             outline: Vec::new(),
@@ -456,6 +454,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             Ok(ItemValue::new(Item::Panel {
                 name: name.to_owned(),
                 shape,
+                material,
             }))
         })
     }
@@ -463,20 +462,31 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn piece<'v>(
         name: &str,
         panel: Value<'v>,
+        #[starlark(default = NoneOr::None)] fabric: NoneOr<Value<'v>>,
         #[starlark(require = named, default = false)] mirrored: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let name = &named(eval, name);
         let item = ItemValue::of(panel);
-        let Some(Item::Panel { name: panel, shape }) = item.as_deref() else {
+        let Some(Item::Panel {
+            name: panel,
+            shape,
+            material,
+        }) = item.as_deref()
+        else {
             return Err(wrong(panel, "a panel()"));
         };
+        let own = fabric.into_option().map(material_name).transpose()?;
+        let material = own.or_else(|| material.clone()).with_context(|| {
+            format!("panel \"{panel}\" has no fabric, so the piece needs one: piece(\"{name}\", ..., canvas)")
+        })?;
         edit(eval, |design, at| {
             if design.trims.contains_key(name) {
                 bail!("there already is a strap or cord named \"{name}\"");
             }
             let piece = Piece {
                 panel: panel.clone(),
+                material,
                 mirrored,
                 finishes: BTreeMap::new(),
             };

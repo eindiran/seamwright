@@ -19,7 +19,7 @@ use crate::scope::named;
 use crate::value::{Item, ItemValue};
 
 /// The flat strip of a strap on its sewing line, with its length along the grain.
-fn strip(material: String, wide: f64, long: f64, fold: StripFold) -> Panel {
+fn strip(wide: f64, long: f64, fold: StripFold) -> Panel {
     let corners = [
         ("start_l", 0.0, 0.0),
         ("start_r", wide, 0.0),
@@ -43,7 +43,6 @@ fn strip(material: String, wide: f64, long: f64, fold: StripFold) -> Panel {
         (name, vec![Point::new(x, 0.0), Point::new(x, long)])
     };
     Panel {
-        material,
         points: corners
             .map(|(name, x, y)| (name.to_owned(), Point::new(x, y)))
             .into(),
@@ -79,7 +78,7 @@ fn add_strip(
         return Ok(());
     };
     let layers = f64::from(fold.layers());
-    let panel = strip(material, layers * trim.width_mm, trim.length_mm, fold);
+    let panel = strip(layers * trim.width_mm, trim.length_mm, fold);
     let (side, end) = match fold {
         StripFold::Tube => (allowance_mm, allowance_mm),
         StripFold::InFour => (0.0, TURNED_IN_MM),
@@ -98,6 +97,7 @@ fn add_strip(
         .map(|(edge, allowance_mm)| (edge.to_owned(), Finish::Inside { allowance_mm }));
     let piece = Piece {
         panel: name.to_owned(),
+        material,
         mirrored: false,
         finishes: finishes.collect(),
     };

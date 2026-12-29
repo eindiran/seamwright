@@ -288,8 +288,7 @@ fn narrow_allowance(design: &Design, name: &str, seam: &Seam) -> Option<Diagnost
     }
     let is_leather = |layer: &Layer| {
         layer.runs.iter().all(|run| {
-            let material = design.panel_of(&run.piece).map(|p| &p.material);
-            let material = material.and_then(|m| design.materials.get(m));
+            let material = design.material_of(&run.piece);
             material.is_some_and(|m| m.construction == Construction::Leather)
         })
     };
@@ -361,7 +360,7 @@ fn edge_cover(design: &Design) -> Vec<Diagnostic> {
             let is_attached = design.steps.iter().any(|s| {
                 matches!(&s.operation, Operation::Attach { what: Attached::Trim { trim, .. }, .. } if trim == name)
             });
-            let material = design.materials.get(&panel.material);
+            let material = design.material_of(name);
             let is_nonwoven = material.is_some_and(|m| m.construction == Construction::Nonwoven);
             let help = if design.is_strap(name) && is_attached {
                 "attach() stitches an end down, but does not close it: give the strap ends = \"closed\", which are folded in and sewn shut"

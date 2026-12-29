@@ -8,6 +8,7 @@ mod args;
 mod conditions;
 mod draft;
 mod load;
+mod loose;
 mod math;
 mod number;
 mod panels;
@@ -225,7 +226,11 @@ impl Program<'_> {
         self.printed.replace(draft.printed.take());
         self.sizes.replace(draft.sizes.take());
         match result {
-            Ok(Ok(())) => Ok(draft.design.into_inner()),
+            Ok(Ok(())) => {
+                let mut design = draft.design.into_inner();
+                loose::leave_raw(&mut design);
+                Ok(design)
+            }
             Ok(Err(error)) => Err(diagnostic(Code::Evaluation, &error)),
             Err(_) => {
                 let message = "the design file made a value that is too large to hold";

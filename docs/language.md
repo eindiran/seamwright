@@ -94,7 +94,7 @@ batting = material("batting", construction = "nonwoven", usable_width = 150 * cm
 
 ### panel
 
-`panel(name, *, fabric, points, edges, marks = {}, darts = {}, pleats = {}, fold = None)`
+`panel(name, *, points, edges, fabric = None, marks = {}, darts = {}, pleats = {}, fold = None)`
 
 A flat shape. Draw it on the **sewing line**, without seam allowance, as seen from the right side of the fabric. y
 runs along the lengthwise grain.
@@ -106,6 +106,7 @@ runs along the lengthwise grain.
 | `marks` | Name to a place `(x, y)`, or to a list of places for a line. They are printed on the pattern |
 | `darts`, `pleats` | Name to `dart()` or `pleat()` |
 | `fold` | The name of a straight edge along y. The panel is drawn as a half, and is mirrored at this edge |
+| `fabric` | For the pieces that name none of their own |
 
 On a folded panel, names get `_r` at larger x and `_l` at smaller x: `side_r`, `tip_l`. An edge that ends at the fold
 is one edge across it, and keeps its name. A mark is doubled even where it touches the fold, so draw a line across the
@@ -176,9 +177,10 @@ other end of what is taken up was.
 
 ### piece
 
-`piece(name, panel, *, mirrored = False)`
+`piece(name, panel, fabric = None, *, mirrored = False)`
 
-One cut copy of a panel. Make one for every copy, and set `mirrored` for the other half of a left and right pair.
+One cut copy of a panel. Make one for every copy, and set `mirrored` for the other half of a left and right pair. The
+shell, the lining, and the batting of one shape are pieces of one panel: `piece("lining", shape, cotton)`.
 
 ```python
 flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
@@ -279,7 +281,8 @@ Folds edges over and stitches them. The fabric for the folds is added outside th
 
 Any other end of an edge that is in no seam: `"raw"`, `"serged"`, or `"bound"`.
 
-Every edge of every piece needs a seam, a hem, or a finish. All but raw ones need a `work()` step.
+Every edge of every piece needs a seam, a hem, or a finish. All but raw ones need a `work()` step. Batting and felt that
+no seam holds stay as they are cut, and need none.
 
 ```python
 pocket = piece("pocket", rectangle("pocket", canvas, 16 * cm, 14 * cm))
@@ -482,7 +485,7 @@ pieces and the steps with `struct(front = front, steps = [...])`. A file that is
 `opening = (91 * pct, 99 * pct), open_for = "the cord"`. Then `work()` the hem, and `thread()` the cord. An elastic around a
 waist goes in through a gap in the hem itself: say so in the note.
 
-**Batting.** Loose batting has the finished size and raw edges with an allowance of 0. Lay it on a wrong side before the
+**Batting.** Loose batting has the finished size. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
 
 **Patchwork.** Sew the pieces of each row, `top[r][c].right` to `top[r][c + 1].left`, and then the rows, from the right

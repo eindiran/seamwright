@@ -718,7 +718,6 @@ pub fn unfold(half: &Panel, fold: &str) -> Result<Panel, String> {
         ));
     }
     let mut whole = Panel {
-        material: half.material.clone(),
         points: BTreeMap::new(),
         edges: BTreeMap::new(),
         outline: Vec::new(),
