@@ -478,6 +478,7 @@ impl Words<'_> {
             }
             _ => {}
         }
+        let is_french = seam.kind == SeamKind::French;
         let how = match seam.kind {
             SeamKind::French => ", as a French seam".into(),
             SeamKind::FlatFelled => ", flat-felled".into(),
@@ -490,19 +491,37 @@ impl Words<'_> {
         };
         let allowance = match seam.layers[0].allowance_mm {
             0.0 => String::new(),
-            wide => format!(", {} allowance", units.tell_exact(wide)),
+            wide => {
+                let both = if is_french { " in all" } else { "" };
+                format!(", {} allowance{both}", units.tell_exact(wide))
+            }
         };
+        // The faces of a French seam are those of its second row.
+        let (first, second) = match seam.layers[0].face {
+            Face::Up => ("wrong", "right"),
+            Face::Down => ("right", "wrong"),
+        };
+        let together = if is_french { first } else { "right" };
         let mut said = Vec::new();
         if let Some([low, high]) = two_tubes(work, seam) {
             let [low, high] = [low, high].map(|i| &seam.layers[i].runs[0].piece);
             said.push(format!(
-                "put {low} and {high} into each other, right sides together"
+                "put {low} and {high} into each other, {together} sides together"
             ));
         }
         said.push(format!(
             "sew {titled}: {}{how}{allowance}",
             self.layers(seam)
         ));
+        if is_french {
+            let half = units.tell_exact(seam.layers[0].allowance_mm / 2.0);
+            said.push(format!(
+                "sew it first with {first} sides together, {half} from the edges"
+            ));
+            said.push(format!(
+                "trim the allowance to half, turn {second} sides together, press, and sew it again, {half} from the fold"
+            ));
+        }
         for layer in &seam.layers {
             let percent = 100.0 * (layer.ease_ratio - 1.0);
             if percent.abs() > 1e-4 {
@@ -536,6 +555,9 @@ impl Words<'_> {
 
     /// The layers of a seam, from the bottom when they do not lie right sides together.
     fn layers(&self, seam: &Seam) -> String {
+        if let ([low, high], SeamKind::French) = (&seam.layers[..], seam.kind) {
+            return format!("{} to {}", self.runs(low), self.runs(high));
+        }
         if let [low, high] = &seam.layers[..]
             && [low.face, high.face] == [Face::Up, Face::Down]
         {
