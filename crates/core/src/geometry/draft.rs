@@ -153,7 +153,12 @@ fn place_across(curve: CubicBez, from: Point, direction: Vec2) -> Option<f64> {
     let crossing = (0..STEPS).map(|i| (at(i), at(i + 1))).find(|(low, high)| {
         side(*low) * side(*high) <= 0.0 && direction.dot(curve.eval(*low) - from) > 0.0
     });
-    let (mut low, mut high) = crossing?;
+    // The corner itself can be missed by a rounding error.
+    let is_on = |p: Point| direction.cross(p - from).abs() < ON_LINE_MM;
+    let Some((mut low, mut high)) = crossing else {
+        let ends = [(curve.p0, 0.0), (curve.p3, curve.arclen(ACCURACY))];
+        return ends.into_iter().find(|(p, _)| is_on(*p)).map(|(_, at)| at);
+    };
     for _ in 0..50 {
         let middle = f64::midpoint(low, high);
         if side(low) * side(middle) <= 0.0 {
@@ -325,14 +330,16 @@ fn settle(
 }
 
 /// Fails for a dart that reaches from `start` to `end` along an edge when that is over an end, or
-/// into the dart before it, which goes up to `reached`.
+/// into the dart before it, which goes up to `reached`. Only pleats can touch each other or an end.
 fn check_place(
     dart: &DartPlan,
     (start, end): (f64, f64),
-    reached: f64,
+    (reached, is_after_dart): (f64, bool),
     length: f64,
 ) -> Result<(), String> {
-    if start >= reached + ON_LINE_MM && end <= length - ON_LINE_MM {
+    let is_pleat = matches!(dart.tip, DartTip::Fold(_));
+    let gap = |can_touch: bool| if can_touch { -ON_LINE_MM } else { ON_LINE_MM };
+    if start >= reached + gap(is_pleat && !is_after_dart) && end <= length - gap(is_pleat) {
         return Ok(());
     }
     // The author has not named the other end of a pleat.
@@ -360,7 +367,7 @@ fn straightened(line: CubicBez, dart: &DartPlan) -> Result<(Vec<Mouth>, Vec<Cubi
     let sewn = length - dart.width_mm;
     let middle = dart.at * length;
     let range = (middle - dart.width_mm / 2.0, middle + dart.width_mm / 2.0);
-    check_place(dart, range, 0.0, length)?;
+    check_place(dart, range, (0.0, false), length)?;
     let along = unit(to - from);
     let tip = match &dart.tip {
         DartTip::At(point) => *point,
@@ -409,14 +416,20 @@ fn openings(
         .map(|d| scale_of(d, curve, length))
         .collect::<Result<_, _>>()?;
     let mouths = |common: f64| -> Result<Vec<Mouth>, String> {
-        let mut reached = 0.0;
+        let (mut reached, mut last) = ((0.0, false), curve.p0);
         let mut mouths = Vec::new();
         for (dart, own) in darts.iter().zip(&scales) {
             let is_pleat = matches!(dart.tip, DartTip::Fold(_));
             let scale = if is_pleat { 1.0 } else { own * common };
-            let mouth = Mouth::new(dart, dart.width_mm * scale, curve, length)?;
+            let mut mouth = Mouth::new(dart, dart.width_mm * scale, curve, length)?;
             check_place(dart, mouth.range, reached, length)?;
-            reached = mouth.range.1;
+            if is_pleat && (mouth.range.0 - reached.0).abs() < 2.0 * ON_LINE_MM {
+                (mouth.range.0, mouth.ends[0]) = (reached.0, last);
+            }
+            if is_pleat && (mouth.range.1 - length).abs() < 2.0 * ON_LINE_MM {
+                (mouth.range.1, mouth.ends[1]) = (length, curve.p3);
+            }
+            (reached, last) = ((mouth.range.1, !is_pleat), mouth.ends[1]);
             mouths.push(mouth);
         }
         Ok(mouths)
@@ -458,7 +471,15 @@ fn parts(curve: CubicBez, length: f64, mouths: &[Mouth]) -> Vec<CubicBez> {
     (0..=mouths.len()).map(part).collect()
 }
 
-/// Replaces one edge by its parts and the legs of its darts, which are in order along the edge.
+/// Whether nothing is left of the parts of an edge before, between, and after its darts.
+fn taken_up(mouths: &[Mouth], length: f64) -> Vec<bool> {
+    let starts = std::iter::once(0.0).chain(mouths.iter().map(|m| m.range.1));
+    let ends = mouths.iter().map(|m| m.range.0).chain([length]);
+    starts.zip(ends).map(|(a, b)| b - a < 1e-6).collect()
+}
+
+/// Replaces one edge by its parts and the legs of its darts, which are in order along the edge. Where a pleat touches
+/// an end of the edge or another pleat, there is no part, and the two share a point.
 fn split(
     panel: &mut Panel,
     name: &str,
@@ -483,13 +504,21 @@ fn split(
         Some(dart) => straightened(curve, dart)?,
         None => openings(name, curve, darts)?,
     };
+    let is_gone = taken_up(&mouths, curve.arclen(ACCURACY));
+    if is_gone.iter().all(|gone| *gone) {
+        return Err(format!("the pleats on edge \"{name}\" leave nothing of it"));
+    }
     panel.edges.remove(name);
     let mut outline: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut from = edge.from.clone();
     for (i, part) in parts.into_iter().enumerate() {
         let after = darts.get(i).map(|d| &d.name);
-        let to = after.map_or_else(|| edge.to.clone(), |dart| format!("{dart}_a"));
+        let to = match after {
+            Some(_) if is_gone[i] => from.clone(),
+            Some(dart) => format!("{dart}_a"),
+            None => edge.to.clone(),
+        };
         let curve = if straight.is_some() {
             Curve::Line
         } else {
@@ -498,17 +527,31 @@ fn split(
                 control_2: part.p2,
             }
         };
-        let part = format!("{name}_{}", i + 1);
-        add_edge(panel, &part, Edge { from, to, curve })?;
-        outline.push(part.clone());
-        names.push(part);
+        if !is_gone[i] {
+            let part = format!("{name}_{}", i + 1);
+            let to = to.clone();
+            add_edge(panel, &part, Edge { from, to, curve })?;
+            outline.push(part.clone());
+            names.push(part);
+        }
         let Some(dart) = after else {
             from = String::new();
             continue;
         };
         let mouth = &mouths[i];
-        let [a, b, tip] = ["a", "b", "tip"].map(|p| format!("{dart}_{p}"));
-        for (point, at) in [(&a, mouth.ends[0]), (&b, mouth.ends[1]), (&tip, mouth.tip)] {
+        let is_last = i + 1 == darts.len();
+        let (a, tip) = (to, format!("{dart}_tip"));
+        let b = if is_last && is_gone[i + 1] {
+            edge.to.clone()
+        } else {
+            format!("{dart}_b")
+        };
+        let points = [
+            (&a, mouth.ends[0], !is_gone[i]),
+            (&b, mouth.ends[1], b != edge.to),
+            (&tip, mouth.tip, true),
+        ];
+        for (point, at, _) in points.into_iter().filter(|(.., is_new)| *is_new) {
             if panel.points.insert(point.clone(), at).is_some() {
                 return Err(format!(
                     "a dart needs the point name \"{point}\", which is taken"
@@ -529,7 +572,14 @@ fn split(
             DartTip::Fold(pleat) => Some(pleat.clone()),
             _ => None,
         };
-        panel.darts.insert(dart.clone(), Dart { legs, tip, pleat });
+        let edge = name.to_owned();
+        let sewn = Dart {
+            edge,
+            legs,
+            tip,
+            pleat,
+        };
+        panel.darts.insert(dart.clone(), sewn);
         from = b;
     }
     let at = panel.outline.iter().position(|e| e == name);
@@ -694,6 +744,7 @@ pub fn unfold(half: &Panel, fold: &str) -> Result<Panel, String> {
         let [first, second] = &dart.legs;
         for (i, legs) in [[first, second], [second, first]].into_iter().enumerate() {
             let dart = Dart {
+                edge: sides.name(&dart.edge, i),
                 legs: legs.map(|leg| sides.name(leg, i)),
                 tip: sides.point_name(&dart.tip, i),
                 pleat: dart.pleat.as_ref().map(|pleat| Pleat {
@@ -736,20 +787,26 @@ fn chains(half: &Panel, order: &[&String], sides: &Sides) -> BTreeMap<String, Ve
         .chains
         .iter()
         .map(|(name, parts)| (name.clone(), parts.clone()));
-    let touches_fold = |part: Option<&String>, end: fn(&Edge) -> &String| {
-        let edge = part.and_then(|p| half.edges.get(p));
-        edge.is_some_and(|e| sides.on_fold.contains(end(e)))
+    // A pleat can lie between the last part of an edge and the fold.
+    let touches_fold = |name: &String, part: Option<&String>, end: fn(&Edge) -> &String| {
+        let own = half.darts.values().filter(|d| d.edge == *name);
+        let legs = own.flat_map(|d| &d.legs);
+        let mut edges = part
+            .into_iter()
+            .chain(legs)
+            .filter_map(|e| half.edges.get(e));
+        edges.any(|e| sides.on_fold.contains(end(e)))
     };
     let mut out = BTreeMap::new();
     for (name, parts) in split.chain(singles) {
         let here: Vec<String> = parts.iter().map(|p| sides.name(p, 0)).collect();
         let there: Vec<String> = parts.iter().rev().map(|p| sides.name(p, 1)).collect();
-        if touches_fold(parts.last(), |e| &e.to) {
+        if touches_fold(&name, parts.last(), |e| &e.to) {
             out.insert(name.clone(), [&here[..], &there].concat());
-        } else if touches_fold(parts.first(), |e| &e.from) {
+        } else if touches_fold(&name, parts.first(), |e| &e.from) {
             out.insert(name.clone(), [&there[..], &here].concat());
         }
-        if parts.len() > 1 {
+        if half.chains.contains_key(&name) {
             out.insert(sides.name(&name, 0), here);
             out.insert(sides.name(&name, 1), there);
         }
