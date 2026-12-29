@@ -324,6 +324,7 @@ fn draw(
         let at = place(&label.at) + inward(label) * 3.0 * small;
         texts.write(&label.text, at, small, RED, anchor);
     }
+    let (near, far) = corners(&placed(&pattern.cut_line));
     for (name, mark) in pattern.marks.iter().filter(|(name, _)| !name.is_empty()) {
         let line = placed(mark);
         let (low, high) = corners(&line);
@@ -336,7 +337,13 @@ fn draw(
         let beside = Point::new(low.x + 2.0, y);
         for (row, one) in (0..).zip(name.split(" / ")) {
             let below = Vec2::new(0.0, f64::from(row) * 1.3 * small);
-            texts.write(one, beside + below, small, BLUE, Anchor::Start);
+            // To the left of its mark where it would run out of the pattern.
+            let (wide, left) = (text_width(one, small), (high.x - 2.0).max(low.x) - 2.0);
+            if beside.x + wide > far.x && left - wide > near.x {
+                texts.write(one, Point::new(left, y) + below, small, BLUE, Anchor::End);
+            } else {
+                texts.write(one, beside + below, small, BLUE, Anchor::Start);
+            }
         }
     }
     let marks = pattern.marks.iter().map(|(_, mark)| placed(mark));

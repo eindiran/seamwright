@@ -431,13 +431,15 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
     let darts = panel.darts.values().filter(|d| d.pleat.is_none());
     let darts = darts.filter_map(|d| Mouth::new(panel, d));
     let darts = darts.map(|m| vec![m.ends[0], m.tip, m.ends[1]]);
-    let folds = pleats(panel)
-        .into_iter()
-        .flat_map(|p| [p.fold.to_vec(), p.onto.to_vec()]);
+    let folds = pleats(panel).into_iter().flat_map(|p| {
+        let lines = [("fold line", p.fold), ("placement line", p.onto)];
+        lines.map(|(name, line)| (name.to_owned(), line.to_vec()))
+    });
     let straps = straps_on(design, piece);
     named
         .chain(patches(design, piece))
-        .chain(darts.chain(folds).map(|line| (String::new(), line)))
+        .chain(folds)
+        .chain(darts.map(|line| (String::new(), line)))
         .chain(straps)
         .collect()
 }

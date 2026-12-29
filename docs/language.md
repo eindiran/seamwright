@@ -163,14 +163,15 @@ The edge is shorter by `width` from then on. Its length, its parts, and its seam
 
 `pleat(edge, *, at, depth, to = None, toward = "down")`
 
-Fabric that is folded onto itself at an edge. Draw the panel at its flat size.
+Fabric that is folded onto itself at an edge. Draw the panel at its flat size. The visible fold comes to lie where the
+other end of what is taken up was.
 
 | Argument | Meaning |
 | --- | --- |
-| `at` | Where the fold lies: a length, or a fraction of the edge |
+| `at` | Where the hidden fold lies, in the middle of what is taken up: a length, or a fraction of the edge. The pleat takes `depth` of the edge on each side of it |
 | `depth` | From the visible fold to the hidden one. The edge gets shorter by twice as much |
 | `to` | The opposite edge, for folds that run across the panel |
-| `toward` | Where the visible fold points: `"up"`, `"down"`, `"left"`, or `"right"` |
+| `toward` | Where the visible fold points, as the panel is drawn: `"up"`, `"down"`, `"left"`, or `"right"` |
 
 ### piece
 

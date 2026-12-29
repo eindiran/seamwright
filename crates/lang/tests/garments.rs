@@ -704,12 +704,18 @@ require("bottom", f.bottom.length, equals = 20 * cm {})
     );
     assert_eq!(check(&whole), [], "one step folds both ends");
     let all = patterns(&whole);
-    let [(_, fold), (_, onto)] = &all[0].marks[..] else {
+    let [(first, fold), (second, onto)] = &all[0].marks[..] else {
         panic!("one pleat")
     };
+    assert_eq!([first, second], ["fold line", "placement line"]);
     // The upper line is folded and laid onto the lower one.
     assert!(fold.iter().all(|p| (p.y - 115.0).abs() < 1e-6), "{fold:?}");
     assert!(onto.iter().all(|p| (p.y - 85.0).abs() < 1e-6), "{onto:?}");
+    let step = &instructions(&whole)[0].text;
+    assert!(
+        step.contains("lay the fold 30 mm down, seen from the right side"),
+        "{step}"
+    );
     // Folded flat, the allowance runs straight on past a pleat.
     let widest = all[0].cut_line.iter().map(|p| p.x).fold(0.0, f64::max);
     assert!((widest - 205.0).abs() < 1e-6);
@@ -719,6 +725,27 @@ require("bottom", f.bottom.length, equals = 20 * cm {})
         "plain([f.bottom, f.right_r, f.right_l, f.top])",
     );
     assert_eq!(check(&folded), []);
+}
+
+/// The other half of a pair is folded the other way.
+#[test]
+fn a_mirrored_pleat_is_folded_the_other_way() {
+    let pair = design(
+        r#"
+p = panel("p", fabric = canvas,
+    points = {"a": (0 * mm, 0 * mm), "b": (40 * cm, 0 * mm), "c": (40 * cm, 30 * cm), "d": (0 * mm, 30 * cm)},
+    edges = {"bottom": line("a", "b"), "right": line("b", "c"), "top": line("c", "d"), "left": line("d", "a")},
+    pleats = {"one": pleat("top", at = 10 * cm, depth = 15 * mm, toward = "left")})
+a, b = piece("a", p), piece("b", p, mirrored = True)
+plain([a.bottom, a.right, a.top, a.left, b.bottom, b.right, b.top, b.left])
+steps([sew(x) for x in a.pleats + b.pleats])
+"#,
+    );
+    let ways: Vec<bool> = instructions(&pair)
+        .iter()
+        .map(|step| step.text.contains("30 mm to the left"))
+        .collect();
+    assert_eq!(ways, [true, false], "{:?}", instructions(&pair));
 }
 
 /// A seam can start where two edges run on into each other. Nothing shows there, so it is marked.

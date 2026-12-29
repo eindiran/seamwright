@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use kurbo::Point;
 
 use crate::geometry::flat::layouts;
-use crate::geometry::mouth::{Pressed, pressed};
+use crate::geometry::mouth::{Pressed, pleat_move, pressed};
 use crate::geometry::outline::EdgeShape;
 use crate::geometry::path::{edge_name, layer_lengths, lines_between, run_names};
 use crate::geometry::trim::{caught_allowance, strap_on_line, zip_length_mm};
@@ -15,8 +15,8 @@ use crate::work::Work;
 use crate::work::nest::two_tubes;
 use crate::work::stack::stack_layers;
 use crate::{
-    Attached, BoughtKind, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made, Operation, Seam,
-    SeamKind, Step, StripFold, Target, Trim, Units,
+    Attached, BoughtKind, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made, Operation,
+    Panel, Seam, SeamKind, Step, StripFold, Target, Trim, Units,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
@@ -499,11 +499,7 @@ impl Words<'_> {
         let titled = self.seam(name);
         match seam.kind {
             SeamKind::Dart => return self.dart(seam, &titled),
-            SeamKind::Pleat => {
-                return format!(
-                    "fold pleat {titled} along its line, and baste it in the allowance"
-                );
-            }
+            SeamKind::Pleat => return self.pleat(seam, &titled),
             _ => {}
         }
         let is_french = seam.kind == SeamKind::French;
@@ -601,11 +597,38 @@ impl Words<'_> {
         runs(self.design, &layer.runs)
     }
 
-    fn dart(&self, seam: &Seam, titled: &str) -> String {
+    /// The dart or the pleat that a seam closes, with its panel.
+    fn closed_by(&self, seam: &Seam) -> Option<(&Panel, &Dart)> {
         let run = &seam.layers[0].runs[0];
-        let panel = self.design.panel_of(&run.piece);
-        let dart = panel.and_then(|p| Some((p, p.darts.values().find(|d| d.legs[0] == run.edge)?)));
-        let toward = match dart.and_then(|(panel, dart)| pressed(panel, dart)) {
+        let panel = self.design.panel_of(&run.piece)?;
+        let mut darts = panel.darts.values();
+        Some((panel, darts.find(|d| d.legs[0] == run.edge)?))
+    }
+
+    fn pleat(&self, seam: &Seam, titled: &str) -> String {
+        let is_mirrored = self.design.pieces[&seam.layers[0].runs[0].piece].mirrored;
+        let moved = self.closed_by(seam);
+        let moved = moved.and_then(|(panel, dart)| pleat_move(panel, dart));
+        let moved = moved.map_or(String::new(), |by| {
+            let way = match (by.x.abs() > by.y.abs(), by.x > 0.0, by.y > 0.0) {
+                (true, is_right, _) if is_right != is_mirrored => "to the right",
+                (true, ..) => "to the left",
+                (false, _, true) => "up",
+                (false, _, false) => "down",
+            };
+            let far = self.design.units.tell_exact(by.hypot());
+            format!(" {far} {way}, seen from the right side,")
+        });
+        format!(
+            "fold pleat {titled} along its fold line, lay the fold{moved} onto its placement line, and baste it in the allowance"
+        )
+    }
+
+    fn dart(&self, seam: &Seam, titled: &str) -> String {
+        let toward = match self
+            .closed_by(seam)
+            .and_then(|(panel, dart)| pressed(panel, dart))
+        {
             Some(Pressed::Down) => "down",
             Some(Pressed::Left) => "to the left",
             Some(Pressed::Right) => "to the right",
