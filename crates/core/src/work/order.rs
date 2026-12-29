@@ -10,6 +10,7 @@ use crate::geometry::path::{
 };
 use crate::sewability::spread::Outlines;
 use crate::sewability::{rate, rate_straps};
+use crate::work::form::Form;
 use crate::work::nest::{check_outlines, check_pushed, check_seam, meeting};
 use crate::work::stack::fabric_layers;
 use crate::work::{Work, stack};
@@ -58,6 +59,20 @@ pub(crate) fn holding<'a>(design: &Design, seam: &'a Seam) -> BTreeSet<&'a str> 
     runs.map(|r| r.piece.as_str()).collect()
 }
 
+/// The two layers of a seam that run on into each other when the work is opened out. Others lie between them
+/// or on them.
+pub(crate) fn glued(design: &Design, seam: &Seam) -> Option<[usize; 2]> {
+    if seam.kind.is_within_piece() {
+        return (seam.layers.len() == 2).then_some([0, 1]);
+    }
+    let layers = fabric_layers(design, seam);
+    let (first, last) = (layers.first()?.0, layers.last()?.0);
+    let is_flat = !matches!(seam.kind, SeamKind::Lapped | SeamKind::Bound);
+    let backed = right_sides(&layers).filter(|[up, down]| is_flat && *up > first && *down < last);
+    let pair = backed.unwrap_or([first, last]);
+    (pair[0] != pair[1]).then_some(pair)
+}
+
 /// True when every layer of a seam has the same pleat where one of them goes from one edge to the
 /// next.
 fn are_pleated_alike(paths: &[Path], here: &EdgeRun, there: &EdgeRun) -> bool {
@@ -83,7 +98,8 @@ fn are_pleated_alike(paths: &[Path], here: &EdgeRun, there: &EdgeRun) -> bool {
         })
 }
 
-pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
+/// `joins_fit` is false when some seam brings places together that do not belong there.
+pub(crate) fn check(design: &Design, joins_fit: bool) -> Vec<Diagnostic> {
     if design.steps.is_empty() {
         let message = "the design has no steps, so the order of work is not checked";
         return vec![
@@ -92,6 +108,7 @@ pub(crate) fn check(design: &Design) -> Vec<Diagnostic> {
         ];
     }
     let mut work = Work::new(design);
+    work.joins_fit = joins_fit;
     let outlines = Outlines::new(design);
     let mut found = rate_straps(&work, &outlines);
     for (i, step) in design.steps.iter().enumerate() {
@@ -610,6 +627,7 @@ impl<'a> Work<'a> {
         let (work, seams) = self.whole_form(piece);
         let mut found = Vec::new();
         let inside: Vec<&str> = seams.intersection(&self.inside_out).copied().collect();
+        found.extend(self.around_a_hole(piece, &seams));
         if inside.is_empty() {
             // Its right sides are outside already, and go back inside.
             let back: Vec<&str> = seams.intersection(&self.right_out).copied().collect();
@@ -649,6 +667,42 @@ impl<'a> Work<'a> {
             }
         }
         found
+    }
+
+    /// Work that is sewn shut around a hole, such as a ring, or a lined vest with its sides. Pulled through a gap, the
+    /// way around the hole and the way around the tube change places.
+    fn around_a_hole(&self, piece: &'a str, seams: &BTreeSet<&'a str>) -> Option<Diagnostic> {
+        // What was turned before is no longer flat, and can be sewn to a ring through a gap.
+        if !self.joins_fit || seams.iter().any(|s| self.right_out.contains(s)) {
+            return None;
+        }
+        let is_open = |seam: &str| !self.closed.contains(seam);
+        let has_loop = |seams: &BTreeSet<&'a str>| {
+            let form = Form::new(self.design, piece, seams.iter().copied(), is_open);
+            form.loops > 1
+        };
+        if !has_loop(seams) {
+            return None;
+        }
+        let steps = self.design.steps.iter();
+        let sewn = steps.filter_map(|step| match &step.operation {
+            Operation::Sew { seam } => Some((seams.get(seam.as_str()).copied()?, &step.note)),
+            _ => None,
+        });
+        let mut before = BTreeSet::new();
+        let (last, note) = sewn.into_iter().find(|(seam, _)| {
+            before.insert(*seam);
+            has_loop(&before)
+        })?;
+        if note.is_some() {
+            return None;
+        }
+        let message = format!(
+            "the work goes around a hole and is sewn shut on all its sides since seam \"{last}\", so it cannot be turned right side out through a gap"
+        );
+        Some(Diagnostic::warning(Code::NoWayToTurn, message).with_help(format!(
+            "turn it before seam \"{last}\", and sew that one last. When that seam is reached through the gap, say how in the note of its sew()"
+        )))
     }
 
     fn stack(&mut self, pieces: &'a [String], has_note: bool) -> Vec<Diagnostic> {

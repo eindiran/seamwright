@@ -75,7 +75,15 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
                 .with_help("draw a panel, and cut a piece from it: piece(\"front\", panel)"),
         );
     } else {
-        found.extend(order::check(design));
+        // Pieces that are joined at the wrong places make a surface that says nothing about the right one.
+        let is_misjoined = |d: &Diagnostic| {
+            matches!(
+                d.code,
+                Code::LooseJoint | Code::CornersApart | Code::SeamLength
+            )
+        };
+        let joins_fit = !found.iter().any(is_misjoined);
+        found.extend(order::check(design, joins_fit));
     }
     found.extend(design.requirements.iter().filter_map(|r| unmet(design, r)));
     found
