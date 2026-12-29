@@ -53,9 +53,9 @@ pub fn cut_list(design: &Design) -> Vec<String> {
                 ),
             };
             let strap = cut.pieces.first().and_then(|piece| design.trims.get(piece));
-            let strap = strap.map_or(String::new(), |trim| {
-                format!(". {}", make_strap(units, trim))
-            });
+            let strap = strap.map(|trim| make_strap(units, trim));
+            let strap = strap.filter(|how| !how.is_empty());
+            let strap = strap.map_or(String::new(), |how| format!(". {how}"));
             let instead = pattern.instead.iter().map(|how| format!(", {how}"));
             let instead: String = instead.chain(measured(pattern, cut)).collect();
             out.push(format!(
@@ -236,6 +236,7 @@ fn make_strap(units: Units, trim: &Trim) -> String {
     };
     let has_closed = closed.contains(&true);
     match fold {
+        StripFold::None => String::new(),
         StripFold::InFour => {
             let ends = if has_closed {
                 "Turn each closed end in, press"

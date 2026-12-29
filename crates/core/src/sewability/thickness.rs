@@ -10,7 +10,7 @@ use crate::geometry::path::Path;
 use crate::geometry::trim::{corners, spans};
 use crate::sewability::machine::{LIFT, THICKNESS};
 use crate::sewability::{Ease, Found, Handling};
-use crate::{Construction, EdgeName, Finish, Made, Material, Seam, StripFold, TrimEnd};
+use crate::{Construction, EdgeName, Finish, Made, Material, Seam, TrimEnd};
 
 /// Layers that lie on each other.
 #[derive(Debug, Clone, Copy, Default)]
@@ -320,11 +320,7 @@ impl<'a> Handling<'a, '_> {
     /// A strap with its folds. A bought one is not counted, because its thickness is not known.
     pub(super) fn strap_thickness(&self, name: &str) -> Option<Stack> {
         let layers = match self.design.trims.get(name)?.made {
-            Made::Fabric {
-                fold: StripFold::InFour,
-                ..
-            } => 4.0,
-            Made::Fabric { .. } => 2.0,
+            Made::Fabric { fold, .. } => f64::from(fold.layers()),
             Made::Bought { .. } => return Some(Stack::default()),
         };
         Some(self.thickness_of(name)? * layers)

@@ -299,7 +299,7 @@ A strap, belt, or tie, with its finished size. The strip to cut follows from it,
 | --- | --- |
 | `fabric` or `bought` | A material, or the name of a bought tape: `bought = "cotton webbing"` |
 | `length` | Without what a seam catches, which is added |
-| `fold` | `"in_four"`: four layers, stitched along both sides. `"tube"`: two layers, sewn and turned. |
+| `fold` | `"in_four"`: four layers, stitched along both sides. `"tube"`: two layers, sewn and turned. `"none"`: one layer as it is cut, for leather, where it is the default, and felt |
 | `ends` | Of a strap of fabric: `"open"` for an end that disappears in a seam, or `"closed"` for one that shows or is sewn on. A pair for the start and the end |
 | `allowance` | Of a tube |
 

@@ -397,6 +397,16 @@ expect(abs(-3 * cm) == 3 * cm and abs(-2) == 2 and abs(-0.5) == 0.5)
                 "give the ease to them",
                 None,
             ),
+            (
+                "strap(\"s\", fabric = material(\"w\", construction = \"woven\"), width = 1 * cm, length = 9 * cm, fold = \"none\")",
+                "do not hold as they are cut",
+                None,
+            ),
+            (
+                "strap(\"s\", fabric = felt, width = 1 * cm, length = 9 * cm, fold = \"none\", ends = \"closed\")",
+                "no ends to close",
+                None,
+            ),
         ] {
             let found = error(&format!("{start}x = {line}\n"));
             assert!(found.message.contains(says), "{line}: {}", found.message);
