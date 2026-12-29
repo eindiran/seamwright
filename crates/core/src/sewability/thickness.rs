@@ -148,7 +148,7 @@ impl<'a> Handling<'a, '_> {
         layers
     }
 
-    fn area(&self, piece: &str) -> f64 {
+    pub(super) fn area(&self, piece: &str) -> f64 {
         let panel = self.design.panel_of(piece);
         panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
     }
