@@ -325,6 +325,13 @@ impl<'a> Handling<'a, '_> {
                 found.extend(thickness(stack, &what, thinner));
             }
         }
+        if let Some((count, meeting)) = self.meeting(name, &joined)
+            && stack.is_none_or(|s| s.load_mm < meeting.load_mm)
+        {
+            let what = format!("the point where {count} corners meet at {what}");
+            let thinner = "stop each seam a centimeter before the point and cover the hole, or trim the allowances there, or take fewer pieces";
+            found.extend(thickness(Some(meeting), &what, thinner));
+        }
         found.extend(self.beside_stuffing(name));
         found.extend(fullness::rate(self.design, seam, &paths));
         found

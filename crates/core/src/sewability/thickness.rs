@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kurbo::Point;
 
-use crate::geometry::joined::{Groups, ends_of, joined_by, joints};
+use crate::geometry::joined::{Groups, ends_of, joined_by, joints, piece_of, stretches};
 use crate::geometry::outline::{EdgeShape, distance_to, sewing_line, signed_area};
 use crate::geometry::path::Path;
 use crate::geometry::trim::{corners, spans};
@@ -210,6 +210,52 @@ impl<'a> Handling<'a, '_> {
             most = most.max(total);
         }
         Some(most)
+    }
+
+    /// The place on a seam where so many pieces meet in one point that their allowances pile up, with how many
+    /// they are. It is told for the last seam that comes to the point.
+    pub(super) fn meeting(&self, name: &str, joined: &Groups) -> Option<(usize, Stack)> {
+        /// Two seams that cross bring four pieces together.
+        const MANY: usize = 5;
+        let seam = &self.design.seams[name];
+        let ends = |name: &str| {
+            let seam = &self.design.seams[name];
+            let of = stretches(self.design, name, seam).into_iter();
+            let ends = of.flat_map(|stretch| stretch.ends);
+            let names = ends.map(|places| {
+                let names = places.iter().map(|place| place.name(self.design));
+                names.collect::<BTreeSet<String>>()
+            });
+            names.collect::<Vec<_>>()
+        };
+        let points = ends(name).into_iter().map(|names| {
+            let all = names.iter().flat_map(|name| joined.with(name));
+            all.map(str::to_owned).collect::<BTreeSet<String>>()
+        });
+        let is_last = |point: &BTreeSet<String>| {
+            let sewn = &self.work.sewn;
+            let later = self.design.seams.iter().filter(|(other, seam)| {
+                *other != name && !seam.kind.is_within_piece() && !sewn.contains(other.as_str())
+            });
+            let mut later = later.flat_map(|(other, _)| ends(other));
+            !later.any(|names| !names.is_disjoint(point))
+        };
+        // Pressed open, each piece adds one allowance on its way around the point.
+        let times = if seam.kind.is_enclosed() {
+            ENCLOSED / CROSSED
+        } else {
+            1.0
+        };
+        let stack = |point: BTreeSet<String>| {
+            let layers = point.iter().map(|place| {
+                let piece = piece_of(self.design, place)?;
+                self.thickness_of(piece)
+            });
+            Some((point.len(), layers.sum::<Option<Stack>>()? * times))
+        };
+        let many = points.filter(|point| point.len() >= MANY && is_last(point));
+        many.filter_map(stack)
+            .max_by(|a, b| a.1.load_mm.total_cmp(&b.1.load_mm))
     }
 
     /// The layers at an end of a seam that starts or stops at a zip: the allowances of the seams that
