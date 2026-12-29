@@ -1,5 +1,6 @@
 //! The work after some of its steps: what is joined, turned, and still open.
 
+pub(crate) mod form;
 pub(crate) mod nest;
 pub(crate) mod order;
 pub(crate) mod stack;
@@ -58,6 +59,8 @@ pub(crate) struct Work<'a> {
     pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
     pub threaded: BTreeSet<(&'a str, &'a str)>,
+    /// That every seam brings together what belongs together.
+    pub joins_fit: bool,
 }
 
 impl<'a> Work<'a> {
@@ -88,6 +91,7 @@ impl<'a> Work<'a> {
             zipped: BTreeSet::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
+            joins_fit: true,
         }
     }
 

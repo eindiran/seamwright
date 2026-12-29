@@ -363,6 +363,7 @@ which is added to the instructions.
 - Straps are made before the first step
 - Sew what is flat first: hems, pockets, and topstitching before the seams that close a tube around them
 - A seam comes after those that it crosses. A limb is turned before a seam catches it
+- Work that goes around a hole, such as a ring or a lined vest, is turned before its last seam closes the way around
 - The work ends right side out, and as one thing or as a pair, such as two mitts
 - Padding that is not `"nonwoven"`, such as fleece, is the last layer of a seam that is turned
 
