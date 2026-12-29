@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -11,8 +11,8 @@ repository = "https://github.com/eindiran/seamwright"
 
 [workspace.dependencies]
 # The crates of one release belong together, so these are the version above.
-seamwright-core = { path = "crates/core", version = "=0.1.1" }
-seamwright-lang = { path = "crates/lang", version = "=0.1.1" }
+seamwright-core = { path = "crates/core", version = "=0.1.2" }
+seamwright-lang = { path = "crates/lang", version = "=0.1.2" }
 # Bezier length and flattening.
 kurbo = "0.13.2"
 # Reads the PDF back in tests, independently of the crate that writes it.
