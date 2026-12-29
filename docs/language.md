@@ -171,7 +171,7 @@ other end of what is taken up was.
 | --- | --- |
 | `at` | Where the hidden fold lies, in the middle of what is taken up: a length, or a fraction of the edge. The pleat takes `depth` of the edge on each side of it. It can reach to an end of the edge, which hides a seam behind it, and it can touch the next pleat |
 | `depth` | From the visible fold to the hidden one. The edge gets shorter by twice as much |
-| `to` | The opposite edge, for folds that run across the panel |
+| `to` | The opposite edge, for folds that are held at both ends, such as those of a face mask. In a skirt they hang free: leave it out |
 | `toward` | Where the visible fold points, as the panel is drawn: `"up"`, `"down"`, `"left"`, or `"right"` |
 
 ### piece

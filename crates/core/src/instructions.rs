@@ -70,6 +70,7 @@ pub fn cut_list(design: &Design) -> Vec<String> {
     out.extend(one_way(design, &patterns));
     out.extend(stretchy(design));
     out.extend(bindings(design));
+    let mut bought: Vec<(String, Vec<&str>)> = Vec::new();
     for (name, trim) in &design.trims {
         let Made::Bought { what, .. } = &trim.made else {
             continue;
@@ -83,12 +84,20 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         let lapped = lap.map_or(String::new(), |lap| {
             format!(", {} of it to lap its ends", units.tell_exact(lap))
         });
-        out.push(format!(
-            "{name}: {} of {what}, {} wide{lapped}",
+        let how = format!(
+            "{} of {what}, {} wide{lapped}",
             units.tell(long),
             units.tell_exact(trim.width_mm)
-        ));
+        );
+        match bought.iter_mut().find(|(known, _)| *known == how) {
+            Some((_, names)) => names.push(name),
+            None => bought.push((how, vec![name])),
+        }
     }
+    out.extend(bought.into_iter().map(|(how, names)| match names.len() {
+        1 => format!("{}: {how}", names[0]),
+        count => format!("{}: {count} x {how}", names.join(" + ")),
+    }));
     for name in design.zippers.keys() {
         let long = zip_length_mm(design, name);
         out.push(format!("{name}: a zip, {} long", units.tell(long)));
@@ -292,8 +301,11 @@ pub fn instructions(design: &Design) -> Vec<Instruction> {
     let mut at = 0;
     while let Some(step) = design.steps.get(at) {
         let row = row_from(design, at);
-        let count = row.len().max(1);
-        let text = if row.is_empty() {
+        let pleats = words.pleats_from(at);
+        let count = row.len().max(pleats.len()).max(1);
+        let text = if !pleats.is_empty() {
+            sentence(&words.pleats(&pleats))
+        } else if row.is_empty() {
             let parts = [Some(words.step(&work, at)), step.note.clone()];
             let parts = parts.into_iter().flatten().filter(|t| !t.is_empty());
             parts.map(|t| sentence(&t)).collect::<Vec<_>>().join(" ")
@@ -315,10 +327,12 @@ pub fn instructions(design: &Design) -> Vec<Instruction> {
 /// A seam of a row: its name, and the edge of one piece that is sewn to an edge of the next one.
 type Link<'a> = (&'a str, [&'a EdgeRun; 2]);
 
+/// Fewer steps than this are told one by one.
+const LEAST_ALIKE: usize = 3;
+
 /// The seams from a step on that sew pieces to each other in a row, all in the same way. Empty when there are too
 /// few to be told together.
 fn row_from(design: &Design, start: usize) -> Vec<Link<'_>> {
-    const LEAST: usize = 3;
     let link = |step: &Step| -> Option<Link> {
         let Operation::Sew { seam } = &step.operation else {
             return None;
@@ -358,7 +372,11 @@ fn row_from(design: &Design, start: usize) -> Vec<Link<'_>> {
         }
         row.push(next);
     }
-    if row.len() < LEAST { Vec::new() } else { row }
+    if row.len() < LEAST_ALIKE {
+        Vec::new()
+    } else {
+        row
+    }
 }
 
 fn sentence(text: &str) -> String {
@@ -387,7 +405,7 @@ struct Words<'a> {
     letters: BTreeMap<String, String>,
 }
 
-impl Words<'_> {
+impl<'a> Words<'a> {
     fn seam(&self, name: &str) -> String {
         format!("{} ({name})", self.letters[name])
     }
@@ -609,6 +627,12 @@ impl Words<'_> {
                 "trim the allowance to half, turn {second} sides together, press, and sew it again, {half} from the fold"
             ));
         }
+        if seam.kind == SeamKind::FlatFelled {
+            let [low, high] = [0, 1].map(|i| self.runs(&seam.layers[i]));
+            said.push(format!(
+                "trim the allowance of {low} to a little less than half, fold the one of {high} around it, press both flat to the side of {low}, and stitch along the fold"
+            ));
+        }
         said.extend(fullness::told(self.design, seam, |layer| self.runs(layer)));
         if !seam.caught.is_empty() {
             let ends = seam.caught.iter();
@@ -677,9 +701,51 @@ impl Words<'_> {
         Some((panel, darts.find(|d| d.legs[0] == run.edge)?))
     }
 
+    /// The pleats from a step on that are folded alike on one piece. Empty when they are too few to be told together.
+    fn pleats_from(&self, start: usize) -> Vec<&'a str> {
+        let mut out: Vec<(&str, String)> = Vec::new();
+        for step in &self.design.steps[start..] {
+            let Operation::Sew { seam: name } = &step.operation else {
+                break;
+            };
+            let seam = &self.design.seams[name];
+            if seam.kind != SeamKind::Pleat || step.note.is_some() {
+                break;
+            }
+            let how = self.folded(seam) + &seam.layers[0].runs[0].piece;
+            if out.first().is_some_and(|(_, first)| *first != how) {
+                break;
+            }
+            out.push((name, how));
+        }
+        if out.len() < LEAST_ALIKE {
+            return Vec::new();
+        }
+        out.into_iter().map(|(name, _)| name).collect()
+    }
+
+    fn pleats(&self, names: &[&str]) -> String {
+        let (first, last) = (names[0], names[names.len() - 1]);
+        let how = self.folded(&self.design.seams[first]);
+        format!(
+            "fold pleats {} to {} ({first} to {last}), each along its fold line, lay the fold{how}",
+            self.letters[first], self.letters[last],
+        )
+    }
+
     fn pleat(&self, seam: &Seam, titled: &str) -> String {
+        let how = self.folded(seam);
+        format!("fold pleat {titled} along its fold line, lay the fold{how}")
+    }
+
+    /// Where the fold of a pleat is laid, and how it is held.
+    fn folded(&self, seam: &Seam) -> String {
         let is_mirrored = self.design.pieces[&seam.layers[0].runs[0].piece].mirrored;
         let moved = self.closed_by(seam);
+        let is_across = moved.is_some_and(|(_, dart)| {
+            let pleat = dart.pleat.as_ref();
+            pleat.is_some_and(|p| p.partner.is_some())
+        });
         let moved = moved.and_then(|(panel, dart)| pleat_move(panel, dart));
         let moved = moved.map_or(String::new(), |by| {
             let way = match (by.x.abs() > by.y.abs(), by.x > 0.0, by.y > 0.0) {
@@ -691,9 +757,8 @@ impl Words<'_> {
             let far = self.design.units.tell_exact(by.hypot());
             format!(" {far} {way}, seen from the right side,")
         });
-        format!(
-            "fold pleat {titled} along its fold line, lay the fold{moved} onto its placement line, and baste it in the allowance"
-        )
+        let ends = if is_across { " at both ends" } else { "" };
+        format!("{moved} onto its placement line, and baste it in the allowance{ends}")
     }
 
     fn dart(&self, seam: &Seam, titled: &str) -> String {

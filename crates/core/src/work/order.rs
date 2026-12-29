@@ -527,11 +527,20 @@ impl<'a> Work<'a> {
                     .darts
                     .values()
                     .any(|d| d.legs[0] == run.edge && d.pleat.is_some());
+                let known = pleat_name(self.design, name);
+                let kind = if is_pleat { "pleat" } else { "dart" };
+                let (what, free) = if known == name {
+                    (kind.to_owned(), "")
+                } else {
+                    let free =
+                        ". Where its folds hang free at this edge, as in a skirt, leave out to";
+                    (format!("the other end of {kind}"), free)
+                };
                 let message = format!(
-                    "{} \"{name}\" is still open when the edge that it runs into is worked",
-                    if is_pleat { "pleat" } else { "dart" }
+                    "{what} \"{known}\" is still open when the edge that it runs into is worked"
                 );
-                found.push(out_of_order(message).with_help(format!("sew \"{name}\" first")));
+                let help = format!("sew \"{known}\" first{free}");
+                found.push(out_of_order(message).with_help(help));
             }
         }
         found

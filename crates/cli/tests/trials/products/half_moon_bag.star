@@ -1,6 +1,7 @@
 # A half-moon hip bag: a zip in the gusset, a lining of ripstop, and two loops for a belt.
 # expect: ok
 # expect: says "An end of closure lies in this layer, 16 mm wide"
+# expect: says "loop_0 + loop_1: 2 x 60 mm of 38 mm webbing"
 # expect: says "Turn the work right side out through closure."
 # expect: says "the bottom edge at 37 and 53 mm from the left to match D"
 design("half-moon hip bag")
