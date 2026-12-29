@@ -2,7 +2,7 @@
 # the head to the front hem. The solver finds how round the corners of the sides have to be for the length of the strip.
 # expect: ok
 # expect: says "9 of 9 requirements met"
-# expect: says "Sew A (shell_right): shell_strip (back_r, back_corner_r, top_r, front_corner_r, front_r) to shell_right (all but hem), right sides together, 10 mm allowance."
+# expect: says "Sew A (shell_right): shell_strip (back_r, back_corner_r, top_r, front_corner_r, front_r) to shell_right (all but hem), right sides together, 10 mm allowance. Clip the allowance of shell_strip every centimeter around the curves of shell_right."
 # expect: says "Sew B (shell_left): shell_strip (front_l, front_corner_l, top_l, back_corner_l, back_l) to shell_left (all but hem)"
 
 design("mixer cover")

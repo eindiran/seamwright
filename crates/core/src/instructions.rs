@@ -9,6 +9,7 @@ use crate::geometry::outline::{EdgeShape, rounded};
 use crate::geometry::path::{layer_lengths, lines_between, run_names};
 use crate::geometry::trim::{caught_allowance, strap_on_line, zip_length_mm};
 use crate::pattern::{few, patches, patterns, seam_letters};
+use crate::sewability::clip::clips;
 use crate::work::Work;
 use crate::work::nest::two_tubes;
 use crate::work::stack::stack_layers;
@@ -380,6 +381,7 @@ impl Words<'_> {
         if seam.opening.is_some() {
             said.push("leave it open between the notches".into());
         }
+        said.extend(clips(self.design, seam));
         let said: Vec<String> = said.iter().map(|s| sentence(s)).collect();
         said.join(" ")
     }

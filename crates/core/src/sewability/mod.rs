@@ -4,6 +4,7 @@
 //! Each step is looked at in the state that the work has before it. The limits of what fits come from
 //! the machine. The limits of what is difficult are rules of thumb, named where they are used.
 
+pub(crate) mod clip;
 mod gap;
 mod hem;
 mod machine;

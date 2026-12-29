@@ -6,7 +6,7 @@
 mod common;
 
 use common::{evaluate, example};
-use seamwright_core::{Code, Design, Diagnostic, Severity, check};
+use seamwright_core::{Code, Design, Diagnostic, Severity, check, instructions};
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 enum Ease {
@@ -1207,4 +1207,54 @@ steps([attach(tie.start, to = p, at = "m")])
     );
     assert_ne!(open.0, Ease::Impossible);
     assert!(shut.0 > open.0, "{open:?} {shut:?}");
+}
+
+/// A strip that is sewn around three sides of a square, whose upper corners are cut off by `corner`, a function
+/// of the two points.
+fn strip_around(stretch: &str, radius: &str, corner: &str) -> Vec<String> {
+    let source = format!(
+        r#"
+load("@blocks/shapes.star", "rectangle")
+cloth = material("cloth", construction = "knit", usable_width = 140 * cm, stretch = {stretch})
+wide, r = 20 * cm, {radius}
+corner = {corner}
+points = {{"a": (0 * cm, 0 * cm), "b": (wide, 0 * cm), "c": (wide, wide - r), "d": (wide - r, wide), "e": (r, wide), "f": (0 * cm, wide - r)}}
+edges = {{"low": line("a", "b"), "right": line("b", "c"), "corner_r": corner("c", "d"), "top": line("d", "e"), "corner_l": corner("e", "f"), "left": line("f", "a")}}
+if r == 0 * cm:
+    points = {{"a": points["a"], "b": points["b"], "c": points["c"], "e": points["e"]}}
+    edges = {{"low": line("a", "b"), "right": line("b", "c"), "top": line("c", "e"), "left": line("e", "a")}}
+side = piece("side", panel("side", fabric = cloth, points = points, edges = edges))
+around = [side.edge(e) for e in ["left", "corner_l", "top", "corner_r", "right"] if e in edges]
+strip = piece("strip", rectangle("strip", cloth, 8 * cm, total_length(around)))
+seam("around", strip.right, around, allowance = 1 * cm)
+finish([side.low, strip.bottom, strip.top, strip.left], "raw", allowance = 5 * mm)
+steps([sew("around")])
+"#
+    );
+    let steps = instructions(&design(&source));
+    let hints = steps.iter().filter_map(|step| step.split_once(" Clip "));
+    hints.map(|(_, hint)| hint.to_owned()).collect()
+}
+
+#[test]
+fn an_allowance_is_clipped_where_the_other_piece_turns() {
+    let bulging = "lambda a, b: arc(a, b, radius = r)";
+    let hollow = "lambda a, b: arc(a, b, radius = -r)";
+    let clipped = |stretch, radius, corner| strip_around(stretch, radius, corner).join("|");
+    let (firm, stretchy) = ("0 * pct", "40 * pct");
+    assert_eq!(
+        clipped(firm, "3 * cm", bulging),
+        "the allowance of strip every centimeter around the curves of side."
+    );
+    assert_eq!(clipped(firm, "9 * cm", bulging), "", "a wide curve");
+    assert_eq!(clipped(stretchy, "3 * cm", bulging), "", "it stretches");
+    assert_eq!(
+        clipped(firm, "0 * cm", bulging),
+        "the allowance of strip at the corners of side."
+    );
+    let inward = clipped(firm, "3 * cm", hollow);
+    assert!(
+        inward.contains("the allowance of side every centimeter where it curves inward."),
+        "{inward}"
+    );
 }
