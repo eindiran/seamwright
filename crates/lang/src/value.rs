@@ -23,6 +23,7 @@ use starlark::{starlark_module, starlark_simple_value};
 use crate::args::edit;
 use crate::bends::Bend;
 use crate::number::{Dimension, Number};
+use crate::outline::Stretch;
 use crate::places::{FromEdge, Spot};
 use crate::scope::draft;
 
@@ -110,7 +111,7 @@ impl EdgeRef {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PathShape {
     Known(Curve),
     /// Part of a circle, which needs the ends' positions. A positive radius bulges out of a
@@ -210,6 +211,8 @@ pub(crate) enum Item {
         to: String,
         shape: PathShape,
     },
+    /// An edge of an outline that is drawn as a path.
+    Stretch(Stretch),
     /// A dart of a panel that is being made.
     Dart {
         edge: String,
@@ -378,6 +381,7 @@ impl fmt::Display for ItemValue {
                 place.distance_mm,
                 Self::new(Item::Edge(place.spot.edge.clone()))
             ),
+            Item::Stretch(stretch) => write!(f, "go(\"{}\")", stretch.name),
             Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
             Item::Pleat { edge, .. } => write!(f, "a pleat on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),

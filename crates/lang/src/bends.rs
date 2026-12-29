@@ -46,6 +46,14 @@ pub(crate) struct Said<'v> {
     pub length: Option<Value<'v>>,
 }
 
+impl Said<'_> {
+    pub fn is_anything(&self) -> bool {
+        [self.leave, self.arrive, self.full, self.length]
+            .iter()
+            .any(Option::is_some)
+    }
+}
+
 fn way(value: Option<Value<'_>>, what: &str) -> anyhow::Result<Way> {
     let Some(value) = value else {
         return Ok(Way::Smooth);

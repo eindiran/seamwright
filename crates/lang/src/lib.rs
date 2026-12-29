@@ -13,6 +13,7 @@ mod load;
 mod loose;
 mod math;
 mod number;
+mod outline;
 mod panels;
 mod places;
 mod scope;
@@ -65,6 +66,7 @@ fn globals() -> Globals {
     GlobalsBuilder::extended_by(&extensions)
         .with(math::functions)
         .with(panels::functions)
+        .with(outline::functions)
         .with(places::functions)
         .with(seams::functions)
         .with(trims::functions)

@@ -99,6 +99,8 @@ batting = material("batting", construction = "nonwoven", usable_width = 150 * cm
 A flat shape. Draw it on the **sewing line**, without seam allowance, as seen from the right side of the fabric. y
 runs along the lengthwise grain.
 
+This is the long form, for a shape that is known by its points. [`outline()`](#outline) draws most shapes with less.
+
 | Argument | Meaning |
 | --- | --- |
 | `points` | Name to place `(x, y)` |
@@ -127,6 +129,49 @@ flap_shape = panel(
     fold = "center",
 )
 ```
+
+### outline
+
+`outline(name, path, *, fabric = None, start = (0, 0), marks = {}, darts = {}, pleats = {}, fold = None)`
+
+A panel whose edges are drawn one after the other, counterclockwise. It saves naming and placing the points, and takes the
+other arguments of `panel()`.
+
+```py
+canvas = material("canvas", construction = "woven")
+apron = outline(
+    "apron",
+    [
+        go("hem", right = 36 * cm, round = 6 * cm),
+        go("side", up = 58 * cm),
+        go("armhole", to = (14 * cm, 86 * cm), leave = "square", arrive = "up"),
+        go("top", x = 0 * cm),
+        go("center"),
+    ],
+    fold = "center",
+)
+```
+
+### go
+
+`go(name, ...)`
+
+An edge of an outline, from where the last one ended. It is straight unless something below makes it a curve. The last edge
+needs no end, and leads back to the start.
+
+| Argument | Meaning |
+| --- | --- |
+| `right`, `left`, `up`, `down` | How far it goes |
+| `x`, `y`, `to` | Where it ends: at this x, at this y, or at the place `(x, y)` |
+| `angle` | Its direction, from the right, with `by` for how far, or with an `x` or `y` to reach |
+| `leave`, `arrive`, `full`, `length` | Make it a `bend()` |
+| `bulge` | Makes it an `arc()` |
+| `round` | The radius of the corner at its end. The round edge between `hem` and `side` is `hem_side` |
+| `cut` | Cuts a square out of the corner at its end, for a box: a length, or one along each edge. The new edges are `hem_side_1` and `hem_side_2` |
+| `notch` | `(place, width, depth)` of a notch with its middle at a place on the edge, or a list of them. A negative depth is a tab. The edge `hem` becomes `hem_1`, `hem_in_1`, `hem_end_1`, `hem_out_1`, and `hem_2` |
+
+The point between `hem` and `side` is `hem_side`, for `corner()` and `distance()`. Only corners of straight edges can be
+round or cut.
 
 ### line
 
