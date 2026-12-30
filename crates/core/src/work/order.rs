@@ -11,7 +11,7 @@ use crate::geometry::path::{
 use crate::sewability::spread::Outlines;
 use crate::sewability::{rate, rate_straps};
 use crate::work::form::Form;
-use crate::work::nest::{check_outlines, check_pushed, check_seam, meeting};
+use crate::work::nest::{check_outlines, check_pushed, check_seam, meeting, two_parts};
 use crate::work::stack::fabric_layers;
 use crate::work::{Work, stack};
 use crate::{
@@ -152,10 +152,15 @@ impl<'a> Work<'a> {
             Operation::Insert { piece, into } => {
                 let found = check_pushed(self, piece, into);
                 let met = meeting(self, piece, into);
-                // A lining stays with its right side in, where it is seen.
+                // A lining stays with its right side in, where it is seen. A shell that it is sewn to does not.
                 let inner = self.joined_to(piece);
+                let [_, outer] = two_parts(self, piece, into);
                 let seams: Vec<&str> = self.inside_out.iter().copied().collect();
-                let of_inner = |s: &&str| self.pieces_of(s).iter().any(|p| inner.contains(p));
+                let of_inner = |s: &&str| {
+                    let pieces = self.pieces_of(s);
+                    pieces.iter().any(|p| inner.contains(p))
+                        && !pieces.iter().any(|p| outer.contains(p))
+                };
                 for seam in seams.into_iter().filter(of_inner).collect::<Vec<_>>() {
                     self.inside_out.remove(seam);
                 }

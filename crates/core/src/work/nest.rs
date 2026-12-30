@@ -125,7 +125,7 @@ pub(crate) fn meeting(work: &Work, piece: &str, into: &str) -> Option<Meeting> {
 
 /// The pieces that belong to each of two, in work that is parted where the least length of seams holds
 /// it together. Between a bag and its lining, that is the rim.
-fn two_parts<'a>(work: &Work<'a>, piece: &'a str, into: &'a str) -> [Vec<&'a str>; 2] {
+pub(super) fn two_parts<'a>(work: &Work<'a>, piece: &'a str, into: &'a str) -> [Vec<&'a str>; 2] {
     let parts = [piece, into].map(|p| work.joined_to(p));
     // The one that the design names comes first, and patches and straps go along without a word.
     let own = |first: &'a str, all: Vec<&'a str>| -> Vec<&'a str> {
