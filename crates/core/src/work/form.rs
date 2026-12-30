@@ -20,7 +20,21 @@ pub(crate) struct Side<'a> {
     pub from: f64,
     pub to: f64,
     /// Names for the two places.
-    ends: [String; 2],
+    pub(super) ends: [String; 2],
+}
+
+impl<'a> Side<'a> {
+    /// The part of a layer between two of its fractions, which lie on one edge.
+    pub(super) fn new(design: &Design, path: &Path<'a>, start: f64, end: f64) -> Option<Self> {
+        let leg: &Leg<'a> = path.leg_at(f64::midpoint(start, end))?;
+        Some(Self {
+            piece: &leg.run.piece,
+            edge: &leg.run.edge,
+            from: leg.on_edge(start),
+            to: leg.on_edge(end),
+            ends: [start, end].map(|at| Place::new(leg, at).name(design)),
+        })
+    }
 }
 
 /// A stretch of a seam in which two layers follow a single edge each.
@@ -31,11 +45,11 @@ pub(crate) struct Glue<'a> {
     /// Of the wider layer.
     pub allowance_mm: f64,
     /// Whether it closes a dart or a pleat.
-    is_dart: bool,
+    pub(super) is_dart: bool,
 }
 
 /// What is sewn along a seam, apart from its opening while that is open.
-fn glues<'a>(design: &'a Design, seam: &'a Seam, is_open: bool) -> Vec<Glue<'a>> {
+pub(super) fn glues<'a>(design: &'a Design, seam: &'a Seam, is_open: bool) -> Vec<Glue<'a>> {
     let all = paths(design, seam);
     let Some([low, high]) = glued(design, seam) else {
         return Vec::new();
@@ -55,16 +69,7 @@ fn glues<'a>(design: &'a Design, seam: &'a Seam, is_open: bool) -> Vec<Glue<'a>>
         if is_open || pair.iter().any(|p| p.is_zip(middle)) {
             return None;
         }
-        let side = |path: &Path<'a>| -> Option<Side<'a>> {
-            let leg: &Leg<'a> = path.leg_at(middle)?;
-            Some(Side {
-                piece: &leg.run.piece,
-                edge: &leg.run.edge,
-                from: leg.on_edge(start),
-                to: leg.on_edge(end),
-                ends: [start, end].map(|at| Place::new(leg, at).name(design)),
-            })
-        };
+        let side = |path: &Path<'a>| Side::new(design, path, start, end);
         Some(Glue {
             sides: [side(pair[0])?, side(pair[1])?],
             length_mm: (end - start) * length,
@@ -95,10 +100,10 @@ pub(crate) struct Form<'a> {
 
 /// Numbers for names, the same one for those that belong together.
 #[derive(Default)]
-struct Classes(BTreeMap<String, String>);
+pub(super) struct Classes(BTreeMap<String, String>);
 
 impl Classes {
-    fn root(&self, name: &str) -> String {
+    pub(super) fn root(&self, name: &str) -> String {
         let mut at = name;
         while let Some(next) = self.0.get(at).filter(|next| *next != at) {
             at = next;
@@ -130,19 +135,7 @@ impl<'a> Form<'a> {
         let all: Vec<Glue> = named
             .flat_map(|(name, seam)| glues(design, seam, is_open(name)))
             .collect();
-        let mut pieces = BTreeSet::from([piece]);
-        loop {
-            let count = pieces.len();
-            for glue in &all {
-                let two = glue.sides.each_ref().map(|s| s.piece);
-                if two.iter().any(|p| pieces.contains(p)) {
-                    pieces.extend(two);
-                }
-            }
-            if pieces.len() == count {
-                break;
-            }
-        }
+        let pieces = joined(piece, &all);
         let glues: Vec<Glue> = all
             .into_iter()
             .filter(|g| pieces.contains(g.sides[0].piece))
@@ -159,8 +152,25 @@ impl<'a> Form<'a> {
     }
 }
 
+/// A piece with all that is glued to it.
+pub(super) fn joined<'a>(piece: &'a str, glues: &[Glue<'a>]) -> BTreeSet<&'a str> {
+    let mut pieces = BTreeSet::from([piece]);
+    loop {
+        let count = pieces.len();
+        for glue in glues {
+            let two = glue.sides.each_ref().map(|s| s.piece);
+            if two.iter().any(|p| pieces.contains(p)) {
+                pieces.extend(two);
+            }
+        }
+        if pieces.len() == count {
+            return pieces;
+        }
+    }
+}
+
 /// The places that are glued to each other.
-fn corners(glues: &[&Glue]) -> Classes {
+pub(super) fn corners(glues: &[&Glue]) -> Classes {
     let mut corners = Classes::default();
     for glue in glues {
         for end in 0..2 {
@@ -207,13 +217,19 @@ fn loops<'a>(design: &'a Design, pieces: &BTreeSet<&'a str>, mut held: Vec<&Glue
 }
 
 /// A part of the outline of a piece that no seam holds, between two named places.
-struct Free<'a> {
-    piece: &'a str,
-    ends: [String; 2],
+pub(super) struct Free<'a> {
+    pub piece: &'a str,
+    pub ends: [String; 2],
+    /// Along the outline, where one edge is as long as another. The end can lie past the last edge, on the first ones.
+    pub span: (f64, f64),
     line: Vec<Point>,
 }
 
-fn free_parts<'a>(design: &'a Design, piece: &'a str, glues: &[&Glue<'a>]) -> Vec<Free<'a>> {
+pub(super) fn free_parts<'a>(
+    design: &'a Design,
+    piece: &'a str,
+    glues: &[&Glue<'a>],
+) -> Vec<Free<'a>> {
     let Some(panel) = design.panel_of(piece) else {
         return Vec::new();
     };
@@ -256,6 +272,7 @@ fn free_parts<'a>(design: &'a Design, piece: &'a str, glues: &[&Glue<'a>]) -> Ve
         return vec![Free {
             piece,
             ends: [name(), name()],
+            span: (0.0, whole),
             line: line(0.0, whole),
         }];
     }
@@ -271,6 +288,7 @@ fn free_parts<'a>(design: &'a Design, piece: &'a str, glues: &[&Glue<'a>]) -> Ve
             (from.1 != to.1 && end > from.0).then(|| Free {
                 piece,
                 ends: [from.1.clone(), to.1.clone()],
+                span: (from.0, end),
                 line: line(from.0, end),
             })
         });

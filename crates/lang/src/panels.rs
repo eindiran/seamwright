@@ -23,11 +23,13 @@ use starlark::values::none::NoneOr;
 use starlark::values::{UnpackValue, Value};
 
 use crate::args::{
-    Pair, edit, insert, length, material_name, one_or_many, place, point, positive, texts, wrong,
+    Pair, edge_refs, edit, insert, length, material_name, one_or_many, place, point, positive,
+    texts, wrong,
 };
 use crate::bends::{Bend, Said, Way, radius_of};
+use crate::lay::lying_on;
 use crate::number::{Dimension, Number};
-use crate::scope::named;
+use crate::scope::{draft, named};
 use crate::value::{
     Item, ItemValue, PathShape, PieceRef, Place, RESERVED_EDGE_NAMES, Shape, dart_seam,
 };
@@ -100,7 +102,7 @@ fn is_first_end((name, dart): &(&String, &Dart)) -> bool {
 }
 
 /// What a design file can ask about a panel that is ready.
-fn shape_of(panel: &Panel) -> Shape {
+pub(crate) fn shape_of(panel: &Panel) -> Shape {
     let length = |name: &String| {
         // An edge to an unknown point is reported by the structure check, with a better message.
         let shape = panel.edges.get(name).and_then(|e| EdgeShape::new(panel, e));
@@ -326,17 +328,31 @@ impl Drawn<'_, '_> {
         if let Some(edge) = self.fold {
             panel = unfold(&panel, edge).map_err(anyhow::Error::msg)?;
         }
-        let shape = Arc::new(shape_of(&panel));
-        edit(eval, |design, at| {
-            insert(&mut design.panels, "panel", name, panel)?;
-            design.set_source(Kind::Panel, name, at);
-            Ok(ItemValue::new(Item::Panel {
-                name: name.to_owned(),
-                shape,
-                material: self.material,
-            }))
-        })
+        add_panel(name, panel, self.material, eval)
     }
+}
+
+/// Adds a panel to the design, by its full name.
+pub(crate) fn add_panel(
+    name: &str,
+    panel: Panel,
+    material: Option<String>,
+    eval: &Evaluator<'_, '_, '_>,
+) -> anyhow::Result<ItemValue> {
+    let shape = Arc::new(shape_of(&panel));
+    if let Some(material) = &material {
+        let mut fabrics = draft(eval).fabrics.borrow_mut();
+        fabrics.insert(name.to_owned(), material.clone());
+    }
+    edit(eval, |design, at| {
+        insert(&mut design.panels, "panel", name, panel)?;
+        design.set_source(Kind::Panel, name, at);
+        Ok(ItemValue::new(Item::Panel {
+            name: name.to_owned(),
+            shape,
+            material,
+        }))
+    })
 }
 
 /// The seam between the legs of a dart. The fabric outside the legs is folded and stays, so there
@@ -623,6 +639,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         piece: Value<'v>,
         #[starlark(require = named)] but: Option<Value<'v>>,
         #[starlark(require = named, default = false)] backward: bool,
+        #[starlark(require = named)] like: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Vec<ItemValue>> {
         let item = ItemValue::of(piece).filter(|i| matches!(&**i, Item::Piece { .. }));
         let item = ItemValue(item.ok_or_else(|| wrong(piece, "a piece"))?);
@@ -630,6 +648,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             None => Vec::new(),
             Some(value) => texts(value, "the name of an edge")?,
         };
-        item.around(&left_out, backward)
+        let Some(like) = like else {
+            return item.around(&left_out, backward);
+        };
+        if backward || !left_out.is_empty() {
+            bail!(
+                "like takes the edges and their order from the other piece, so leave out but and backward"
+            );
+        }
+        let like = edge_refs(like)?;
+        edit(eval, |design, _| lying_on(design, &item, &like))
     }
 }

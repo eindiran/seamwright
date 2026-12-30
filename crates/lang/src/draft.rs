@@ -5,6 +5,7 @@
 )]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use seamwright_core::Design;
 use starlark::PrintHandler;
@@ -25,6 +26,8 @@ pub(crate) struct Draft {
     /// The size that the file runs for, by its place among the names. `None` is the base size.
     pub size: Option<usize>,
     pub sizes: RefCell<Option<Sizes>>,
+    /// The fabric of each panel that has one, for panels that are made from it.
+    pub fabrics: RefCell<BTreeMap<String, String>>,
     /// The names of the blocks that are being made, the outer one first. They go before the names of
     /// what is made in them.
     pub scope: RefCell<Vec<String>>,

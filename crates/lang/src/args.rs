@@ -84,14 +84,18 @@ pub(crate) fn one_or_many(value: Value<'_>) -> Vec<Value<'_>> {
         .map_or_else(|| vec![value], |l| l.items)
 }
 
-/// Edges of pieces, from one edge or a list of them.
+/// Edges of pieces, from one edge, a rim, or a list of them.
 pub(crate) fn piece_edges(value: Value<'_>) -> anyhow::Result<Vec<(PieceRef, EdgeRef)>> {
-    let mut out = Vec::new();
+    let mut edges = Vec::new();
     for value in one_or_many(value) {
-        let item = ItemValue::of(value).ok_or_else(|| wrong(value, "an edge of a piece"))?;
-        let Item::Edge(edge) = &*item else {
-            return Err(wrong(value, "an edge of a piece"));
-        };
+        match ItemValue::of(value).as_deref() {
+            Some(Item::Edge(edge)) => edges.push(edge.clone()),
+            Some(Item::Rim(rim)) => edges.extend(rim.iter().map(|one| one.edge.clone())),
+            _ => return Err(wrong(value, "an edge of a piece")),
+        }
+    }
+    let mut out = Vec::new();
+    for edge in edges {
         let Some(piece) = &edge.piece else {
             bail!(
                 "{}.{} is an edge of a panel. Use the same edge of a piece() cut from it",
@@ -99,7 +103,7 @@ pub(crate) fn piece_edges(value: Value<'_>) -> anyhow::Result<Vec<(PieceRef, Edg
                 edge.name
             );
         };
-        out.push((piece.clone(), edge.clone()));
+        out.push((piece.clone(), edge));
     }
     Ok(out)
 }
@@ -184,7 +188,7 @@ fn target(value: Value<'_>, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Targ
                     piece: piece.name.clone(),
                 });
             }
-            Item::Edge(_) | Item::TrimEnd { .. } => {
+            Item::Edge(_) | Item::Rim(_) | Item::TrimEnd { .. } => {
                 return Ok(Target::Edges {
                     edges: whole_edges(value)?,
                 });

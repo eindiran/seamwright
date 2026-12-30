@@ -24,6 +24,7 @@ use crate::bends::Bend;
 use crate::number::{Dimension, Number};
 use crate::outline::Stretch;
 use crate::places::{FromEdge, Spot};
+use crate::rims::OnRim;
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
@@ -179,6 +180,8 @@ pub(crate) enum Item {
         shape: Arc<Shape>,
     },
     Edge(EdgeRef),
+    /// The edges around an opening of the work.
+    Rim(Vec<OnRim>),
     /// A place on an edge.
     Spot(Spot),
     /// A place beside an edge.
@@ -261,6 +264,13 @@ pub(crate) struct ItemValue(#[allocative(skip)] pub Arc<Item>);
 starlark_simple_value!(ItemValue);
 
 impl ItemValue {
+    pub fn as_edge(&self) -> Option<EdgeRef> {
+        match &*self.0 {
+            Item::Edge(edge) => Some(edge.clone()),
+            _ => None,
+        }
+    }
+
     fn edge_names(&self) -> Vec<&str> {
         let (Item::Panel { shape, .. } | Item::Piece { shape, .. }) = &*self.0 else {
             return Vec::new();
@@ -377,6 +387,12 @@ impl fmt::Display for ItemValue {
                 e.piece.as_ref().map_or(&e.panel, |p| &p.name),
                 e.name
             ),
+            Item::Rim(edges) => {
+                let edges = edges
+                    .iter()
+                    .map(|e| Self::new(Item::Edge(e.edge.clone())).to_string());
+                write!(f, "the rim of {}", edges.collect::<Vec<_>>().join(", "))
+            }
             Item::Spot(spot) => {
                 write!(f, "a place on {}", Self::new(Item::Edge(spot.edge.clone())))
             }
@@ -560,6 +576,11 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (Item::Edge(edge), "length") => {
                 Some(heap.alloc(Number::new(edge.length_mm(), Dimension::LENGTH)))
             }
+            (Item::Rim(edges), "edges") => {
+                let edges = edges.iter().map(|e| Self::new(Item::Edge(e.edge.clone())));
+                Some(heap.alloc(edges.collect::<Vec<_>>()))
+            }
+            (Item::Rim(edges), "length") => length(edges.iter().map(|e| e.edge.length_mm()).sum()),
             (Item::Edge(edge), "middle") => {
                 Some(heap.alloc(Self::new(Item::Spot(Spot::middle(edge)))))
             }
@@ -575,6 +596,7 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 names.chain(["name".to_owned()]).collect()
             }
             Item::Edge(_) => vec!["length".to_owned(), "middle".to_owned()],
+            Item::Rim(_) => vec!["length".to_owned(), "edges".to_owned()],
             Item::Trim { .. } => ["name", "width", "length", "start", "end"]
                 .map(str::to_owned)
                 .to_vec(),

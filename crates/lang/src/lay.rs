@@ -6,10 +6,11 @@
 use anyhow::{Context, bail};
 use seamwright_core::{Design, Point};
 
+use crate::rims::piece_of;
 use crate::value::{EdgeRef, Item, ItemValue};
 
 /// An outline as an author sees it: one edge where a dart or a fold has split it.
-struct Outline {
+pub(crate) struct Outline {
     piece: ItemValue,
     names: Vec<String>,
     /// Where each edge starts, around the middle of the shape.
@@ -27,9 +28,9 @@ struct Match {
 }
 
 impl Outline {
-    fn new(design: &Design, piece: &ItemValue) -> anyhow::Result<Self> {
+    pub fn new(design: &Design, piece: &ItemValue) -> anyhow::Result<Self> {
         let edges = piece.around(&[], false)?;
-        let edges: Vec<EdgeRef> = edges.iter().filter_map(edge_of).collect();
+        let edges: Vec<EdgeRef> = edges.iter().filter_map(ItemValue::as_edge).collect();
         let start = |edge: &EdgeRef| {
             let panel = design.panels.get(&edge.panel)?;
             let first = panel.edges.get(&edge.parts.first()?.edge)?;
@@ -51,43 +52,62 @@ impl Outline {
         })
     }
 
+    /// The edge of another outline that lies on one of this one, when its edge `start` lies on the first one.
+    fn place(&self, start: usize, is_turned: bool, i: usize) -> usize {
+        let count = self.names.len();
+        if is_turned {
+            (start + count - i) % count
+        } else {
+            (start + i) % count
+        }
+    }
+
+    /// The mean distance between corners that lie on each other then. Both outlines have as many edges.
+    fn miss(&self, other: &Self, start: usize, is_turned: bool) -> f64 {
+        let count = self.names.len();
+        let pairs = self.corners.iter().enumerate().map(|(i, here)| {
+            let there = self.place(start, is_turned, i);
+            if is_turned {
+                // Turned over, an edge starts where it ends as drawn.
+                let end = other.corners[(there + 1) % count];
+                here.distance(Point::new(-end.x, end.y))
+            } else {
+                here.distance(other.corners[there])
+            }
+        });
+        pairs.sum::<f64>() / f64::from(u32::try_from(count).unwrap_or(1).max(1))
+    }
+
+    /// How badly two outlines fit when these two edges lie on each other. It is the size of the first one for outlines
+    /// that cannot be compared.
+    pub fn miss_where(&self, other: &Self, names: [&String; 2], is_turned: bool) -> f64 {
+        let place = |all: &[String], name: &String| all.iter().position(|n| n == name);
+        let count = self.names.len();
+        match (place(&self.names, names[0]), place(&other.names, names[1])) {
+            (Some(own), Some(there)) if other.names.len() == count => {
+                let start = if is_turned {
+                    (there + own) % count
+                } else {
+                    (there + count - own) % count
+                };
+                self.miss(other, start, is_turned)
+            }
+            _ => self.size_mm,
+        }
+    }
+
     /// The best match with an outline that lies the same way up, or turned over.
     fn matched(&self, other: &Self, is_turned: bool) -> Match {
         let count = self.names.len();
-        let place = |start: usize, i: usize| {
-            if is_turned {
-                (start + count - i) % count
-            } else {
-                (start + i) % count
-            }
-        };
-        let miss = |start: usize| -> f64 {
-            let pairs = self.corners.iter().enumerate().map(|(i, here)| {
-                let there = place(start, i);
-                if is_turned {
-                    // Turned over, an edge starts where it ends as drawn.
-                    let end = other.corners[(there + 1) % count];
-                    here.distance(Point::new(-end.x, end.y))
-                } else {
-                    here.distance(other.corners[there])
-                }
-            });
-            pairs.sum::<f64>() / f64::from(u32::try_from(count).unwrap_or(1).max(1))
-        };
-        let best = (0..count).map(|start| (miss(start), start));
+        let best = (0..count).map(|start| (self.miss(other, start, is_turned), start));
         let best = best.min_by(|a, b| a.0.total_cmp(&b.0));
         let (miss_mm, start) = best.unwrap_or_default();
         Match {
-            of: (0..count).map(|i| place(start, i)).collect(),
+            of: (0..count)
+                .map(|i| self.place(start, is_turned, i))
+                .collect(),
             miss_mm,
         }
-    }
-}
-
-fn edge_of(value: &ItemValue) -> Option<EdgeRef> {
-    match &*value.0 {
-        Item::Edge(edge) => Some(edge.clone()),
-        _ => None,
     }
 }
 
@@ -96,6 +116,41 @@ fn edge_of(value: &ItemValue) -> Option<EdgeRef> {
 pub(crate) struct Lying {
     pub piece: ItemValue,
     pub is_turned: Option<bool>,
+}
+
+/// The edges of a piece that lie on some edges of a like one, when both lie right sides together.
+pub(crate) fn lying_on(
+    design: &Design,
+    piece: &ItemValue,
+    like: &[EdgeRef],
+) -> anyhow::Result<Vec<ItemValue>> {
+    let owner = like.first().and_then(|edge| edge.piece.clone());
+    let owner = owner.context("like needs edges of the other piece")?;
+    let other = piece_of(design, &owner.name).context("like has edges of an unknown piece")?;
+    let is_mirrored = |piece: &ItemValue| match &*piece.0 {
+        Item::Piece { piece, .. } => piece.mirrored,
+        _ => false,
+    };
+    let layers = [
+        Lying {
+            is_turned: Some(is_mirrored(&other)),
+            piece: other,
+        },
+        Lying {
+            is_turned: Some(!is_mirrored(piece)),
+            piece: piece.clone(),
+        },
+    ];
+    let pairs = paired(design, &layers, &[])?;
+    let found = like.iter().map(|edge| {
+        if edge.piece.as_ref().is_none_or(|p| p.name != owner.name) {
+            bail!("like takes edges of one piece, and these are of several");
+        }
+        let at = pairs[0].iter().position(|own| own.name == edge.name);
+        let at = at.with_context(|| format!("{} has no edge {}", owner.name, edge.name))?;
+        Ok(ItemValue::new(Item::Edge(pairs[1][at].clone())))
+    });
+    found.collect()
 }
 
 /// The edges of every layer in the order in which the seam passes them. `left_out` has names of edges of the
@@ -113,7 +168,11 @@ pub(crate) fn paired(
     let first = first.or(layers.first()).context("a seam needs layers")?;
     let outline = Outline::new(design, &first.piece)?;
     let kept = first.piece.around(left_out, false)?;
-    let kept: Vec<String> = kept.iter().filter_map(edge_of).map(|e| e.name).collect();
+    let kept: Vec<String> = kept
+        .iter()
+        .filter_map(ItemValue::as_edge)
+        .map(|e| e.name)
+        .collect();
     let is_first_turned = first.is_turned.unwrap_or(false);
     let of_layer = |layer: &Lying| -> anyhow::Result<Vec<EdgeRef>> {
         let other = Outline::new(design, &layer.piece)?;
@@ -156,7 +215,7 @@ pub(crate) fn paired(
         };
         let edge = |name: &String| {
             let at = outline.names.iter().position(|n| n == name)?;
-            edge_of(&other.piece.edge(&other.names[found.of[at]])?)
+            other.piece.edge(&other.names[found.of[at]])?.as_edge()
         };
         let edges: Option<Vec<EdgeRef>> = kept.iter().map(edge).collect();
         edges.with_context(|| format!("{} has no edges to pair", other.piece))

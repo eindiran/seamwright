@@ -39,7 +39,7 @@ impl Spot {
     }
 
     /// The part of the edge that it lies on, and the fraction there.
-    fn on_part(&self) -> Option<(&str, f64)> {
+    pub fn on_part(&self) -> Option<(&str, f64)> {
         // A trial value of an unknown can put it past an end.
         let mut left = self.share.clamp(0.0, 1.0) * self.edge.length_mm();
         let last = self.edge.parts.len().checked_sub(1)?;
@@ -62,7 +62,7 @@ impl Spot {
 }
 
 /// The place on an edge that a value names: a place, or an edge for its middle.
-fn spot(value: Value<'_>) -> Option<Spot> {
+pub(crate) fn spot(value: Value<'_>) -> Option<Spot> {
     match ItemValue::of(value).as_deref() {
         Some(Item::Spot(spot)) => Some(spot.clone()),
         Some(Item::Edge(edge)) => Some(Spot::middle(edge)),

@@ -173,6 +173,43 @@ needs no end, and leads back to the start.
 The point between `hem` and `side` is `hem_side`, for `corner()` and `distance()`. Only corners of straight edges can be
 round or cut.
 
+### offset
+
+`offset(name, panel, by, *, but = None)`
+
+The same shape with its outline moved outward, or inward with a negative length, such as a lining that is a little smaller.
+The names stay. `but` has edges that stay where they are. Darts are drawn after it, on a panel without any.
+
+### split
+
+`split((name, name), start, end)`
+
+Cuts a panel in two along the line between two places on its edges, for a yoke or a panel in two colors. The first name is for
+the part above the line, or at the left of an upright one. Both parts get the new edge `cut`:
+
+```py
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven")
+skirt = rectangle("skirt", canvas, 40 * cm, 60 * cm)
+yoke, lower = split(("yoke", "lower"), skirt.left.at(12 * cm), skirt.right.at(-12 * cm))
+flared = spread("flared", lower.bottom, lower.cut, by = 15 * cm)
+```
+
+### facing_of
+
+`facing_of(name, edges, depth)`
+
+A band inside a panel along one or several of its edges, for a neckline or an armhole. Its edges keep their names, also those
+of the parts of their neighbors, and the new one is `inner`.
+
+### spread
+
+`spread(name, edge, opposite, *, by)`
+
+A shape that is wider by a length along one edge, and as wide as before along the one across from it: a flared skirt, or a
+sleeve with a gathered cap. A pair of lengths is for both edges. The edges beside them keep their lengths, and the middle its
+grain. The two are single edges, or lists in the order of the outline.
+
 ### line
 
 `line(from, to)`
@@ -263,12 +300,26 @@ it: `from_edge(front.top.at(5 * cm), 2 * cm)`. `sew_on()` puts the near side of 
 
 ### edges
 
-`edges(piece, *, but = None, backward = False)`
+`edges(piece, *, but = None, backward = False, like = None)`
 
 All edges of a piece in order, for `hem()` and `finish()`, or for a seam that passes several pieces. `but` leaves out one
 or several, and the list starts after them. `backward` lists them the other way around, for the layer of a seam that lies
 face down. The list starts with the same edge then, so that edge has to be symmetric. A mirrored piece is turned around
 already, and needs no `backward`.
+
+`like` takes edges of a like piece, and gives those that lie on them when both lie right sides together, in the same order:
+`edges(back, like = [front.side, front.round])`.
+
+### rim_of
+
+`rim_of(edge)`
+
+The rim that an edge lies on: all edges that run on from it around an opening of the work, over the seams that are made so
+far. The upper rim of a tube is `rim_of(front.top)`, whatever pieces it has.
+
+- A rim is taken wherever a list of edges is: `hem(rim, ...)`, `turn(through = rim)`, `total_length(rim)`
+- `rim.length` is its length, and `rim.edges` the list
+- A `seam()` of two rims, or of a rim and a whole piece such as a base, finds out how they lie on each other
 
 ## Seams
 
@@ -276,12 +327,14 @@ already, and needs no `backward`.
 
 `seam(name, *layers, but = None, allowance, kind = "plain", opening = None, open_for = None, caught = [])`
 
-Sews two or more layers along one line. A layer is a piece, an edge, a list of edges that follow each other, or a
+Sews two or more layers along one line. A layer is a piece, a rim, an edge, a list of edges that follow each other, or a
 `layer()` of one of them.
 
 - **Pieces** of one shape, or of like ones, are sewn all around, or `but` for the edges with these names on the first
   piece: `seam("around", front, back, but = "top", allowance = sa)`. The edges that lie on each other are found, and
   need no order
+- **Rims** go around together: `seam("top", rim_of(shell.front.top), rim_of(lining.front.top), allowance = sa)`. They need
+  no order either: their corners meet. Rims without corners start at the edges that name them
 - List every layer of edges **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
   direction: the way that its layer faces decides which of its ends meets which
 - The first layer lies at the bottom with its right side up, and the others lie on it with their right side down. So
@@ -525,6 +578,16 @@ folder below, or from the built-in files:
 | --- | --- | --- |
 | `@blocks/shapes.star` | `rectangle(name, fabric, width, height, marks = {})` | A panel with the edges `bottom`, `right`, `top`, `left` |
 | | `circle(name, fabric, radius)` | A panel with the edges `ne`, `nw`, `sw`, `se` |
+| `@blocks/copies.star` | `pair(name, shape, fabric = None)` | A left and a right piece. The right one is cut turned over |
+| | `row(name, pieces, right = "right", left = "left", allowance = 1 * cm, kind = "plain")` | Sews pieces side by side: the edge `right` of each to the edge `left` of the next. Returns `seams`, `steps` |
+| | `ring(...)`, as `row()`, and `opening = None` | Sews the last piece to the first one as well, such as the sides of a bag or the gores of a hat. The opening is in the last seam |
+| | `grid(name, rows, allowance = 0.25 * inch)` | Sews rectangles to rows, and the rows to each other. The lowest row comes first |
+| `@blocks/strips.star` | `strip(name, along, width, fabric)` | A strip that is sewn to edges from end to end. `width` can be a list for where the edges begin and end, with 0 for a point. Returns `strip`, its edges `near` and `far` in the order of `along`, `start`, `end` |
+| | `gusset(name, one, other, width, but, fabric, allowance = 1 * cm)` | A strip between two like pieces, around all edges but those that `but` names. Returns the same, `seams`, and `steps` |
+| `@blocks/solids.star` | `tray(fabric, width, length, height, allowance = 1 * cm, kind = "plain")` | An open box from one piece with cut corners: a fitted sheet or a cover. Returns `tray`, `corners`, `rim`, `steps` |
+| | `box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, opening = None)` | A base of any shape with a wall around it, in several parts for a narrow fabric. Returns `base`, `walls`, `lid`, `last`, `rim`, `steps` |
+| | `cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = None)` | A hat, or with a `top` that is open a lampshade. Returns `cone`, `side`, `rim`, `upper_rim`, `steps` |
+| | `ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None)` | A ball of gores. Returns `gores`, `last`, `steps` |
 | `@blocks/bag.star` | `bag(fabric, width, height, depth, opening = None, allowance = 1 * cm)` | One layer of a bag with a flat base. Returns `front`, `back`, `base`, `steps` |
 | | `line_with(shell, lining, caught_front = [], caught_back = [], allowance = 1 * cm)` | Joins two bags at the top. Returns all steps |
 | `@blocks/pocket.star` | `patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm)` | A hemmed pocket. Returns `pocket`, `steps` |
@@ -549,6 +612,25 @@ steps(line_with(shell, lining))
 In a block of your own, take the fabric and the finished sizes as arguments, put its requirements inside, and return the
 pieces and the steps with `struct(front = front, steps = [...])`. A file that is loaded makes nothing by itself.
 
+The `opening` of a solid is the width of a gap in its last seam. To line one, make it twice and sew the rims to each other:
+
+```py
+load("@blocks/shapes.star", "circle")
+load("@blocks/solids.star", "box")
+
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm)
+round = circle("round", canvas, 10 * cm)
+shell = block("shell", box, canvas, round, 18 * cm)
+lining = block("lining", box, canvas, round, 18 * cm, opening = 10 * cm)
+seam("rim", shell.rim, lining.rim, allowance = 1 * cm)
+steps(shell.steps + lining.steps + [
+    sew("rim"),
+    turn(through = lining.last),
+    close(lining.last),
+    insert(lining.base, into = shell.base),
+])
+```
+
 ## Recipes
 
 **Cord in a hem.** Hem the opening, and leave a gap for the cord in the side seam where the hem is:
@@ -558,9 +640,8 @@ waist goes in through a gap in the hem itself: say so in the note.
 **Batting.** Loose batting has the finished size. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
 
-**Patchwork.** Sew the pieces of each row, `top[r][c].right` to `top[r][c + 1].left`, and then the rows, from the right
-to the left: `[p.top for p in reversed(top[r])]` to `[p.bottom for p in reversed(top[r + 1])]`. The picture and the PDF
-show the layout.
+**Patchwork.** `grid("top", rows)` sews it. The edge all around is `rim_of(rows[0][0].bottom)`. The picture and the PDF show
+the layout.
 
 **Quilt or pot holder.** Make every piece a layer of one `"bound"` seam with an allowance of 0, the backing first:
 `seam("edge", back, batting, top, kind = "bound", allowance = 0 * mm)`.

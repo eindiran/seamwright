@@ -30,6 +30,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         for value in one_or_many(edges) {
             match ItemValue::of(value).as_deref() {
                 Some(Item::Edge(edge)) => total += edge.length_mm(),
+                Some(Item::Rim(rim)) => {
+                    total += rim.iter().map(|one| one.edge.length_mm()).sum::<f64>();
+                }
                 _ => return Err(wrong(value, "an edge")),
             }
         }

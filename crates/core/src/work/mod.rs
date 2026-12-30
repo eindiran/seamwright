@@ -3,6 +3,7 @@
 pub(crate) mod form;
 pub(crate) mod nest;
 pub(crate) mod order;
+pub(crate) mod rim;
 pub(crate) mod stack;
 
 use std::collections::{BTreeMap, BTreeSet};
