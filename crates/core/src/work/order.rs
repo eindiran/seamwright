@@ -610,6 +610,26 @@ impl<'a> Work<'a> {
         let holding = holding(self.design, seam);
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut found = Vec::new();
+        let caught = |limb: Vec<&str>, inside: &[&str]| {
+            let message = format!(
+                "{} is caught in seam \"{name}\" inside out: nothing of it is open after that, and its right sides are inside at seam \"{}\"",
+                limb.join(" + "),
+                inside.join("\", \"")
+            );
+            Diagnostic::error(Code::NoWayToTurn, message).with_help(
+                "turn() it through its open end before this seam. It is not turned together with what it hangs on",
+            )
+        };
+        // The two rings of a brim, or of a cuff, are a tube of their own around the way into the work.
+        if let Some((band, between)) = self.tube_of(name) {
+            let is_inside = |seam: &&str| self.inside_out.contains(seam);
+            let inside: Vec<&str> = between.into_iter().filter(is_inside).collect();
+            if !inside.is_empty() {
+                self.told.extend(&inside);
+                found.push(caught(band.iter().copied().collect(), &inside));
+            }
+            seen.extend(&band);
+        }
         for run in seam.layers.iter().flat_map(|l| &l.runs) {
             let piece = run.piece.as_str();
             if holding.contains(piece) || seen.contains(piece) {
@@ -627,15 +647,7 @@ impl<'a> Work<'a> {
                 continue;
             }
             self.told.extend(&pockets);
-            let limb: Vec<&str> = form.into_iter().collect();
-            let message = format!(
-                "{} is caught in seam \"{name}\" inside out: nothing of it is open after that, and its right sides are inside at seam \"{}\"",
-                limb.join(" + "),
-                pockets.join("\", \"")
-            );
-            found.push(Diagnostic::error(Code::NoWayToTurn, message).with_help(
-                "turn() it through its open end before this seam. It is not turned together with what it hangs on",
-            ));
+            found.push(caught(form.into_iter().collect(), &pockets));
         }
         found
     }
@@ -645,8 +657,23 @@ impl<'a> Work<'a> {
         let Some(run) = self.design.seams[seam].layers[0].runs.first() else {
             return Vec::new();
         };
-        let (work, seams) = self.whole_form(&run.piece);
-        if !self.is_shut(&work, &seams) {
+        let (mut work, mut seams) = self.whole_form(&run.piece);
+        // A brim that hangs on the work is shut by itself, whatever is open around it.
+        let holding = self.sewn.iter().filter(|name| **name != seam);
+        let mut tubes = holding.filter_map(|name| self.tube_of(name));
+        let own = self.pieces_of(seam);
+        let tube = tubes.find(|(band, _)| own.is_subset(band));
+        let is_shut = if let Some((band, _)) = tube {
+            seams.retain(|name| self.pieces_of(name).is_subset(&band));
+            work = band.into_iter().collect();
+            let is_gap = |name: &&str| {
+                self.design.seams[*name].opening.is_some() && !self.closed.contains(name)
+            };
+            !seams.iter().any(is_gap) && self.open_edges(&work).is_empty()
+        } else {
+            self.is_shut(&work, &seams)
+        };
+        if !is_shut {
             return Vec::new();
         }
         // Work that could be opened flat until now has no right sides inside, as a pieced quilt top.
@@ -686,13 +713,14 @@ impl<'a> Work<'a> {
     }
 
     fn turn(&mut self, through: &'a Target) -> Vec<Diagnostic> {
-        let piece = match self.way_in(through, "turned") {
+        let way = match self.way_in(through, "turned") {
             Err(refused) => return vec![refused],
-            Ok(way) => way.piece,
+            Ok(way) => way,
         };
+        let piece = way.piece;
         let (work, seams) = self.whole_form(piece);
         let mut found = Vec::new();
-        let inside: Vec<&str> = seams.intersection(&self.inside_out).copied().collect();
+        let inside = self.inside_through(&way);
         found.extend(self.around_a_hole(piece, &seams));
         if inside.is_empty() {
             // Its right sides are outside already, and go back inside.

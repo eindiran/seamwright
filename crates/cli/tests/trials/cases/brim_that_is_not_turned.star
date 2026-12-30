@@ -1,6 +1,5 @@
 # The two layers of a brim are sewn right sides together, and then to the band of a hat as if they were turned.
-# expect: error no-way-to-turn "lie with their right sides together since seam "rim", but seam "join" needs their wrong sides together"
-# expect: warning no-way-to-turn "the work is still inside out at the end: no step turns it after seam "rim""
+# expect: error no-way-to-turn "over_cone + under_cone is caught in seam "join" inside out"
 
 load("@blocks/shapes.star", "circle")
 load("@blocks/solids.star", "cone")

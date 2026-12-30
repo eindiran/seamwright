@@ -152,6 +152,31 @@ steps([divide, sew_pocket])
     assert!(place("attach(button.one)") > place("sew(\"around_flap\")"));
 }
 
+/// The two rings of a cuff are a tube of their own, and lack one turn before the seam that holds them, and the sleeve
+/// another one.
+#[test]
+fn a_cuff_and_its_sleeve_are_both_turned() {
+    let sleeve = design(
+        r#"
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm, thickness = 0.5 * mm)
+sleeve = piece("sleeve", rectangle("sleeve", canvas, 40 * cm, 30 * cm))
+outer, inner = [piece(n, rectangle(n, canvas, 40 * cm, 12 * cm)) for n in ["outer", "inner"]]
+for p in [sleeve, outer, inner]:
+    seam(p.name + "_side", p.right, p.left, allowance = 1 * cm)
+seam("edge", outer.top, inner.top, allowance = 1 * cm)
+seam("join", sleeve.bottom, outer.bottom, layer(inner.bottom, face = "up"), allowance = 1 * cm)
+hem(sleeve.top, depth = 1 * cm)
+steps([topstitch("edge")])
+"#,
+    );
+    let found = plan(&sleeve).unwrap();
+    let written: Vec<String> = found.steps.iter().map(|s| s.written(&sleeve)).collect();
+    assert_eq!(found.findings, [], "{}", written.join("\n"));
+    let is_turn = |step: &&String| step.starts_with("turn(");
+    assert_eq!(written.iter().filter(is_turn).count(), 2, "{written:?}");
+}
+
 #[test]
 fn a_design_that_does_not_fit_is_not_planned() {
     let long = POUCH.replace("pocket.top, depth = 1 * cm", "front.left, depth = 1 * cm");

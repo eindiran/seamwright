@@ -238,9 +238,13 @@ fn ways_out(design: &Design, proposal: &Proposal) -> Vec<Vec<Target>> {
     for step in &done.steps {
         let before = work.clone();
         let found = work.apply(step);
-        // Something is not turned that this step holds, shuts, or fills.
-        if found.iter().any(is_unturned) {
-            add(&before, &touched(design, &step.operation));
+        let touched = touched(design, &step.operation);
+        let mut parts = inside_out(&before);
+        parts.retain(|part| !part.is_disjoint(&touched));
+        // Something is not turned that this step holds, shuts, or fills. Or it joins two such parts, after which only both
+        // together have a way out.
+        if found.iter().any(is_unturned) || parts.len() > 1 {
+            add(&before, &touched);
         }
     }
     add(&work, &BTreeSet::new());
