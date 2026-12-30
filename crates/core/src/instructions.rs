@@ -21,7 +21,7 @@ use crate::work::nest::{is_held_flat, two_tubes};
 use crate::work::stack::stack_layers;
 use crate::{
     Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made,
-    Operation, Panel, Seam, SeamKind, Step, Stitching, StripFold, Target, Trim, Units,
+    Operation, Panel, Seam, SeamKind, Smocking, Step, Stitching, StripFold, Target, Trim, Units,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
@@ -659,12 +659,12 @@ impl<'a> Words<'a> {
                 self.edges(edges)
             ),
             Operation::Set { closure, half } => self.set(closure, *half),
-            Operation::Smock {
+            Operation::Smock(Smocking {
                 piece,
                 lines,
                 flat_mm,
                 finished_mm,
-            } => self.smock(piece, lines.len(), flat_mm, finished_mm),
+            }) => self.smock(piece, lines.len(), flat_mm, finished_mm),
             Operation::Stitch { piece, along } => self.stitch(work, piece, along),
             Operation::Stack { .. } => {
                 let layers = stack_layers(self.design, index).into_iter();
@@ -1176,7 +1176,7 @@ pub fn worked_lines(design: &Design, step: &Operation) -> Vec<(String, Vec<Vec<P
             let mark = mark.into_iter().cloned();
             mark.map(|line| (piece.as_str(), line)).collect()
         }
-        Operation::Smock { piece, lines, .. } => {
+        Operation::Smock(Smocking { piece, lines, .. }) => {
             let lines = lines.iter().cloned();
             lines.map(|line| (piece.as_str(), line)).collect()
         }

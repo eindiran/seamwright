@@ -8,6 +8,7 @@ use crate::geometry::mouth::{other_end, pleat_name};
 use crate::geometry::path::{
     Leg, Path, SAME_PLACE_MM, edge_names, known_place, open_length, paths,
 };
+use crate::geometry::smocked::taken_up_mm;
 use crate::sewability::spread::Outlines;
 use crate::sewability::{rate, rate_straps};
 use crate::work::form::Form;
@@ -16,7 +17,7 @@ use crate::work::stack::fabric_layers;
 use crate::work::{Work, stack};
 use crate::{
     Attached, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Kind, Layer, Operation, Seam,
-    SeamKind, Step, Stitching, Target,
+    SeamKind, Smocking, Step, Stitching, Target,
 };
 
 const TURNED_BACK: &str = "it was right side out, and the last turn() brought its right sides back inside: take that one out";
@@ -215,8 +216,38 @@ impl<'a> Work<'a> {
                 });
                 again.collect()
             }
-            Operation::Stitch { .. } | Operation::Smock { .. } | Operation::Manual => Vec::new(),
+            Operation::Smock(smocking) => self.smock(smocking),
+            Operation::Stitch { .. } | Operation::Manual => Vec::new(),
         }
+    }
+
+    /// Draws a piece together, which has to come before the seams that take its edges for as long as they are then.
+    fn smock(&mut self, smocking: &'a Smocking) -> Vec<Diagnostic> {
+        let piece = &smocking.piece;
+        if self.smocked.contains(&smocking) {
+            return vec![out_of_order(format!(
+                "the smocking on \"{piece}\" is done a second time"
+            ))];
+        }
+        self.smocked.push(smocking);
+        let is_taken = |name: &&&str| {
+            let runs = self.design.seams[**name]
+                .layers
+                .iter()
+                .flat_map(|l| &l.runs);
+            let mut own = runs.filter(|run| run.piece == *piece);
+            own.any(|run| taken_up_mm(self.design, run) > SAME_PLACE_MM)
+        };
+        let Some(seam) = self.sewn.iter().find(is_taken) else {
+            return Vec::new();
+        };
+        let message = format!(
+            "\"{piece}\" is smocked after seam \"{seam}\", which takes its edge as long as the smocking leaves it"
+        );
+        vec![
+            Diagnostic::warning(Code::StepOrder, message)
+                .with_help("smock the piece before that seam, while it lies flat"),
+        ]
     }
 
     /// Stitching that is to hold a pocket down, or a quilt together, comes when that lies in its place.
@@ -910,6 +941,18 @@ impl<'a> Work<'a> {
                 found.push(
                     Diagnostic::warning(Code::StepOrder, message)
                         .with_help("add close(), or insert_zip() for a zip. For an opening that stays, give the seam a reason, such as open_for = \"the cord\"")
+                        .at(at),
+                );
+            }
+        }
+        for (i, smocking) in self.design.smocked.iter().enumerate() {
+            if !self.smocked.contains(&smocking) {
+                let message = format!("no step smocks \"{}\"", smocking.piece);
+                let help = "smock() returns a step. List it in steps(), before the seams that take the edges of the piece";
+                let at = self.design.source(Kind::Smocking, &i.to_string());
+                found.push(
+                    Diagnostic::warning(Code::StepOrder, message)
+                        .with_help(help)
                         .at(at),
                 );
             }

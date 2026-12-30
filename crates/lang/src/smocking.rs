@@ -33,7 +33,7 @@ impl Pattern {
 
     pub fn new(lines: Vec<Value<'_>>, repeat: [i32; 2]) -> anyhow::Result<Self> {
         let wanted = "a line as a list of places on the grid, such as [(0, 0), (1, 1)]";
-        let place = |value: Value<'_>| {
+        let place = |value: Value<'_>| -> anyhow::Result<Point> {
             let pair = <(i32, i32)>::unpack_value(value).ok().flatten();
             let (x, y) = pair.ok_or_else(|| wrong(value, wanted))?;
             Ok(Point::new(f64::from(x), f64::from(y)))
@@ -44,7 +44,15 @@ impl Pattern {
                 .flatten();
             let places = places.filter(|p| p.items.len() > 1);
             let places = places.ok_or_else(|| wrong(value, wanted))?;
-            places.items.into_iter().map(place).collect()
+            let places: Vec<Point> = places
+                .items
+                .into_iter()
+                .map(place)
+                .collect::<Result<_, _>>()?;
+            if places.windows(2).any(|pair| pair[0] == pair[1]) {
+                bail!("a line goes twice through one place, which draws nothing together");
+            }
+            Ok(places)
         };
         let lines = lines.into_iter().map(line);
         let lines: Vec<Vec<Point>> = lines.collect::<anyhow::Result<_>>()?;

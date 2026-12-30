@@ -18,7 +18,7 @@ use crate::{Diagnostic, SourceSpan};
 
 pub use closure::{Closure, Half, Lying, Meet};
 pub use material::{Construction, Material, WarpWeft};
-pub use operation::{Attached, EdgeName, Operation, Step, Stitching, Target};
+pub use operation::{Attached, EdgeName, Operation, Smocking, Step, Stitching, Target};
 pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat};
 pub use requirement::{LimitHit, Quantity, Relation, Requirement, Solution, Unit, Unknown};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
@@ -40,6 +40,8 @@ pub enum Kind {
     Unknown,
     /// Named by its index in [`Design::steps`].
     Step,
+    /// Named by its index in [`Design::smocked`].
+    Smocking,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -57,6 +59,8 @@ pub struct Design {
     pub trims: BTreeMap<String, Trim>,
     pub zippers: BTreeMap<String, Zipper>,
     pub closures: BTreeMap<String, Closure>,
+    /// All smocking that was asked for, whether a step does it or not.
+    pub smocked: Vec<Smocking>,
     pub steps: Vec<Step>,
     pub requirements: Vec<Requirement>,
     /// Met as closely as the requirements allow.

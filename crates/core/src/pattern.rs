@@ -435,8 +435,7 @@ fn openings(design: &Design, piece: &str) -> Vec<Vec<Point>> {
 }
 
 fn is_smocked(design: &Design, piece: &str) -> bool {
-    let mut steps = design.steps.iter();
-    steps.any(|step| matches!(&step.operation, Operation::Smock { piece: on, .. } if on == piece))
+    design.smocked.iter().any(|s| s.piece == piece)
 }
 
 /// What is drawn inside a piece.
@@ -465,12 +464,8 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
         let name = if i == 0 { "quilting" } else { "" };
         (name.to_owned(), line)
     });
-    let smocked = design.steps.iter().flat_map(|step| match &step.operation {
-        Operation::Smock {
-            piece: on, lines, ..
-        } if on == piece => &lines[..],
-        _ => &[],
-    });
+    let smocked = design.smocked.iter().filter(|s| s.piece == piece);
+    let smocked = smocked.flat_map(|s| &s.lines);
     let smocked = smocked.enumerate().map(|(i, line)| {
         let name = if i == 0 { "smocking" } else { "" };
         (name.to_owned(), line.clone())

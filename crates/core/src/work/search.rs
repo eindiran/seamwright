@@ -9,7 +9,7 @@ use crate::sewability::spread::Outlines;
 use crate::work::Work;
 use crate::work::order::check;
 use crate::work::plan::{Proposal, Proposed};
-use crate::{Attached, Design, Diagnostic, Operation, Severity, Target};
+use crate::{Attached, Design, Diagnostic, Operation, Severity, Smocking, Target};
 
 /// How bad some findings are together.
 pub(super) fn trouble(findings: &[Diagnostic]) -> f64 {
@@ -286,7 +286,7 @@ fn number(count: usize) -> f64 {
 /// How late a step usually comes: flat work first, then the seams, and what needs the right side outside at the end.
 fn rank(operation: &Operation) -> u32 {
     match operation {
-        Operation::Smock { .. } | Operation::Manual => 0,
+        Operation::Smock(_) | Operation::Manual => 0,
         Operation::Set { .. } | Operation::Finish { .. } => 1,
         Operation::SewOn { .. } | Operation::Stack { .. } => 2,
         Operation::Attach { what, .. } => match what {
@@ -338,7 +338,7 @@ fn touched(design: &Design, operation: &Operation) -> BTreeSet<String> {
         }
         Operation::Attach { piece, .. }
         | Operation::Stitch { piece, .. }
-        | Operation::Smock { piece, .. } => BTreeSet::from([piece.clone()]),
+        | Operation::Smock(Smocking { piece, .. }) => BTreeSet::from([piece.clone()]),
         Operation::SewOn {
             piece, onto: other, ..
         }

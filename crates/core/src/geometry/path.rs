@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use kurbo::Point;
 
 use crate::geometry::outline::EdgeShape;
+use crate::geometry::smocked::{Taken, taken};
 use crate::{Design, Edge, EdgeName, EdgeRun, HeldZip, Layer, Seam};
 
 /// Two places on a seam closer than this are one place.
@@ -20,6 +21,8 @@ pub(crate) struct Leg<'a> {
     pub begin: f64,
     pub end: f64,
     is_reversed: bool,
+    /// What smocking takes up of its edge. The rest of the edge is as long as before.
+    taken: Option<Taken>,
 }
 
 impl Leg<'_> {
@@ -32,7 +35,11 @@ impl Leg<'_> {
             0.0
         };
         let share = if self.is_reversed { 1.0 - share } else { share };
-        self.run.start + share * (self.run.end - self.run.start)
+        let (start, end) = (self.run.start, self.run.end);
+        match &self.taken {
+            Some(taken) => taken.place_of(start, share * taken.left_between(start, end)),
+            None => start + share * (end - start),
+        }
     }
 
     /// The fraction of the layer at a fraction of the edge. `None` for a part of the edge that the leg leaves out.
@@ -42,7 +49,11 @@ impl Leg<'_> {
         if !(start - NEAR..=end + NEAR).contains(&fraction) {
             return None;
         }
-        let share = ((fraction - start) / (end - start).max(1e-9)).clamp(0.0, 1.0);
+        let length = |to: f64| match &self.taken {
+            Some(taken) => taken.left_between(start, to),
+            None => to - start,
+        };
+        let share = (length(fraction) / length(end).max(1e-9)).clamp(0.0, 1.0);
         let share = if self.is_reversed { 1.0 - share } else { share };
         Some(self.begin + share * (self.end - self.begin))
     }
@@ -61,7 +72,10 @@ pub(crate) struct ZipEnd {
 pub(crate) struct Path<'a> {
     pub legs: Vec<Leg<'a>>,
     pub zips: Vec<ZipEnd>,
+    /// Of its edges as they are cut.
     pub length_mm: f64,
+    /// Once they are smocked.
+    left_mm: f64,
 }
 
 /// The zip between the place where one leg ends and the place where another begins, when each lies at an end of an
@@ -140,17 +154,21 @@ impl<'a> Path<'a> {
     /// With the places of its legs in millimeters.
     fn new(design: &Design, seam: &'a Seam, layer: usize) -> Self {
         let mut legs: Vec<Leg> = Vec::new();
-        let mut walked = 0.0;
+        let (mut walked, mut length_mm) = (0.0, 0.0);
         for run in &seam.layers[layer].runs {
             let panel = design.panel_of(&run.piece);
             let shape = panel.and_then(|p| EdgeShape::new(p, p.edges.get(&run.edge)?));
             let Some(shape) = shape else { continue };
             let is_mirrored = design.pieces.get(&run.piece).is_some_and(|p| p.mirrored);
+            let taken = taken(design, &run.piece, &shape);
+            let left = taken.map_or(run.end - run.start, |t| t.left_between(run.start, run.end));
             let begin = walked;
-            walked += shape.length_mm * (run.end - run.start);
+            walked += shape.length_mm * left;
+            length_mm += shape.length_mm * (run.end - run.start);
             legs.push(Leg {
                 run,
                 shape,
+                taken,
                 begin,
                 end: walked,
                 is_reversed: seam.is_reversed(layer, is_mirrored),
@@ -159,7 +177,8 @@ impl<'a> Path<'a> {
         Self {
             legs,
             zips: Vec::new(),
-            length_mm: walked,
+            length_mm,
+            left_mm: walked,
         }
     }
 
@@ -199,8 +218,9 @@ impl<'a> Path<'a> {
                 end: begin + wide,
             });
             self.length_mm += wide;
+            self.left_mm += wide;
         }
-        let whole = self.length_mm.max(1e-9);
+        let whole = self.left_mm.max(1e-9);
         for leg in &mut self.legs {
             (leg.begin, leg.end) = (leg.begin / whole, leg.end / whole);
         }

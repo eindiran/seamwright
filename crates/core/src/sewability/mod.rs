@@ -34,7 +34,7 @@ use crate::sewability::thickness::{Stack, thickness};
 use crate::work::Work;
 use crate::{
     Attached, Code, Construction, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
-    Made, Operation, Seam, SeamKind, Stitching, StripFold, Target,
+    Made, Operation, Seam, SeamKind, Smocking, Stitching, StripFold, Target,
 };
 
 /// How well a step can be sewn.
@@ -217,7 +217,7 @@ impl<'a> Handling<'a, '_> {
             }
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Stitch { piece, along } => self.stitch(piece, along),
-            Operation::Smock { piece, lines, .. } => {
+            Operation::Smock(Smocking { piece, lines, .. }) => {
                 // Worked by hand, so only a form that is closed is in the way.
                 let what = format!("the smocking on \"{piece}\"");
                 let lines = lines.iter().map(|line| (piece.as_str(), line.as_slice()));

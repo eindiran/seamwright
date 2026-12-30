@@ -8,7 +8,8 @@ use crate::work::Work;
 use crate::work::rim::rim;
 use crate::work::search::{ordered, trouble};
 use crate::{
-    Attached, Code, Design, Diagnostic, EdgeName, Finish, Operation, Severity, Step, Target,
+    Attached, Code, Design, Diagnostic, EdgeName, Finish, Operation, Severity, Smocking, Step,
+    Target,
 };
 
 /// A step with its number in the design, or `None` for one that the design lacks.
@@ -131,6 +132,8 @@ fn missing(design: &Design) -> Vec<Operation> {
             }),
         }
     }
+    let smocked = design.smocked.iter().cloned().map(Operation::Smock);
+    out.extend(smocked.filter(|smock| !has(&|o| o == smock)));
     out.extend(
         unworked(design)
             .into_iter()
@@ -307,7 +310,7 @@ impl Proposed {
                 Some(_) => format!("attach({closure}.other)"),
             },
             Operation::Stitch { piece, .. } => format!("stitch({piece}, ...)"),
-            Operation::Smock { piece, .. } => format!("smock({piece}, ...)"),
+            Operation::Smock(Smocking { piece, .. }) => format!("smock({piece}, ...)"),
             Operation::SewOn { piece, onto, .. } => format!("sew_on({piece}, onto = {onto}, ...)"),
             Operation::Stack { pieces } => format!("stack([{}])", pieces.join(", ")),
             Operation::Insert { piece, into } => format!("insert({piece}, into = {into})"),

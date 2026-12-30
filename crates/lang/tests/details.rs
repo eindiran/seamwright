@@ -4,7 +4,7 @@ mod common;
 
 use common::evaluate;
 use seamwright_core::{
-    Code, Design, Diagnostic, Severity, check, cut_list, instructions, layouts, patterns,
+    Code, Design, Diagnostic, Severity, check, cut_list, instructions, layouts, patterns, plan,
     worked_lines,
 };
 
@@ -437,4 +437,76 @@ fn patterns_of_smocking_are_checked() {
             .message;
         assert!(found.contains(says), "{call}: {found}");
     }
+}
+
+/// The plain ends of an edge that is smocked in its middle keep their length, so its notches lie where the smocking begins
+/// and ends. A seam beside the smocking loses nothing.
+#[test]
+fn notches_lie_beside_the_smocking() {
+    let made = design(
+        r#"
+wide = piece("wide", rectangle("wide", canvas, 44 * cm, 9 * cm))
+one, two, three = [piece(n, rectangle(n, canvas, w * cm, 15 * cm)) for n, w in [("one", 12), ("two", 10), ("three", 12)]]
+seam("j1", one.right, two.left, allowance = 1 * cm)
+seam("j2", two.right, three.left, allowance = 1 * cm)
+folds = smock(wide, 1 * cm, (10, 4))
+seam("long", [one.bottom, two.bottom, three.bottom], layer(wide.top, ease = folds.width / (34 * cm)), allowance = 1 * cm)
+band = piece("band", rectangle("band", canvas, 12 * cm, 5 * cm))
+seam("beside", band.top, wide.bottom.part(0, 12 / 44), allowance = 1 * cm)
+finish([wide.left, wide.bottom, wide.right, one.left, one.top, two.top, three.top, three.right] + edges(band, but = "top"), "raw", allowance = 1 * cm)
+steps([folds, sew("j1"), sew("j2"), sew("long"), sew("beside")])
+"#,
+    );
+    assert_eq!(findings(&made), []);
+    let all = patterns(&made);
+    let wide = all
+        .iter()
+        .find(|p| p.cuts.iter().any(|c| c.pieces.contains(&"wide".to_owned())));
+    let wide = wide.expect("the smocked piece");
+    let top = wide
+        .notches
+        .iter()
+        .filter(|n| n.at.y > 80.0)
+        .map(|n| n.at.x);
+    let mut top: Vec<f64> = top.collect();
+    top.sort_by(f64::total_cmp);
+    for joint in [120.0, 320.0] {
+        assert!(
+            top.iter().any(|x| (x - joint).abs() < 0.01),
+            "{joint}: {top:?}"
+        );
+    }
+}
+
+/// Smocking is a step, which comes once, and before the seam that needs the shorter edge.
+#[test]
+fn smocking_is_not_forgotten() {
+    let source = |steps: &str| {
+        format!(
+            r#"
+yoke = piece("yoke", rectangle("yoke", canvas, 30 * cm, 12 * cm))
+skirt = piece("skirt", rectangle("skirt", canvas, 58 * cm, 60 * cm))
+folds = smock(skirt, 2 * cm, (14, 3), at = (1 * cm, 47 * cm))
+seam("waist", yoke.bottom, layer(skirt.top, ease = (folds.flat_width - folds.width) / yoke.bottom.length), allowance = 1 * cm)
+finish(edges(yoke, but = "bottom") + edges(skirt, but = "top"), "raw", allowance = 1 * cm)
+steps([{steps}])
+"#
+        )
+    };
+    assert_eq!(findings(&design(&source("folds, sew(\"waist\")"))), []);
+    for (steps, says) in [
+        ("sew(\"waist\")", "no step smocks \"skirt\""),
+        ("sew(\"waist\"), folds", "is smocked after seam \"waist\""),
+        ("folds, folds, sew(\"waist\")", "a second time"),
+    ] {
+        let found = findings(&design(&source(steps)));
+        assert!(
+            found.len() == 1 && found[0].message.contains(says),
+            "{found:?}"
+        );
+    }
+    let forgotten = design(&source("sew(\"waist\")"));
+    let planned = plan(&forgotten).unwrap();
+    assert_eq!(planned.steps[0].written(&forgotten), "smock(skirt, ...)");
+    assert_eq!(planned.findings, []);
 }

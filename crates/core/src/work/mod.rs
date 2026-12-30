@@ -18,7 +18,9 @@ use crate::geometry::trim::{holding as holding_zip, seam_length};
 use crate::work::form::Form;
 use crate::work::nest::Meeting;
 use crate::work::order::{facing, holding};
-use crate::{Code, Design, Diagnostic, EdgeName, EdgeRun, Layer, Operation, Seam, Target};
+use crate::{
+    Code, Design, Diagnostic, EdgeName, EdgeRun, Layer, Operation, Seam, Smocking, Target,
+};
 
 /// A way into the work, to turn it or to stuff it through.
 pub(crate) struct WayIn<'a> {
@@ -63,6 +65,8 @@ pub(crate) struct Work<'a> {
     pub zipped: BTreeSet<&'a str>,
     /// The halves of closures that are set.
     pub fastened: BTreeSet<(&'a str, usize)>,
+    /// The smocking that is done.
+    pub smocked: Vec<&'a Smocking>,
     /// Pieces of work that was stuffed.
     pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
@@ -98,6 +102,7 @@ impl<'a> Work<'a> {
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
             fastened: BTreeSet::new(),
+            smocked: Vec::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
             joins_fit: true,
