@@ -1,11 +1,12 @@
 //! The steps of the work.
 #![expect(
+    clippy::too_many_arguments,
     clippy::unnecessary_wraps,
-    reason = "starlark_module needs fallible functions"
+    reason = "starlark_module needs fallible functions, and authors pass long lists by name"
 )]
 
 use anyhow::{anyhow, bail};
-use seamwright_core::{Attached, Design, Kind, Operation, Point, Stitching, Target, nearest};
+use seamwright_core::{Attached, Design, Kind, Operation, Point, Step, Stitching, Target, nearest};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
@@ -19,6 +20,7 @@ use crate::args::{
 };
 use crate::number::{Dimension, Number};
 use crate::scope::draft;
+use crate::smocking::Pattern;
 use crate::value::{Item, ItemValue};
 
 /// A place on the panel of a piece: a point, or the name of a mark.
@@ -125,7 +127,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         // `sew()` of several seams is a list in the list.
         for value in list.items.into_iter().flat_map(one_or_many) {
             let item = ItemValue::of(value);
-            let Some(Item::Step(step)) = item.as_deref() else {
+            let Some(Item::Step(step) | Item::Smocked { step, .. }) = item.as_deref() else {
                 return Err(wrong(value, "a step, such as sew(\"base\")"));
             };
             edit(eval, |design, at| {
@@ -395,6 +397,82 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             apart_mm: positive(apart, "how far the rows are apart")?,
             angle_deg: angle.transpose()?.unwrap_or(0.0),
         })))
+    }
+
+    /// Draws points of a piece together, in a pattern of lines that repeats. Without `lines`, it is a honeycomb.
+    fn smock<'v>(
+        piece: Value<'v>,
+        grid: Value<'v>,
+        count: Pair<'v>,
+        #[starlark(require = named)] at: Option<Pair<'v>>,
+        #[starlark(require = named)] lines: Option<UnpackListOrTuple<Value<'v>>>,
+        #[starlark(require = named)] repeat: Option<Pair<'v>>,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let grid_mm = positive(grid, "the grid")?;
+        let whole = |value: Value<'v>, what: &str| match value.unpack_i32() {
+            Some(count @ 1..=200) => Ok(count),
+            _ => Err(wrong(
+                value,
+                &format!("{what}: a whole number from 1 to 200"),
+            )),
+        };
+        let pair = |pair: Pair<'v>, what: &str| {
+            Ok::<_, anyhow::Error>([whole(pair.0, what)?, whole(pair.1, what)?])
+        };
+        let count = pair(count, "how often the pattern repeats across and up")?;
+        let pattern = match (lines, repeat) {
+            (None, None) => Pattern::honeycomb(),
+            (Some(lines), Some(repeat)) => Pattern::new(
+                lines.items,
+                pair(repeat, "how many squares of the grid the pattern takes")?,
+            )?,
+            _ => bail!(
+                "lines and repeat go together: the lines of one repeat of the pattern, and how many squares of the grid that takes"
+            ),
+        };
+        let piece = piece_name(piece)?;
+        let at = at
+            .map(|at| point(at, "the place of the smocking"))
+            .transpose()?;
+        let made = pattern.on(grid_mm, count);
+        let lines = edit(eval, |design, _| {
+            let panel = design
+                .panel_of(&piece)
+                .ok_or_else(|| anyhow!("there is no piece \"{piece}\""))?;
+            let corner = at.unwrap_or_else(|| {
+                // In the middle of the piece.
+                let [wide, high] = made.flat_mm;
+                let x = panel.points.values().map(|p| p.x);
+                let y = panel.points.values().map(|p| p.y);
+                let middle = |all: Vec<f64>| {
+                    let ends = [f64::min, f64::max]
+                        .map(|pick| all.iter().copied().reduce(pick).unwrap_or(0.0));
+                    f64::midpoint(ends[0], ends[1])
+                };
+                Point::new(
+                    middle(x.collect()) - wide / 2.0,
+                    middle(y.collect()) - high / 2.0,
+                )
+            });
+            let lines = made.lines.into_iter();
+            Ok(lines
+                .map(|line| line.into_iter().map(|p| corner + p.to_vec2()).collect())
+                .collect())
+        })?;
+        let (flat_mm, finished_mm) = (made.flat_mm, made.finished_mm);
+        let operation = Operation::Smock {
+            piece,
+            lines,
+            flat_mm,
+            finished_mm,
+        };
+        Ok(ItemValue::new(Item::Smocked {
+            step: Step { operation, note },
+            flat_mm,
+            finished_mm,
+        }))
     }
 
     /// Pulls a cord or a tape through hems.

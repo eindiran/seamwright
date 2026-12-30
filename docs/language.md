@@ -531,6 +531,34 @@ steps([
 ])
 ```
 
+### smock
+
+`smock(piece, grid, count, *, at = None, lines = None, repeat = None)`
+
+A step that draws points of a flat piece together, a few at a time, so that it gets smaller and stands up in folds. The lines
+are printed on the pattern.
+
+| Argument | Meaning |
+| --- | --- |
+| `grid` | The size of a square of the grid |
+| `count` | How often the pattern repeats, across and up |
+| `at` | The lower left corner of the smocked part. Without it, the part lies in the middle of the piece |
+| `lines`, `repeat` | A pattern of your own: lists of places on the grid that are drawn together, and how many squares it takes until it repeats, such as `lines = [[(0, 0), (1, 1)], [(1, 2), (0, 3)]], repeat = (2, 4)`. Without them it is a honeycomb, which gets half as wide |
+
+`flat_width` and `flat_height` are the size of the part before, and `width` and `height` the largest one that it can have
+after. Draw the piece as large as it is before, and give its layer in a seam the difference as `ease`:
+
+```py
+cotton = material("cotton", construction = "woven", usable_width = 140 * cm)
+yoke = piece("yoke", outline("yoke", [go("low", right = 30 * cm), go("a", up = 12 * cm), go("high", x = 0 * cm), go("b")], fabric = cotton))
+skirt = piece("skirt", outline("skirt", [go("hem", right = 58 * cm), go("a", up = 60 * cm), go("high", x = 0 * cm), go("b")], fabric = cotton))
+folds = smock(skirt, 2 * cm, (14, 3), at = (1 * cm, 47 * cm))
+taken_up = folds.flat_width - folds.width
+seam("waist", yoke.low, layer(skirt.high, ease = taken_up / yoke.low.length), allowance = 1 * cm)
+hem([yoke.a, yoke.b, yoke.high, skirt.a, skirt.b, skirt.hem], depth = 1 * cm)
+steps([folds, sew("waist"), work([yoke.a, yoke.b, yoke.high, skirt.a, skirt.b, skirt.hem])])
+```
+
 ## Conditions
 
 ### require

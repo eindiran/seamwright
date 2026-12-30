@@ -434,6 +434,11 @@ fn openings(design: &Design, piece: &str) -> Vec<Vec<Point>> {
     own.map(|(_, line)| line).collect()
 }
 
+fn is_smocked(design: &Design, piece: &str) -> bool {
+    let mut steps = design.steps.iter();
+    steps.any(|step| matches!(&step.operation, Operation::Smock { piece: on, .. } if on == piece))
+}
+
 /// What is drawn inside a piece.
 fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>)> {
     let named = panel
@@ -460,7 +465,18 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
         let name = if i == 0 { "quilting" } else { "" };
         (name.to_owned(), line)
     });
+    let smocked = design.steps.iter().flat_map(|step| match &step.operation {
+        Operation::Smock {
+            piece: on, lines, ..
+        } if on == piece => &lines[..],
+        _ => &[],
+    });
+    let smocked = smocked.enumerate().map(|(i, line)| {
+        let name = if i == 0 { "smocking" } else { "" };
+        (name.to_owned(), line.clone())
+    });
     named
+        .chain(smocked)
         .chain(patches(design, piece))
         .chain(folds)
         .chain(darts.map(|line| (String::new(), line)))
@@ -630,6 +646,7 @@ fn by_measure(design: &Design, pattern: &Pattern) -> Option<String> {
         panel.is_some_and(|p| !p.marks.is_empty() || p.darts.values().any(is_dart))
             || !patches(design, piece).is_empty()
             || !fastened::on_piece(design, piece).is_empty()
+            || is_smocked(design, piece)
     });
     if is_marked {
         return None;

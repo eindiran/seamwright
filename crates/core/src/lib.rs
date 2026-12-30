@@ -20,6 +20,7 @@ pub use geometry::flat::{Layout, layouts};
 pub use geometry::outline::{EdgeShape, corner_angles, curve_length, end_directions, signed_area};
 pub use geometry::path::place_on_seam;
 pub use geometry::reshape::{facing, offset, split, spread};
+pub use geometry::smocked::drawn_together;
 pub use geometry::trim::seam_length;
 pub use instructions::{Instruction, cut_list, instructions, worked_lines};
 pub use kurbo::{Point, Vec2};

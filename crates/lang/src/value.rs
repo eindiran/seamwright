@@ -240,6 +240,12 @@ pub(crate) enum Item {
         allowance_mm: Option<f64>,
     },
     Step(Step),
+    /// A step that draws a part of a piece together, with the size of that part.
+    Smocked {
+        step: Step,
+        flat_mm: [f64; 2],
+        finished_mm: [f64; 2],
+    },
     /// A closure, or one of its halves by its number.
     Closure {
         name: String,
@@ -422,6 +428,7 @@ impl fmt::Display for ItemValue {
             Item::Path { from, to, .. } => write!(f, "line from \"{from}\" to \"{to}\""),
             Item::Layer { .. } => write!(f, "a seam layer"),
             Item::Step(_) => write!(f, "a step"),
+            Item::Smocked { .. } => write!(f, "smocking"),
             Item::Closure { name, .. } => write!(f, "closure \"{name}\""),
             Item::Rows(_) => write!(f, "parallel rows of stitching"),
         }
@@ -586,6 +593,20 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (Item::Edge(edge), "length") => {
                 Some(heap.alloc(Number::new(edge.length_mm(), Dimension::LENGTH)))
             }
+            (
+                Item::Smocked {
+                    flat_mm,
+                    finished_mm,
+                    ..
+                },
+                _,
+            ) => match attribute {
+                "width" => length(finished_mm[0]),
+                "height" => length(finished_mm[1]),
+                "flat_width" => length(flat_mm[0]),
+                "flat_height" => length(flat_mm[1]),
+                _ => None,
+            },
             (Item::Closure { name, half: None }, "one" | "other") => {
                 Some(heap.alloc(Self::new(Item::Closure {
                     name: name.clone(),
@@ -613,6 +634,9 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             }
             Item::Edge(_) => vec!["length".to_owned(), "middle".to_owned()],
             Item::Rim(_) => vec!["length".to_owned(), "edges".to_owned()],
+            Item::Smocked { .. } => ["width", "height", "flat_width", "flat_height"]
+                .map(str::to_owned)
+                .to_vec(),
             Item::Closure { .. } => vec!["one".to_owned(), "other".to_owned()],
             Item::Trim { .. } => ["name", "width", "length", "start", "end"]
                 .map(str::to_owned)

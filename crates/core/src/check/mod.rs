@@ -4,6 +4,7 @@ mod closures;
 pub(crate) mod fit;
 pub(crate) mod meet;
 mod nap;
+mod smocked;
 pub(crate) mod structure;
 pub(crate) mod trims;
 
@@ -65,6 +66,7 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(edge_cover(design));
     found.extend(trims::check(design));
     found.extend(closures::check(design));
+    found.extend(smocked::check(design));
     found.extend(narrow_pieces(design));
     found.extend(marks_outside(design));
     found.extend(allowances(design, &patterns));

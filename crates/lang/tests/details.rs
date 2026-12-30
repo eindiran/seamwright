@@ -355,3 +355,86 @@ fn slips_with_closures_are_explained() {
         assert!(found.contains(says), "{line}: {found}");
     }
 }
+
+const SMOCKED: &str = r#"
+yoke = piece("yoke", rectangle("yoke", canvas, 30 * cm, 12 * cm))
+skirt = piece("skirt", rectangle("skirt", canvas, WIDE, 60 * cm))
+folds = smock(skirt, 2 * cm, (14, 3), at = (1 * cm, UP))
+waist = seam("waist", yoke.bottom, layer(skirt.top, ease = EASE), allowance = 1 * cm)
+around = edges(yoke, but = "bottom") + edges(skirt, but = "top")
+hem(around, depth = 1 * cm)
+steps([folds, sew(waist), work(around)])
+"#;
+
+/// The edge beside the smocking gets shorter, and one that is far away does not.
+#[test]
+fn smocking_takes_up_the_edge_beside_it() {
+    let found = |wide: &str, up: &str, ease: &str| {
+        let source = SMOCKED
+            .replace("WIDE", wide)
+            .replace("UP", up)
+            .replace("EASE", ease);
+        findings(&design(&source))
+            .into_iter()
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found("58 * cm", "47 * cm", "28 / 30"), [""; 0]);
+    // Far below the waist, the smocking leaves the edge as it is, and it is gathered.
+    assert_eq!(found("58 * cm", "5 * cm", "28 / 30"), [""; 0]);
+    let short = SMOCKED
+        .replace("WIDE", "58 * cm")
+        .replace("UP", "47 * cm")
+        .replace("EASE", "0 * pct");
+    let short = short.replace("30 * cm, 12 * cm", "58 * cm, 12 * cm");
+    let short = findings(&design(&short));
+    assert!(
+        short.len() == 1
+            && short[0]
+                .message
+                .contains("takes up 280 mm of skirt.top, which leaves 300 mm"),
+        "{short:?}"
+    );
+    let over = found("50 * cm", "47 * cm", "20 / 30");
+    assert!(
+        over.iter()
+            .any(|m| m.contains("reaches 70 mm beyond the edge")),
+        "{over:?}"
+    );
+}
+
+#[test]
+fn patterns_of_smocking_are_checked() {
+    let start = "a = piece(\"a\", rectangle(\"r\", canvas, 60 * cm, 60 * cm))\n";
+    let made = design(&format!(
+        "{start}s = smock(a, 1 * cm, (10, 5), lines = [[(0, 0), (1, 1)], [(1, 2), (0, 3)]], repeat = (2, 4))\nrequire(\"wide\", s.flat_width, equals = 19 * cm)\nrequire(\"high\", s.flat_height, equals = 19 * cm)\nrequire(\"less\", s.width, at_most = 14 * cm)\nrequire(\"lower\", s.height, equals = 9 * cm)\nsteps([s])\n"
+    ));
+    let missed: Vec<_> = made
+        .requirements
+        .iter()
+        .filter(|r| r.miss() > r.within)
+        .map(|r| &r.name)
+        .collect();
+    assert!(missed.is_empty(), "{missed:?}");
+    for (call, says) in [
+        (
+            "smock(a, 1 * cm, (10, 5), lines = [[(0, 0), (1, 1)], [(1, 1), (0, 2)]], repeat = (2, 2))",
+            "two lines go through the place",
+        ),
+        (
+            "smock(a, 1 * cm, (10, 5), lines = [[(0, 0), (2, 0)]], repeat = (2, 2))",
+            "two lines go through the place",
+        ),
+        (
+            "smock(a, 1 * cm, (10, 5), lines = [[(0, 0)]], repeat = (2, 2))",
+            "a line as a list of places",
+        ),
+        ("smock(a, 1 * cm, (10, 5), repeat = (2, 2))", "go together"),
+        ("smock(a, 1 * cm, (1.5, 5))", "a whole number from 1 to 200"),
+    ] {
+        let found = evaluate("test.star", &format!("{START}{start}{call}\n"))
+            .expect_err(says)
+            .message;
+        assert!(found.contains(says), "{call}: {found}");
+    }
+}

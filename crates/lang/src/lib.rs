@@ -21,6 +21,7 @@ mod reshape;
 mod rims;
 mod scope;
 mod seams;
+mod smocking;
 mod steps;
 mod trims;
 mod value;

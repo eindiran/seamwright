@@ -483,6 +483,47 @@ impl<'a> Words<'a> {
         runs(self.design, &whole(edges))
     }
 
+    fn attach(&self, operation: &Operation, what: &Attached, piece: &str, mark: &str) -> String {
+        match what {
+            Attached::Trim { trim, .. } if strap_on_line(self.design, operation).is_some() => {
+                format!("stitch {trim} onto {piece} along \"{mark}\", close to both edges")
+            }
+            Attached::Trim { trim, end: None } => {
+                format!("stitch {trim} onto {piece} at \"{mark}\", close to its edges")
+            }
+            Attached::Trim {
+                trim,
+                end: Some(end),
+            } => {
+                let end = end.edge();
+                format!("stitch {trim}.{end} onto {piece} at \"{mark}\", with a box and a cross")
+            }
+            Attached::Hardware { what } => format!("set a {what} on {piece} at \"{mark}\""),
+            Attached::Form { piece: form, .. } => {
+                format!(
+                    "sew {form} onto {piece} at \"{mark}\" by hand, with its open edges turned under"
+                )
+            }
+        }
+    }
+
+    fn smock(&self, piece: &str, count: usize, flat: &[f64; 2], finished: &[f64; 2]) -> String {
+        let units = self.design.units;
+        let size = |[wide, high]: &[f64; 2]| {
+            format!(
+                "{} x {} {}",
+                units.about(*wide),
+                units.about(*high),
+                units.name()
+            )
+        };
+        format!(
+            "smock {piece} from its wrong side: draw the points of each of the {count} lines together with a few small stitches, and knot the thread. The part of {} is at most {} then",
+            size(flat),
+            size(finished)
+        )
+    }
+
     /// How a closure is put on, by both halves or by one.
     fn set(&self, name: &str, half: Option<usize>) -> String {
         let closure = &self.design.closures[name];
@@ -596,29 +637,7 @@ impl<'a> Words<'a> {
             Operation::Finish { edges } => self.finish(edges),
             Operation::Press { target } => format!("press {}", self.target(target)),
             Operation::Topstitch { target } => format!("topstitch {}", self.target(target)),
-            Operation::Attach { what, piece, mark } => match what {
-                Attached::Trim { trim, .. } if strap_on_line(self.design, operation).is_some() => {
-                    format!("stitch {trim} onto {piece} along \"{mark}\", close to both edges")
-                }
-                Attached::Trim { trim, end: None } => {
-                    format!("stitch {trim} onto {piece} at \"{mark}\", close to its edges")
-                }
-                Attached::Trim {
-                    trim,
-                    end: Some(end),
-                } => {
-                    let end = end.edge();
-                    format!(
-                        "stitch {trim}.{end} onto {piece} at \"{mark}\", with a box and a cross"
-                    )
-                }
-                Attached::Hardware { what } => format!("set a {what} on {piece} at \"{mark}\""),
-                Attached::Form { piece: form, .. } => {
-                    format!(
-                        "sew {form} onto {piece} at \"{mark}\" by hand, with its open edges turned under"
-                    )
-                }
-            },
+            Operation::Attach { what, piece, mark } => self.attach(operation, what, piece, mark),
             Operation::SewOn {
                 piece, onto, edges, ..
             } => format!(
@@ -626,6 +645,12 @@ impl<'a> Words<'a> {
                 self.edges(edges)
             ),
             Operation::Set { closure, half } => self.set(closure, *half),
+            Operation::Smock {
+                piece,
+                lines,
+                flat_mm,
+                finished_mm,
+            } => self.smock(piece, lines.len(), flat_mm, finished_mm),
             Operation::Stitch { piece, along } => self.stitch(work, piece, along),
             Operation::Stack { .. } => {
                 let layers = stack_layers(self.design, index).into_iter();
@@ -1136,6 +1161,10 @@ pub fn worked_lines(design: &Design, step: &Operation) -> Vec<(String, Vec<Vec<P
             let mark = design.panel_of(piece).and_then(|p| p.marks.get(mark));
             let mark = mark.into_iter().cloned();
             mark.map(|line| (piece.as_str(), line)).collect()
+        }
+        Operation::Smock { piece, lines, .. } => {
+            let lines = lines.iter().cloned();
+            lines.map(|line| (piece.as_str(), line)).collect()
         }
         Operation::Set { closure, half } => {
             let halves = design.closures[closure].halves.iter().enumerate();

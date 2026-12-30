@@ -204,6 +204,14 @@ impl<'a> Handling<'a, '_> {
             }
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Stitch { piece, along } => self.stitch(piece, along),
+            Operation::Smock { piece, lines, .. } => {
+                // Worked by hand, so only a form that is closed is in the way.
+                let what = format!("the smocking on \"{piece}\"");
+                let lines = lines.iter().map(|line| (piece.as_str(), line.as_slice()));
+                let mut found = self.on_flat_work(&what, lines);
+                found.retain(|(ease, ..)| *ease == Ease::Impossible);
+                found
+            }
             Operation::Set { closure, half } => {
                 let closure = &self.design.closures[closure];
                 let halves = closure.halves.iter().enumerate();
@@ -676,6 +684,34 @@ impl<'a> Handling<'a, '_> {
         }
     }
 
+    /// The worst place of some lines that are worked where the work should lie flat.
+    fn on_flat_work<'l>(
+        &self,
+        what: &str,
+        lines: impl Iterator<Item = (&'l str, &'l [Point])>,
+    ) -> Vec<Found> {
+        let before = |seam: Option<&str>| {
+            seam.map(|s| format!("do it before seam \"{s}\", while the work lies flat"))
+        };
+        let of_line = |(on, line): (&str, &[Point])| match self.inside(on, line) {
+            Inside::Flat => self.roll(what, on, self.beside_line(on, line)),
+            Inside::Closed(seam) => {
+                let reason = format!("{what} goes through a closed form with no opening");
+                Some((Ease::Impossible, reason, before(seam)))
+            }
+            Inside::Tube(tube) => {
+                let (ease, reason) = self.reach_into(on, tube.around_mm, tube.depth_mm);
+                let instead = before(self.last_sewn(&tube.seams));
+                (ease != Ease::Natural)
+                    .then(|| (ease, format!("{what} is inside {reason}"), instead))
+            }
+        };
+        let mut found: Vec<Found> = lines.filter_map(of_line).collect();
+        found.sort_by_key(|(ease, ..)| *ease != Ease::Impossible);
+        found.truncate(1);
+        found
+    }
+
     /// Lines of stitching through a piece and what lies under it.
     fn stitch(&self, piece: &'a str, along: &[Stitching]) -> Vec<Found> {
         let what = format!("the stitching on \"{piece}\"");
@@ -687,28 +723,8 @@ impl<'a> Handling<'a, '_> {
         let is_sewn = |seam: &str| self.work.sewn.contains(seam);
         let lines = |along| stitched::lines(self.design, piece, along, is_sewn);
         let lines: Vec<(&str, Vec<Point>)> = along.iter().flat_map(lines).collect();
-        let before = |seam: Option<&str>| {
-            seam.map(|s| format!("stitch it before seam \"{s}\", while the work lies flat"))
-        };
-        let mut found = Vec::new();
-        for (on, line) in &lines {
-            found.extend(match self.inside(on, line) {
-                Inside::Flat => self.roll(&what, on, self.beside_line(on, line)),
-                Inside::Closed(seam) => {
-                    let reason = format!("{what} goes through a closed form with no opening");
-                    Some((Ease::Impossible, reason, before(seam)))
-                }
-                Inside::Tube(tube) => {
-                    let (ease, reason) = self.reach_into(on, tube.around_mm, tube.depth_mm);
-                    let instead = before(self.last_sewn(&tube.seams));
-                    (ease != Ease::Natural)
-                        .then(|| (ease, format!("{what} is inside {reason}"), instead))
-                }
-            });
-        }
-        // The worst place tells enough.
-        found.sort_by_key(|(ease, ..)| *ease != Ease::Impossible);
-        found.truncate(1);
+        let lines = lines.iter().map(|(on, line)| (*on, line.as_slice()));
+        let mut found = self.on_flat_work(&what, lines);
         found.extend(thickness(
             self.pressed_through(piece),
             &what,

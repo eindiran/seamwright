@@ -211,7 +211,7 @@ impl<'a> Work<'a> {
                 });
                 again.collect()
             }
-            Operation::Stitch { .. } | Operation::Manual => Vec::new(),
+            Operation::Stitch { .. } | Operation::Smock { .. } | Operation::Manual => Vec::new(),
         }
     }
 

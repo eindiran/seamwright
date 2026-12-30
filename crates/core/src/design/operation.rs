@@ -98,6 +98,15 @@ pub enum Operation {
         piece: String,
         along: Vec<Stitching>,
     },
+    /// Draw the points of each line together, by hand.
+    Smock {
+        piece: String,
+        /// On the panel of the piece.
+        lines: Vec<Vec<Point>>,
+        /// Across and up, before and after.
+        flat_mm: [f64; 2],
+        finished_mm: [f64; 2],
+    },
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {
         pieces: Vec<String>,
