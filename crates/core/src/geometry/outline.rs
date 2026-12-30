@@ -281,8 +281,7 @@ pub(crate) fn offset(sides: &[Side]) -> Vec<Point> {
     let n = kept.len();
     let direction = |i: usize| unit(kept[(i + 1) % n].from - kept[i].from);
     let mut out = Vec::new();
-    // Corners where the outline turns inward, with how far their allowances may cross.
-    let mut inner_corners: Vec<(Point, f64)> = Vec::new();
+    let mut inner_corners: Vec<InnerCorner> = Vec::new();
     for i in 0..n {
         let before = (i + n - 1) % n;
         let corner = kept[i].from;
@@ -314,7 +313,11 @@ pub(crate) fn offset(sides: &[Side]) -> Vec<Point> {
             if is_inward || (is_outward && corner.distance(tip) <= MITER_LIMIT * w0.max(w1) + 1e-9)
             {
                 if is_inward && cross.abs() > SMOOTH_TURN {
-                    inner_corners.push((tip, CROSSING_LIMIT * w0.max(w1)));
+                    inner_corners.push(InnerCorner {
+                        tip,
+                        ends: [p0, p1],
+                        reach: CROSSING_LIMIT * w0.max(w1),
+                    });
                 }
                 out.push(tip);
                 continue;
@@ -332,28 +335,45 @@ pub(crate) fn offset(sides: &[Side]) -> Vec<Point> {
             out.push(p1);
         }
     }
-    for (tip, reach) in inner_corners {
-        out = without_loop(out, tip, reach);
+    for corner in inner_corners {
+        out = without_loop(out, &corner);
     }
     out
 }
 
+/// A corner where the outline turns inward, so that the allowances of its two sides cross.
+struct InnerCorner {
+    /// Where the cut lines of the two sides cross, if both are long enough.
+    tip: Point,
+    /// Where the cut line of the side before it ends, and where that of the side after it starts.
+    ends: [Point; 2],
+    /// How far from the corner the two may cross.
+    reach: f64,
+}
+
 /// Joins two curved cut lines at an inner corner of the outline.
 ///
-/// The sides of a flattened curve are short, so the two lines go past the place where they cross,
-/// and make a small loop there. The loop is cut off when it stays within `reach` of the corner's
-/// tip. A longer one is an overlap that the author has to know about.
-fn without_loop(points: Vec<Point>, tip: Point, reach: f64) -> Vec<Point> {
-    let Some(at) = points.iter().position(|p| *p == tip) else {
+/// The sides of a flattened curve are short, so the two lines can cross past the sides at the corner,
+/// and the tip lies beyond them. What goes past the crossing is cut off when it stays within reach. A
+/// longer one is an overlap that the author has to know about.
+fn without_loop(points: Vec<Point>, corner: &InnerCorner) -> Vec<Point> {
+    let Some(at) = points.iter().position(|p| *p == corner.tip) else {
         return points;
     };
     let n = points.len();
-    let ahead = |i: usize| points[(at + i) % n];
-    let behind = |i: usize| points[(at + n - i) % n];
+    let [before, after] = corner.ends;
+    let ahead = |i: usize| if i == 0 { after } else { points[(at + i) % n] };
+    let behind = |i: usize| {
+        if i == 0 {
+            before
+        } else {
+            points[(at + n - i) % n]
+        }
+    };
     let near = |walk: &dyn Fn(usize) -> Point| {
         let mut walked = 0.0;
         let within = |i: &usize| {
-            let is_near = walked <= reach;
+            let is_near = walked <= corner.reach;
             walked += walk(*i).distance(walk(i + 1));
             is_near
         };
@@ -363,7 +383,7 @@ fn without_loop(points: Vec<Point>, tip: Point, reach: f64) -> Vec<Point> {
     let mut widest: Option<(usize, usize, Point)> = None;
     for i in 0..sides_ahead {
         for j in 0..sides_behind {
-            // The two sides at the tip itself touch there.
+            // The sides at the corner itself cross in the tip.
             if i + j == 0 || widest.is_some_and(|(a, b, _)| i + j <= a + b) {
                 continue;
             }

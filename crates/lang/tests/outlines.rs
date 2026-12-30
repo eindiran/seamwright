@@ -3,7 +3,7 @@
 mod common;
 
 use common::evaluate;
-use seamwright_core::{Panel, Point, check, corner_angles};
+use seamwright_core::{Panel, Point, check, corner_angles, patterns};
 
 fn source(path: &str, rest: &str) -> String {
     format!(
@@ -98,6 +98,41 @@ fn slanted_and_inner_corners_are_rounded() {
             + "q = piece(\"q\", p)\nfinish(edges(q), \"raw\", allowance = 1 * cm)\nsteps([press(q.low)])\n"),
     );
     assert_eq!(check(&design.unwrap()), []);
+}
+
+/// Where a curve meets a straight edge at an inner corner, the cut line has one corner, and nothing sticks out there.
+#[test]
+fn the_cut_line_of_an_inner_corner_has_no_spur() {
+    let design = evaluate(
+        "test.star",
+        r#"
+canvas = material("canvas", construction = "woven", usable_width = 140 * cm)
+shape = panel("shape", fabric = canvas,
+    points = {"a": (0 * cm, 0 * cm), "b": (17 * cm, 0 * cm), "h": (17 * cm, 8 * cm), "t": (23.5 * cm, 17 * cm), "d": (0 * cm, 17 * cm)},
+    edges = {
+        "low": line("a", "b"), "side": line("b", "h"),
+        "out": curve("h", (20.5 * cm, 9.6 * cm), (24.5 * cm, 13.2 * cm), "t"),
+        "top": line("t", "d"), "left": line("d", "a"),
+    })
+for name in ["there", "back"]:
+    finish(edges(piece(name, shape, mirrored = name == "back")), "raw", allowance = 1 * cm)
+"#,
+    );
+    let all = patterns(&design.unwrap());
+    // One pattern for both, or one for each.
+    assert!((1..=2).contains(&all.len()));
+    for line in all.iter().map(|pattern| &pattern.cut_line) {
+        let next = |i: usize| line[(i + 1) % line.len()] - line[i % line.len()];
+        for i in 0..line.len() {
+            let (before, after) = (next(i), next(i + 1));
+            let turn = before.cross(after).atan2(before.dot(after)).to_degrees();
+            assert!(
+                turn.abs() < 100.0,
+                "{turn} at {:?}",
+                line[(i + 1) % line.len()]
+            );
+        }
+    }
 }
 
 #[test]
