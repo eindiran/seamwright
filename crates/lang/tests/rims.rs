@@ -3,7 +3,7 @@
 mod common;
 
 use common::evaluate;
-use seamwright_core::{Code, Design, check};
+use seamwright_core::{Code, Design, EdgeShape, check};
 
 const START: &str = r#"load("@blocks/shapes.star", "circle", "rectangle")
 canvas = material("canvas", construction = "woven", usable_width = 140 * cm)
@@ -159,6 +159,58 @@ seam("base", rim_of(wall.bottom), base, allowance = 1 * cm)
     );
     assert_eq!(layers(&round, "base")[1].len(), 4);
     assert_joined(&round);
+}
+
+/// Unlike rims are not twisted against each other, whichever of their edges name them.
+#[test]
+fn the_corners_of_rims_meet() {
+    let quilt = |top: &str, back: &str| {
+        format!(
+            r#"load("@blocks/copies.star", "grid")
+square = rectangle("square", canvas, 10 * cm, 10 * cm)
+rows = [[piece("s%d%d" % (r, c), square) for c in range(4)] for r in range(4)]
+grid("top", rows)
+half = rectangle("half", cotton, 20 * cm, 40 * cm)
+left, right = piece("left", half), piece("right", half)
+seam("middle", left.right, right.left, allowance = 1 * cm)
+whole = piece("whole", rectangle("whole", cotton, 40 * cm, 40 * cm))
+seam("edge", rim_of({top}), whole, rim_of({back}), allowance = 1 * cm)
+"#
+        )
+    };
+    for top in ["rows[0][0].bottom", "rows[0][2].bottom", "rows[2][3].right"] {
+        for back in ["left.bottom", "right.bottom", "right.right"] {
+            let made = design(&quilt(top, back));
+            // Where the edges of each layer start that begin a side, along the seam.
+            let sides: Vec<Vec<f64>> = made.seams["edge"]
+                .layers
+                .iter()
+                .map(|layer| {
+                    let mut walked = 0.0;
+                    let mut out = Vec::new();
+                    let mut last = String::new();
+                    for run in &layer.runs {
+                        if run.edge != last {
+                            out.push(walked);
+                        }
+                        last.clone_from(&run.edge);
+                        let panel = made.panel_of(&run.piece).expect("a panel");
+                        walked += EdgeShape::new(panel, &panel.edges[&run.edge])
+                            .expect("an edge")
+                            .length_mm;
+                    }
+                    out
+                })
+                .collect();
+            let is_met =
+                |at: &f64, layer: &[f64]| layer.iter().any(|other| (at - other).abs() < 1.0);
+            let whole = &sides[1];
+            for layer in [&sides[0], &sides[2]] {
+                let is_straight = whole.iter().all(|at| is_met(at, layer));
+                assert!(is_straight, "{top}, {back}: {layer:?} {whole:?}");
+            }
+        }
+    }
 }
 
 #[test]

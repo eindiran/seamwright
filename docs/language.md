@@ -334,7 +334,7 @@ Sews two or more layers along one line. A layer is a piece, a rim, an edge, a li
   piece: `seam("around", front, back, but = "top", allowance = sa)`. The edges that lie on each other are found, and
   need no order
 - **Rims** go around together: `seam("top", rim_of(shell.front.top), rim_of(lining.front.top), allowance = sa)`. They need
-  no order either. Rims of unlike shapes meet at the edges that name them
+  no order either: their corners meet. Rims without corners start at the edges that name them
 - List every layer of edges **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
   direction: the way that its layer faces decides which of its ends meets which
 - The first layer lies at the bottom with its right side up, and the others lie on it with their right side down. So

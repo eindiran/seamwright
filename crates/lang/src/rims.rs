@@ -142,72 +142,197 @@ impl Ring {
     }
 }
 
+/// What differs by less does not tell which edges of two rims belong together.
+const ALIKE_MM: f64 = 1.0;
+
+/// A rim in the order in which a seam passes it.
+struct Passed<'a> {
+    edges: Vec<&'a OnRim>,
+    /// Whether the seam passes each edge from its last point to its first one.
+    is_reversed: Vec<bool>,
+    /// Where each edge starts, as a share of the way around.
+    starts: Vec<f64>,
+    /// The places among them where the work has a corner, once its pieces are sewn to each other.
+    corners: Vec<f64>,
+    length_mm: f64,
+}
+
+impl<'a> Passed<'a> {
+    fn new(design: &Design, ring: &'a Ring, index: usize, kind: SeamKind) -> Self {
+        let edges = ring.passed(index, kind);
+        let is_reversed = edges.iter().map(|one| {
+            let is_mirrored = one.edge.piece.as_ref().is_some_and(|p| p.mirrored);
+            kind.reverses(index, ring.face, is_mirrored)
+        });
+        let is_reversed: Vec<bool> = is_reversed.collect();
+        let length_mm: f64 = edges.iter().map(|e| e.edge.length_mm()).sum();
+        let starts = edges.iter().scan(0.0, |walked, one| {
+            let start = *walked / length_mm.max(1e-9);
+            *walked += one.edge.length_mm();
+            Some(start)
+        });
+        let starts: Vec<f64> = starts.collect();
+        let count = edges.len();
+        let is_corner = |i: &usize| {
+            let before = (*i + count - 1) % count;
+            turn(
+                end_of(design, edges[before], !is_reversed[before]),
+                end_of(design, edges[*i], is_reversed[*i]),
+            )
+        };
+        let corners = (0..count).filter(is_corner).map(|i| starts[i]).collect();
+        Self {
+            edges,
+            is_reversed,
+            starts,
+            corners,
+            length_mm,
+        }
+    }
+
+    /// How far the corners of two rims are apart, when they start at these edges. It is 0 when one of them has none.
+    fn twist(&self, own: usize, other: &Self, theirs: usize) -> f64 {
+        if self.corners.is_empty() || other.corners.is_empty() {
+            return 0.0;
+        }
+        let from = |rim: &Self, start: usize| -> Vec<f64> {
+            let start = rim.starts[start];
+            rim.corners
+                .iter()
+                .map(|at| (at - start).rem_euclid(1.0))
+                .collect()
+        };
+        let (a, b) = (from(self, own), from(other, theirs));
+        let nearest = |at: &f64, others: &[f64]| {
+            let away = others.iter().map(|other| {
+                let gap = (at - other).abs();
+                gap.min(1.0 - gap)
+            });
+            away.fold(1.0, f64::min)
+        };
+        let all = a.iter().map(|at| nearest(at, &b));
+        let all = all.chain(b.iter().map(|at| nearest(at, &a)));
+        all.sum::<f64>() * self.length_mm
+    }
+}
+
+/// The point where an edge starts or ends, with its piece and the angle inside of it. `None` within an edge.
+fn end_of<'a>(design: &'a Design, one: &OnRim, is_last: bool) -> Option<(String, &'a str, f64)> {
+    let (part, share) = if is_last {
+        let part = one.edge.parts.last()?;
+        (part, 1.0 - part.end)
+    } else {
+        let part = one.edge.parts.first()?;
+        (part, part.start)
+    };
+    if share.abs() > 1e-6 {
+        return None;
+    }
+    let edge = design.panels.get(&one.edge.panel)?.edges.get(&part.edge)?;
+    let point = if is_last { &edge.to } else { &edge.from };
+    let (Item::Piece { shape, .. } | Item::Panel { shape, .. }) = &*one.piece.0 else {
+        return None;
+    };
+    let (_, angle) = shape.corners.iter().find(|(name, _)| name == point)?;
+    Some((one.edge.piece.as_ref()?.name.clone(), point, *angle))
+}
+
+/// Whether the work has a corner where one edge ends and the next one starts.
+fn turn(end: Option<(String, &str, f64)>, start: Option<(String, &str, f64)>) -> bool {
+    const CORNER_DEG: f64 = 30.0;
+    let (Some(end), Some(start)) = (end, start) else {
+        return false;
+    };
+    let is_one = (&end.0, end.1) == (&start.0, start.1);
+    let inside = if is_one { end.2 } else { end.2 + start.2 };
+    (180.0 - inside).abs() > CORNER_DEG
+}
+
 /// The edges of rims in the order in which a seam passes them. Each one starts at the edge that its author named, unless
-/// it has as many edges as the first one and fits better from another one on.
+/// their corners or their edges fit better from another one on.
 pub(crate) fn paired(
     design: &Design,
     kind: SeamKind,
     rings: &[Ring],
 ) -> anyhow::Result<Vec<Vec<EdgeRef>>> {
-    let passed = rings.iter().enumerate().map(|(i, r)| r.passed(i, kind));
-    let passed: Vec<Vec<&OnRim>> = passed.collect();
-    let is_turned = |i: usize, one: &OnRim| {
-        let is_mirrored = one.edge.piece.as_ref().is_some_and(|p| p.mirrored);
-        kind.reverses(i, rings[i].face, is_mirrored)
+    let passed = rings.iter().enumerate();
+    let passed: Vec<Passed> = passed
+        .map(|(i, r)| Passed::new(design, r, i, kind))
+        .collect();
+    let first = &passed[0];
+    // The other rims have to come close to the corners of the first one, wherever that starts.
+    let twist = |own: usize| -> f64 {
+        let least = passed[1..].iter().map(|other| {
+            let all = (0..other.edges.len()).map(|start| first.twist(own, other, start));
+            all.fold(f64::INFINITY, f64::min)
+        });
+        least.sum()
+    };
+    let own = if twist(0) < ALIKE_MM {
+        0
+    } else {
+        let all = (0..first.edges.len()).map(|own| (own, twist(own)));
+        let best = all.min_by(|a, b| a.1.total_cmp(&b.1));
+        best.filter(|(_, best)| *best < twist(0) - ALIKE_MM)
+            .map_or(0, |(own, _)| own)
     };
     let mut out = Vec::new();
-    for (i, edges) in passed.iter().enumerate() {
-        let start = if i > 0 && edges.len() == passed[0].len() {
-            let is_over = |a: usize, b: usize| is_turned(0, passed[0][a]) != is_turned(i, edges[b]);
-            best_start(design, &passed[0], edges, is_over)?
+    for (i, other) in passed.iter().enumerate() {
+        let start = if i == 0 {
+            own
         } else {
-            0
+            best_start(design, first, own, other)?
         };
-        let order = edges[start..].iter().chain(&edges[..start]);
+        let order = other.edges[start..].iter().chain(&other.edges[..start]);
         out.push(order.map(|one| one.edge.clone()).collect());
     }
     Ok(out)
 }
 
-/// The edge of a rim that lies on the first one of another rim with as many edges: by their lengths, and then by the
-/// shapes of the pieces.
+/// The edge of a rim that starts where one of the first rim does: by their corners, and for as many edges by the lengths of
+/// these and the shapes of the pieces.
 fn best_start(
     design: &Design,
-    one: &[&OnRim],
-    other: &[&OnRim],
-    is_over: impl Fn(usize, usize) -> bool,
+    first: &Passed,
+    own: usize,
+    other: &Passed,
 ) -> anyhow::Result<usize> {
-    /// What differs by less does not tell which edges belong together.
-    const ALIKE_MM: f64 = 1.0;
-    let count = one.len();
-    let around = |edges: &[&OnRim]| -> f64 { edges.iter().map(|e| e.edge.length_mm()).sum() };
-    let scale = around(one) / around(other).max(1e-9);
-    let pairs = |start: usize| (0..count).map(move |k| (k, (start + k) % count));
-    let lengths = |start: usize| -> f64 {
-        let [a, b] = [one, other].map(|edges| move |i: usize| edges[i].edge.length_mm());
-        pairs(start).map(|(i, j)| (a(i) - scale * b(j)).abs()).sum()
+    let count = other.edges.len();
+    let mut starts: Vec<usize> = (0..count).collect();
+    let mut keep_least = |miss: &dyn Fn(usize) -> f64| {
+        let least = starts
+            .iter()
+            .map(|s| miss(*s))
+            .fold(f64::INFINITY, f64::min);
+        starts.retain(|start| miss(*start) < least + ALIKE_MM);
     };
-    let least = (0..count).map(lengths).fold(f64::INFINITY, f64::min);
-    let outlines = |edges: &[&OnRim]| -> anyhow::Result<Vec<Outline>> {
-        let outlines = edges.iter().map(|one| Outline::new(design, &one.piece));
-        outlines.collect()
-    };
-    let (ours, theirs) = (outlines(one)?, outlines(other)?);
-    let misses = |start: usize| -> f64 {
-        let miss = |(i, j): (usize, usize)| {
-            let names = [&one[i].edge.name, &other[j].edge.name];
-            ours[i].miss_where(&theirs[j], names, is_over(i, j))
+    keep_least(&|start| first.twist(own, other, start));
+    if count == first.edges.len() {
+        let scale = first.length_mm / other.length_mm.max(1e-9);
+        let pairs =
+            |start: usize| (0..count).map(move |k| ((own + k) % count, (start + k) % count));
+        keep_least(&|start| {
+            let miss = |(a, b): (usize, usize)| {
+                (first.edges[a].edge.length_mm() - scale * other.edges[b].edge.length_mm()).abs()
+            };
+            pairs(start).map(miss).sum()
+        });
+        let outlines = |rim: &Passed| -> anyhow::Result<Vec<Outline>> {
+            let outlines = rim.edges.iter().map(|one| Outline::new(design, &one.piece));
+            outlines.collect()
         };
-        pairs(start).map(miss).sum()
-    };
-    let mut best = (0, f64::INFINITY);
-    for start in (0..count).filter(|s| lengths(*s) < least + ALIKE_MM) {
-        let miss = misses(start);
-        if miss < best.1 - ALIKE_MM {
-            best = (start, miss);
-        }
+        let (ours, theirs) = (outlines(first)?, outlines(other)?);
+        keep_least(&|start| {
+            let miss = |(a, b): (usize, usize)| {
+                let names = [&first.edges[a].edge.name, &other.edges[b].edge.name];
+                let is_over = first.is_reversed[a] != other.is_reversed[b];
+                ours[a].miss_where(&theirs[b], names, is_over)
+            };
+            pairs(start).map(miss).sum()
+        });
     }
-    Ok(best.0)
+    // As the author named it, or the next one after that.
+    Ok(starts.first().copied().unwrap_or(0))
 }
 
 #[starlark_module]
