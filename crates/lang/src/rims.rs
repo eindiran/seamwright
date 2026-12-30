@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
-use seamwright_core::{Design, EdgeName, EdgeRun, Face, SeamKind, rim};
+use seamwright_core::{Design, EdgeName, EdgeRun, Face, SeamKind, Vec2, rim};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
@@ -150,6 +150,8 @@ struct Passed<'a> {
     edges: Vec<&'a OnRim>,
     /// Whether the seam passes each edge from its last point to its first one.
     is_reversed: Vec<bool>,
+    /// The direction of each edge as it lies in the seam, seen from above, with its grain up.
+    ways: Vec<Vec2>,
     /// Where each edge starts, as a share of the way around.
     starts: Vec<f64>,
     /// The places among them where the work has a corner, once its pieces are sewn to each other.
@@ -165,6 +167,14 @@ impl<'a> Passed<'a> {
             kind.reverses(index, ring.face, is_mirrored)
         });
         let is_reversed: Vec<bool> = is_reversed.collect();
+        let ways = edges.iter().zip(&is_reversed).map(|(one, is_reversed)| {
+            let is_mirrored = one.edge.piece.as_ref().is_some_and(|p| p.mirrored);
+            let is_turned_over = (ring.face == Face::Down) != is_mirrored;
+            let way = way_of(design, &one.edge).unwrap_or_default();
+            let way = if *is_reversed { -way } else { way };
+            Vec2::new(if is_turned_over { -way.x } else { way.x }, way.y)
+        });
+        let ways = ways.collect();
         let length_mm: f64 = edges.iter().map(|e| e.edge.length_mm()).sum();
         let starts = edges.iter().scan(0.0, |walked, one| {
             let start = *walked / length_mm.max(1e-9);
@@ -184,6 +194,7 @@ impl<'a> Passed<'a> {
         Self {
             edges,
             is_reversed,
+            ways,
             starts,
             corners,
             length_mm,
@@ -214,6 +225,32 @@ impl<'a> Passed<'a> {
         let all = all.chain(b.iter().map(|at| nearest(at, &a)));
         all.sum::<f64>() * self.length_mm
     }
+
+    /// How far the grains of two rims lean from each other, when they start at these edges: the mean angle between the
+    /// edges that lie on each other, times the length of the rim.
+    fn lean(&self, own: usize, other: &Self, theirs: usize) -> f64 {
+        const STEPS: u32 = 48;
+        let way = |rim: &Self, start: usize, share: f64| -> Vec2 {
+            let at = (rim.starts[start] + share).rem_euclid(1.0);
+            let edge = rim.starts.iter().rposition(|s| *s <= at + 1e-9);
+            rim.ways[edge.unwrap_or(0)]
+        };
+        let one = |k: u32| {
+            let share = (f64::from(k) + 0.5) / f64::from(STEPS);
+            let (a, b) = (way(self, own, share), way(other, theirs, share));
+            a.cross(b).atan2(a.dot(b)).abs()
+        };
+        (0..STEPS).map(one).sum::<f64>() / f64::from(STEPS) * self.length_mm
+    }
+}
+
+/// From the start of an edge to its end, as it is drawn.
+fn way_of(design: &Design, edge: &EdgeRef) -> Option<Vec2> {
+    let panel = design.panels.get(&edge.panel)?;
+    let point = |name: &String| panel.points.get(name).copied();
+    let first = panel.edges.get(&edge.parts.first()?.edge)?;
+    let last = panel.edges.get(&edge.parts.last()?.edge)?;
+    Some(point(&last.to)? - point(&first.from)?)
 }
 
 /// The point where an edge starts or ends, with its piece and the angle inside of it. `None` within an edge.
@@ -259,26 +296,36 @@ pub(crate) fn paired(
     let passed: Vec<Passed> = passed
         .map(|(i, r)| Passed::new(design, r, i, kind))
         .collect();
-    let first = &passed[0];
-    // The other rims have to come close to the corners of the first one, wherever that starts.
+    // All of them lie on the first one that has corners.
+    let led = passed.iter().position(|p| !p.corners.is_empty());
+    let led = led.unwrap_or(0);
+    let first = &passed[led];
+    // The other rims have to come close to its corners, wherever it starts.
     let twist = |own: usize| -> f64 {
-        let least = passed[1..].iter().map(|other| {
+        let others = passed.iter().enumerate().filter(|(i, _)| *i != led);
+        let least = others.map(|(_, other)| {
             let all = (0..other.edges.len()).map(|start| first.twist(own, other, start));
             all.fold(f64::INFINITY, f64::min)
         });
         least.sum()
     };
-    let own = if twist(0) < ALIKE_MM {
-        0
-    } else {
-        let all = (0..first.edges.len()).map(|own| (own, twist(own)));
-        let best = all.min_by(|a, b| a.1.total_cmp(&b.1));
-        best.filter(|(_, best)| *best < twist(0) - ALIKE_MM)
-            .map_or(0, |(own, _)| own)
-    };
+    let all: Vec<f64> = (0..first.edges.len()).map(twist).collect();
+    let least = all.iter().copied().fold(f64::INFINITY, f64::min);
+    let good = (0..all.len()).filter(|own| all[*own] < least + ALIKE_MM);
+    let good: Vec<usize> = good.collect();
+    // The first rim starts where its author named it, if it can.
+    let mut own = good.first().copied().unwrap_or(0);
+    if led > 0 {
+        for start in &good {
+            if best_start(design, first, *start, &passed[0])? == 0 {
+                own = *start;
+                break;
+            }
+        }
+    }
     let mut out = Vec::new();
     for (i, other) in passed.iter().enumerate() {
-        let start = if i == 0 {
+        let start = if i == led {
             own
         } else {
             best_start(design, first, own, other)?
@@ -289,8 +336,8 @@ pub(crate) fn paired(
     Ok(out)
 }
 
-/// The edge of a rim that starts where one of the first rim does: by their corners, and for as many edges by the lengths of
-/// these and the shapes of the pieces.
+/// The edge of a rim that starts where one of the first rim does: by their corners, for as many edges by the lengths of
+/// these and the shapes of the pieces, and then by the grain.
 fn best_start(
     design: &Design,
     first: &Passed,
@@ -330,6 +377,9 @@ fn best_start(
             };
             pairs(start).map(miss).sum()
         });
+    }
+    if !first.corners.is_empty() && !other.corners.is_empty() {
+        keep_least(&|start| first.lean(own, other, start));
     }
     // As the author named it, or the next one after that.
     Ok(starts.first().copied().unwrap_or(0))
