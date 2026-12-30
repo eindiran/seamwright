@@ -24,3 +24,4 @@ pub use instructions::{Instruction, cut_list, instructions, worked_lines};
 pub use kurbo::{Point, Vec2};
 pub use pattern::{Cut, Label, Notch, Part, Pattern, few, parts, patterns, seam_letters};
 pub use solve::solve;
+pub use work::rim::rim;

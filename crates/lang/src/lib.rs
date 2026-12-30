@@ -16,6 +16,7 @@ mod number;
 mod outline;
 mod panels;
 mod places;
+mod rims;
 mod scope;
 mod seams;
 mod steps;
@@ -68,6 +69,7 @@ fn globals() -> Globals {
         .with(panels::functions)
         .with(outline::functions)
         .with(places::functions)
+        .with(rims::functions)
         .with(seams::functions)
         .with(trims::functions)
         .with(steps::functions)

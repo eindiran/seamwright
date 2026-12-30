@@ -270,18 +270,31 @@ or several, and the list starts after them. `backward` lists them the other way 
 face down. The list starts with the same edge then, so that edge has to be symmetric. A mirrored piece is turned around
 already, and needs no `backward`.
 
+### rim_of
+
+`rim_of(edge)`
+
+The rim that an edge lies on: all edges that run on from it around an opening of the work, over the seams that are made so
+far. The upper rim of a tube is `rim_of(front.top)`, whatever pieces it has.
+
+- A rim is taken wherever a list of edges is: `hem(rim, ...)`, `turn(through = rim)`, `total_length(rim)`
+- `rim.length` is its length, and `rim.edges` the list
+- A `seam()` of two rims, or of a rim and a whole piece such as a base, finds out how they lie on each other
+
 ## Seams
 
 ### seam
 
 `seam(name, *layers, but = None, allowance, kind = "plain", opening = None, open_for = None, caught = [])`
 
-Sews two or more layers along one line. A layer is a piece, an edge, a list of edges that follow each other, or a
+Sews two or more layers along one line. A layer is a piece, a rim, an edge, a list of edges that follow each other, or a
 `layer()` of one of them.
 
 - **Pieces** of one shape, or of like ones, are sewn all around, or `but` for the edges with these names on the first
   piece: `seam("around", front, back, but = "top", allowance = sa)`. The edges that lie on each other are found, and
   need no order
+- **Rims** go around together: `seam("top", rim_of(shell.front.top), rim_of(lining.front.top), allowance = sa)`. They need
+  no order either. Rims of unlike shapes meet at the edges that name them
 - List every layer of edges **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
   direction: the way that its layer faces decides which of its ends meets which
 - The first layer lies at the bottom with its right side up, and the others lie on it with their right side down. So

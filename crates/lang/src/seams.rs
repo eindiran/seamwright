@@ -3,6 +3,8 @@
 
 #![expect(clippy::too_many_arguments, reason = "authors pass long lists by name")]
 
+use std::sync::Arc;
+
 use anyhow::{Context, bail};
 use seamwright_core::{
     Caught, Construction, Design, EdgeName, EdgeRun, Face, Finish, HeldZip, Kind, Layer, Seam,
@@ -22,6 +24,7 @@ use crate::args::{
 use crate::lay::{Lying, paired};
 use crate::number::{Dimension, Number};
 use crate::places::{is_spot, share_on};
+use crate::rims::{Ring, paired as paired_rims};
 use crate::scope::named;
 use crate::value::{EdgePart, EdgeRef, Item, ItemValue, Place};
 
@@ -220,6 +223,13 @@ fn pair_edges(
     kind: SeamKind,
     left_out: &[String],
 ) -> anyhow::Result<()> {
+    let is_rim = |l: &WrittenLayer| {
+        let whole = l.whole.as_ref();
+        whole.is_some_and(|w| matches!(&*w.0, Item::Rim(_)))
+    };
+    if layers.iter().any(is_rim) {
+        return pair_rims(layers, design, kind, left_out);
+    }
     let is_padding = if kind == SeamKind::Bound {
         vec![false; layers.len()]
     } else {
@@ -228,9 +238,7 @@ fn pair_edges(
     let mut lying = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         let Some(piece) = &layer.whole else {
-            bail!(
-                "some layers are pieces, and others lists of edges. Give all of them in one of the two ways"
-            );
+            bail!("some layers are pieces, and others lists of edges. {ONE_WAY}");
         };
         let Item::Piece { piece: known, .. } = &*piece.0 else {
             bail!("{piece} is no piece");
@@ -242,6 +250,31 @@ fn pair_edges(
         });
     }
     for (layer, edges) in layers.iter_mut().zip(paired(design, &lying, left_out)?) {
+        layer.edges = edges;
+    }
+    Ok(())
+}
+
+const ONE_WAY: &str = "Give all of them in one of the two ways";
+
+/// Finds the order of the edges of layers that are rims, or pieces that are sewn on all around.
+fn pair_rims(
+    layers: &mut [WrittenLayer],
+    design: &Design,
+    kind: SeamKind,
+    left_out: &[String],
+) -> anyhow::Result<()> {
+    if !left_out.is_empty() {
+        bail!("but leaves out edges of pieces, and a rim goes all around");
+    }
+    let ring = |layer: &WrittenLayer| {
+        let Some(whole) = &layer.whole else {
+            bail!("some layers are rims, and others lists of edges. {ONE_WAY}");
+        };
+        Ring::new(whole, layer.face)
+    };
+    let rings: Vec<Ring> = layers.iter().map(ring).collect::<anyhow::Result<_>>()?;
+    for (layer, edges) in layers.iter_mut().zip(paired_rims(design, kind, &rings)?) {
         layer.edges = edges;
     }
     Ok(())
@@ -399,23 +432,24 @@ fn runs(edge: EdgeRef, is_reversed: impl Fn(bool) -> bool) -> Vec<EdgeRun> {
     runs
 }
 
-/// The edges of a layer, or a piece with all of its edges.
+/// The edges of a layer, or a piece or a rim with all of its edges.
 fn edges_or_piece(value: Value<'_>) -> anyhow::Result<(Vec<EdgeRef>, Option<ItemValue>)> {
-    let piece = ItemValue::of(value).filter(|i| matches!(&**i, Item::Piece { .. }));
-    let Some(piece) = piece.map(ItemValue) else {
+    let is_whole = |i: &Arc<Item>| matches!(&**i, Item::Piece { .. } | Item::Rim(_));
+    let Some(piece) = ItemValue::of(value).filter(is_whole).map(ItemValue) else {
         return Ok((edge_refs(value)?, None));
     };
+    if matches!(&*piece.0, Item::Rim(_)) {
+        return Ok((edge_refs(value)?, Some(piece)));
+    }
     let edges = piece.around(&[], false)?;
-    let edges = edges.iter().filter_map(|edge| match &*edge.0 {
-        Item::Edge(edge) => Some(edge.clone()),
-        _ => None,
-    });
+    let edges = edges.iter().filter_map(ItemValue::as_edge);
     Ok((edges.collect(), Some(piece)))
 }
 
 /// A layer as an author wrote it, with its edges in the order given.
 struct WrittenLayer {
     edges: Vec<EdgeRef>,
+    /// The piece or the rim, for a layer that is one with all its edges.
     whole: Option<ItemValue>,
     face: Face,
     is_face_given: bool,
@@ -471,7 +505,8 @@ impl WrittenLayer {
             let name = &edge.piece.as_ref()?.name;
             let material = design.material_of(name)?;
             let is_thick = material.thickness_mm.is_none_or(|t| t > LOFTY_MM);
-            let is_whole = self.whole.is_some()
+            let is_piece = |whole: &ItemValue| matches!(&*whole.0, Item::Piece { .. });
+            let is_whole = self.whole.as_ref().is_some_and(is_piece)
                 || self.edges.iter().map(|e| e.parts.len()).sum::<usize>() == panel.outline.len();
             let has_no_sides = material.construction == Construction::Nonwoven;
             Some(

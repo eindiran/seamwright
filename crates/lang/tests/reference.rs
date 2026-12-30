@@ -47,6 +47,7 @@ fn every_function_is_documented() {
         include_str!("../src/outline.rs"),
         include_str!("../src/panels.rs"),
         include_str!("../src/places.rs"),
+        include_str!("../src/rims.rs"),
         include_str!("../src/scope.rs"),
         include_str!("../src/seams.rs"),
         include_str!("../src/steps.rs"),

@@ -100,7 +100,7 @@ fn is_first_end((name, dart): &(&String, &Dart)) -> bool {
 }
 
 /// What a design file can ask about a panel that is ready.
-fn shape_of(panel: &Panel) -> Shape {
+pub(crate) fn shape_of(panel: &Panel) -> Shape {
     let length = |name: &String| {
         // An edge to an unknown point is reported by the structure check, with a better message.
         let shape = panel.edges.get(name).and_then(|e| EdgeShape::new(panel, e));
