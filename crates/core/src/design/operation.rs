@@ -37,6 +37,16 @@ pub enum Attached {
     Form { piece: String, edges: Vec<EdgeName> },
 }
 
+/// Where a piece is stitched.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stitching {
+    /// A mark of the piece that is a line.
+    Mark(String),
+    /// Parallel rows over the piece and all that lies flat with it. The angle is counted from the right, as the piece
+    /// is drawn.
+    Rows { apart_mm: f64, angle_deg: f64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
     /// Sew a seam, apart from its opening.
@@ -75,6 +85,11 @@ pub enum Operation {
         /// Where the origin of the piece's panel lies on the other panel.
         at: Point,
         edges: Vec<EdgeName>,
+    },
+    /// Stitch along lines, through a piece and all that it lies on.
+    Stitch {
+        piece: String,
+        along: Vec<Stitching>,
     },
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {

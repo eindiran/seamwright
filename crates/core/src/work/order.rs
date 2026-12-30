@@ -16,7 +16,7 @@ use crate::work::stack::fabric_layers;
 use crate::work::{Work, stack};
 use crate::{
     Attached, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Kind, Layer, Operation, Seam,
-    SeamKind, Step, Target,
+    SeamKind, Step, Stitching, Target,
 };
 
 const TURNED_BACK: &str = "it was right side out, and the last turn() brought its right sides back inside: take that one out";
@@ -115,6 +115,7 @@ pub(crate) fn check(design: &Design, joins_fit: bool) -> Vec<Diagnostic> {
         let at = design.source(Kind::Step, &i.to_string());
         let mut here = rate(&work, &outlines, i);
         here.extend(work.apply(step));
+        here.extend(work.stitched_too_early(i));
         found.extend(here.into_iter().map(|d| d.at(at.clone())));
     }
     found.extend(work.leftovers());
@@ -196,8 +197,45 @@ impl<'a> Work<'a> {
             Operation::Stuff {
                 through, size_mm, ..
             } => self.stuff(through, size_mm.is_some()),
-            Operation::Manual => Vec::new(),
+            Operation::Stitch { .. } | Operation::Manual => Vec::new(),
         }
+    }
+
+    /// Stitching that is to hold a pocket down, or a quilt together, comes when that lies in its place.
+    fn stitched_too_early(&self, index: usize) -> Option<Diagnostic> {
+        let step = &self.design.steps[index];
+        let Operation::Stitch { piece, along } = &step.operation else {
+            return None;
+        };
+        if step.note.is_some() {
+            return None;
+        }
+        let is_rows = along.iter().any(|a| matches!(a, Stitching::Rows { .. }));
+        let own = self.joined_to(piece);
+        let later = self.design.steps[index + 1..].iter();
+        let mut later = later.zip(index + 2..).filter_map(|(step, number)| {
+            let what = match &step.operation {
+                Operation::SewOn {
+                    piece: patch, onto, ..
+                } if patch == piece => {
+                    format!("sews it onto \"{onto}\"")
+                }
+                Operation::Stack { pieces }
+                    if is_rows && pieces.iter().any(|p| own.contains(&p.as_str())) =>
+                {
+                    "lays it on other layers".to_owned()
+                }
+                _ => return None,
+            };
+            Some((number, what))
+        });
+        let (number, what) = later.next()?;
+        let message = format!(
+            "\"{piece}\" is stitched before step {number} {what}, so the stitching goes through \"{piece}\" alone"
+        );
+        Some(Diagnostic::warning(Code::StepOrder, message).with_help(
+            "stitch() after that step. If it is meant for this layer alone, say so in the note",
+        ))
     }
 
     fn sew(&mut self, name: &'a str) -> Vec<Diagnostic> {

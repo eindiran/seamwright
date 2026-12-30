@@ -10,7 +10,7 @@ use crate::geometry::path::Path;
 use crate::geometry::trim::{corners, spans};
 use crate::sewability::machine::{LIFT, THICKNESS};
 use crate::sewability::{Ease, Found, Handling};
-use crate::{Construction, EdgeName, Finish, Made, Material, Seam, TrimEnd};
+use crate::{Construction, EdgeName, Finish, Made, Material, Operation, Seam, TrimEnd};
 
 /// Layers that lie on each other.
 #[derive(Debug, Clone, Copy, Default)]
@@ -119,6 +119,30 @@ impl<'a> Handling<'a, '_> {
             .iter()
             .map(|name| Some(self.area(name) * thick(name)?));
         Some(volume.sum::<Option<f64>>()? / self.widest(&layers))
+    }
+
+    /// All that lies on each other at a piece, under the foot. A pocket counts with what it is sewn onto.
+    pub(super) fn pressed_through(&self, piece: &str) -> Option<Stack> {
+        let mut layers = self.layered_with(piece);
+        let steps = self.design.steps.iter();
+        let onto = steps.filter_map(|step| match &step.operation {
+            Operation::SewOn {
+                piece: own, onto, ..
+            } if own == piece => Some(onto.as_str()),
+            _ => None,
+        });
+        let below = onto.filter(|_| self.work.patches.contains(piece));
+        layers.extend(
+            below
+                .flat_map(|onto| self.layered_with(onto))
+                .collect::<Vec<_>>(),
+        );
+        let own = self.area(piece).max(1e-9);
+        let pressed = layers.iter().map(|name| {
+            // Pieces of a top lie side by side, and larger layers go on beyond the piece.
+            Some(self.thickness_of(name)? * (self.area(name) / own).min(1.0))
+        });
+        pressed.sum()
     }
 
     /// All that lies under the foot beside a seam, where it is most. Pieces that follow each other in one

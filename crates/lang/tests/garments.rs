@@ -5,7 +5,7 @@ mod common;
 use common::{evaluate, example};
 use kurbo::{Affine, Point, Vec2};
 use seamwright_core::{
-    Code, Design, EdgeShape, Instruction, Layout, Pattern, Severity, check, instructions, layouts,
+    Code, Design, EdgeShape, Instruction, Pattern, Severity, check, instructions, layouts,
     patterns, signed_area, worked_lines,
 };
 
@@ -1095,9 +1095,13 @@ steps([sew(s) for s in columns + rows])
     let [layout] = &layouts(&design)[..] else {
         panic!("one layout");
     };
-    assert_eq!(layout.len(), 25);
+    assert_eq!(layout.pieces.len(), 25);
     let corner = |piece: &str| {
-        let (_, line) = layout.iter().find(|(name, _)| name == piece).expect(piece);
+        let (_, line) = layout
+            .pieces
+            .iter()
+            .find(|(name, _)| name == piece)
+            .expect(piece);
         let low = |of: fn(&Point) -> f64| line.iter().map(of).fold(f64::INFINITY, f64::min);
         Point::new(low(|p| p.x), low(|p| p.y))
     };
@@ -1116,5 +1120,5 @@ steps([sew(s) for s in columns + rows])
     assert_eq!(steps.len(), 5 + 4);
 
     let bag = evaluate("tote.star", &example("tote")).expect("the example runs");
-    assert_eq!(layouts(&bag), Vec::<Layout>::new());
+    assert!(layouts(&bag).is_empty());
 }

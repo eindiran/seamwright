@@ -10,4 +10,5 @@ pub(crate) mod outline;
 pub(crate) mod path;
 pub(crate) mod reshape;
 pub(crate) mod ring;
+pub(crate) mod stitched;
 pub(crate) mod trim;

@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use crate::{Diagnostic, SourceSpan};
 
 pub use material::{Construction, Material, WarpWeft};
-pub use operation::{Attached, EdgeName, Operation, Step, Target};
+pub use operation::{Attached, EdgeName, Operation, Step, Stitching, Target};
 pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat};
 pub use requirement::{LimitHit, Quantity, Relation, Requirement, Solution, Unit, Unknown};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};

@@ -326,6 +326,31 @@ impl<'a> Handling<'a, '_> {
         names.iter().copied().max_by_key(place)
     }
 
+    /// How much of the work lies to the right of the needle along a line, sewn in the better one of its two ways.
+    pub(super) fn beside_line(&self, onto: &str, line: &[Point]) -> f64 {
+        const PLACES: u32 = 4;
+        let is_mirrored = self.design.pieces[onto].mirrored;
+        let seen = |p: &Point| Point::new(if is_mirrored { -p.x } else { p.x }, p.y);
+        let spread = Spread::new(self.outlines, self.work, self.design);
+        let widest = |side: f64| {
+            let parts = line.windows(2).flat_map(|pair| {
+                let (a, b) = (seen(&pair[0]), seen(&pair[1]));
+                let way = b - a;
+                let way = Vec2::new(-way.y, way.x) / way.hypot().max(1e-9) * side;
+                (0..=PLACES).map(move |i| {
+                    (
+                        a.lerp(b, 0.05 + 0.9 * f64::from(i) / f64::from(PLACES)),
+                        way,
+                    )
+                })
+            });
+            parts
+                .map(|(at, way)| spread.from(onto, at, way))
+                .fold(0.0, f64::max)
+        };
+        widest(1.0).min(widest(-1.0))
+    }
+
     /// How far the work goes on to the right of the needle while something is stitched on around its
     /// outermost places. Each side is sewn from the end that leaves less there.
     pub(super) fn beside_patch(&self, onto: &str, places: &[Point]) -> f64 {

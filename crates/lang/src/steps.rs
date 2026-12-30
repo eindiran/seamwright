@@ -5,7 +5,7 @@
 )]
 
 use anyhow::{anyhow, bail};
-use seamwright_core::{Attached, Design, Kind, Operation, Point, Target, nearest};
+use seamwright_core::{Attached, Design, Kind, Operation, Point, Stitching, Target, nearest};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
@@ -14,9 +14,10 @@ use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::{UnpackValue, Value};
 
 use crate::args::{
-    Pair, edges_or_target, edit, one_or_many, piece_name, point, seam_name, trim_name, way_in,
-    whole_edges, wrong,
+    Pair, edges_or_target, edit, one_or_many, piece_name, point, positive, seam_name, trim_name,
+    way_in, whole_edges, wrong,
 };
+use crate::number::{Dimension, Number};
 use crate::scope::draft;
 use crate::value::{Item, ItemValue};
 
@@ -324,6 +325,46 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             mark,
         };
         Ok(ItemValue::step(operation, note))
+    }
+
+    /// Stitches along lines of a piece, through all that lies there.
+    fn stitch<'v>(
+        piece: Value<'v>,
+        along: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let one = |value: Value<'v>| {
+            if let Some(name) = value.unpack_str() {
+                return Ok(Stitching::Mark(name.to_owned()));
+            }
+            match ItemValue::of(value).as_deref() {
+                Some(Item::Rows(rows)) => Ok(rows.clone()),
+                _ => Err(wrong(
+                    value,
+                    "the name of a mark that is a line, or parallel(4 * cm)",
+                )),
+            }
+        };
+        let along = one_or_many(along).into_iter().map(one);
+        let along: Vec<Stitching> = along.collect::<anyhow::Result<_>>()?;
+        if along.is_empty() {
+            bail!("stitch() needs a line to go along");
+        }
+        let piece = piece_name(piece)?;
+        Ok(ItemValue::step(Operation::Stitch { piece, along }, note))
+    }
+
+    /// Rows of stitching over the whole work, for quilting.
+    fn parallel<'v>(
+        apart: Value<'v>,
+        #[starlark(default = NoneOr::None)] angle: NoneOr<Value<'v>>,
+    ) -> anyhow::Result<ItemValue> {
+        let angle = angle.into_option();
+        let angle = angle.map(|a| Number::expect(a, Dimension::ANGLE, "the angle of the rows"));
+        Ok(ItemValue::new(Item::Rows(Stitching::Rows {
+            apart_mm: positive(apart, "how far the rows are apart")?,
+            angle_deg: angle.transpose()?.unwrap_or(0.0),
+        })))
     }
 
     /// Pulls a cord or a tape through hems.

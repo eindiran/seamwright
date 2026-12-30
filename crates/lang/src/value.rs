@@ -11,7 +11,8 @@ use std::sync::Arc;
 use allocative::Allocative;
 use anyhow::anyhow;
 use seamwright_core::{
-    Curve, DartTip, Face, Material, Operation, Step, Toward, Trim, TrimEnd, ZipSide, Zipper,
+    Curve, DartTip, Face, Material, Operation, Step, Stitching, Toward, Trim, TrimEnd, ZipSide,
+    Zipper,
 };
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
@@ -239,6 +240,8 @@ pub(crate) enum Item {
         allowance_mm: Option<f64>,
     },
     Step(Step),
+    /// Parallel rows of stitching.
+    Rows(Stitching),
     /// The size that the file runs for, with its measurements.
     Size {
         name: String,
@@ -414,6 +417,7 @@ impl fmt::Display for ItemValue {
             Item::Path { from, to, .. } => write!(f, "line from \"{from}\" to \"{to}\""),
             Item::Layer { .. } => write!(f, "a seam layer"),
             Item::Step(_) => write!(f, "a step"),
+            Item::Rows(_) => write!(f, "parallel rows of stitching"),
         }
     }
 }

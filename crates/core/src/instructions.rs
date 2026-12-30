@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use kurbo::Point;
 
 use crate::geometry::flat::layouts;
+use crate::geometry::measured::listed;
 use crate::geometry::mouth::{Pressed, pleat_move, pressed};
 use crate::geometry::outline::EdgeShape;
 use crate::geometry::path::{edge_name, layer_lengths, lines_between, paths, run_names};
+use crate::geometry::stitched;
 use crate::geometry::trim::{caught_allowance, holding, strap_on_line, zip_length_mm};
 use crate::pattern::{Cut, Pattern, few, patches, patterns, seam_letters};
 use crate::sewability::clip::clips;
@@ -17,7 +19,7 @@ use crate::work::nest::two_tubes;
 use crate::work::stack::stack_layers;
 use crate::{
     Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made,
-    Operation, Panel, Seam, SeamKind, Step, StripFold, Target, Trim, Units,
+    Operation, Panel, Seam, SeamKind, Step, Stitching, StripFold, Target, Trim, Units,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
@@ -26,7 +28,10 @@ pub fn cut_list(design: &Design) -> Vec<String> {
     const MOST: usize = 12;
     let units = design.units;
     let layouts = layouts(design);
-    let is_laid_out = |piece: &str| layouts.iter().flatten().any(|(name, _)| name == piece);
+    let is_laid_out = |piece: &str| {
+        let mut pieces = layouts.iter().flat_map(|layout| &layout.pieces);
+        pieces.any(|(name, _)| name == piece)
+    };
     let mut out = Vec::new();
     let patterns = patterns(design);
     for pattern in &patterns {
@@ -435,6 +440,71 @@ impl<'a> Words<'a> {
         runs(self.design, &whole(edges))
     }
 
+    /// Lines of stitching, through what lies there by now.
+    fn stitch(&self, work: &Work, piece: &str, along: &[Stitching]) -> String {
+        let own = work.joined_to(piece);
+        let is_layered = work
+            .layered
+            .iter()
+            .any(|l| l.iter().any(|p| own.contains(p)));
+        let steps = self.design.steps.iter();
+        let mut onto = steps.filter_map(|step| match &step.operation {
+            Operation::SewOn {
+                piece: patch, onto, ..
+            } if patch == piece => Some(onto),
+            _ => None,
+        });
+        let onto = onto.next().filter(|_| work.patches.contains(piece));
+        let through = match onto {
+            Some(onto) => format!("{piece} and {onto}"),
+            None if is_layered => format!("all layers at {piece}"),
+            None => piece.to_owned(),
+        };
+        let marks = along.iter().filter_map(|one| match one {
+            Stitching::Mark(name) => Some(format!("\"{name}\"")),
+            Stitching::Rows { .. } => None,
+        });
+        let marks: Vec<String> = marks.collect();
+        let rows = along.iter().filter_map(|one| match one {
+            Stitching::Rows {
+                apart_mm,
+                angle_deg,
+            } => {
+                let way = match angle_deg.rem_euclid(180.0) {
+                    a if a.min(180.0 - a) < 0.05 => "across the grain".to_owned(),
+                    a if (a - 90.0).abs() < 0.05 => "along the grain".to_owned(),
+                    a if a < 90.0 => format!("rising to the right at {a:.0} degrees"),
+                    a => format!("rising to the left at {:.0} degrees", 180.0 - a),
+                };
+                Some(format!(
+                    "{} apart, {way}",
+                    self.design.units.tell_exact(*apart_mm)
+                ))
+            }
+            Stitching::Mark(_) => None,
+        });
+        let rows: Vec<String> = rows.collect();
+        let mut said = Vec::new();
+        if !marks.is_empty() {
+            let lines = if marks.len() == 1 {
+                "the line"
+            } else {
+                "the lines"
+            };
+            said.push(format!(
+                "stitch through {through} along {lines} {}, and back and forth at the ends",
+                listed(marks)
+            ));
+        }
+        if !rows.is_empty() {
+            said.push(format!(
+                "quilt through {through} in rows {}, from the middle outward",
+                rows.join(", and in rows ")
+            ));
+        }
+        said.join(". Then ")
+    }
+
     fn target(&self, on: &Target) -> String {
         match on {
             Target::Seam { seam } => self.seam(seam),
@@ -490,6 +560,7 @@ impl<'a> Words<'a> {
                 "lay {piece} on {onto} at its lines, right side up, and stitch {} close to the edge",
                 self.edges(edges)
             ),
+            Operation::Stitch { piece, along } => self.stitch(work, piece, along),
             Operation::Stack { .. } => {
                 let layers = stack_layers(self.design, index).into_iter();
                 let named = layers.map(|l| {
@@ -499,10 +570,18 @@ impl<'a> Words<'a> {
                     };
                     format!("{}{with}{}", l.piece, l.side.map_or("", side))
                 });
-                format!(
-                    "lay on each other, from the bottom: {}. Baste or quilt them",
-                    named.collect::<Vec<_>>().join(", ")
-                )
+                let laid = named.collect::<Vec<_>>().join(", ");
+                let later = &self.design.steps[index + 1..];
+                let is_quilted = later.iter().any(|step| {
+                    matches!(&step.operation, Operation::Stitch { along, .. }
+                        if along.iter().any(|a| matches!(a, Stitching::Rows { .. })))
+                });
+                let hold = if is_quilted {
+                    "Baste"
+                } else {
+                    "Baste or quilt"
+                };
+                format!("lay on each other, from the bottom: {laid}. {hold} them")
             }
             Operation::Insert { piece, into } => format!("put {piece} into {into}"),
             Operation::Zip { seam, what } => {
@@ -991,6 +1070,11 @@ pub fn worked_lines(design: &Design, step: &Operation) -> Vec<(String, Vec<Vec<P
             let mark = design.panel_of(piece).and_then(|p| p.marks.get(mark));
             let mark = mark.into_iter().cloned();
             mark.map(|line| (piece.as_str(), line)).collect()
+        }
+        Operation::Stitch { .. } => {
+            let mut steps = design.steps.iter();
+            let index = steps.position(|one| std::ptr::eq(&raw const one.operation, step));
+            index.map_or_default(|index| stitched::of_step(design, index))
         }
         _ => Vec::new(),
     };

@@ -12,6 +12,7 @@ use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, sewing_line,
 };
 use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths};
+use crate::geometry::stitched;
 use crate::geometry::trim::{catching, spans, straps_on};
 use crate::{Construction, Dart, Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
 
@@ -446,11 +447,24 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
         lines.map(|(name, line)| (name.to_owned(), line.to_vec()))
     });
     let straps = straps_on(design, piece);
+    // Marks are drawn as such, and rows over a patchwork in the picture of its layout.
+    let rows = (0..design.steps.len()).flat_map(|i| {
+        let lines = stitched::of_step(design, i);
+        let is_alone = lines.iter().all(|(on, _)| *on == piece);
+        lines.into_iter().filter(move |_| is_alone)
+    });
+    let is_mark = |line: &[Point]| panel.marks.values().any(|mark| mark[..] == *line);
+    let rows = rows.filter(|(_, line)| !is_mark(line)).enumerate();
+    let rows = rows.map(|(i, (_, line))| {
+        let name = if i == 0 { "quilting" } else { "" };
+        (name.to_owned(), line)
+    });
     named
         .chain(patches(design, piece))
         .chain(folds)
         .chain(darts.map(|line| (String::new(), line)))
         .chain(straps)
+        .chain(rows)
         .collect()
 }
 
@@ -689,11 +703,10 @@ impl Told {
     /// A text that is not for all `count` pieces says for which.
     fn text(&self, count: usize) -> String {
         let texts = self.0.iter().map(|(text, on)| {
-            if on.len() >= count {
+            if on.len() >= count || text.is_empty() {
                 text.clone()
             } else {
-                let on = format!("{text} ({})", few(on, 3, ", "));
-                on.trim_start().to_owned()
+                format!("{text} ({})", few(on, 3, ", "))
             }
         });
         texts.collect::<Vec<_>>().join(" / ")

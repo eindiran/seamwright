@@ -480,12 +480,13 @@ which is added to the instructions.
 | `press(on)`, `topstitch(on)` | Presses, or stitches along, a seam or edges |
 | `turn(through)` | Turns the work right side out, through an open seam, a `zipper()`, or edges that are still open |
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
-| `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes or quilts them |
+| `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes them |
+| `stitch(piece, along)` | Stitches through a piece and all that it lies on: along a mark that is a line, such as the divider of a pocket, or in rows for quilting, as `parallel(8 * cm, 45 * deg)` makes them. A list has several |
 | `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
 | `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
-| `manual(text)` | Anything else, in your words, such as stitching along a mark. No check looks at it |
+| `manual(text)` | Anything else, in your words. No check looks at it |
 
 - Straps are made before the first step
 - Sew what is flat first: hems, pockets, and topstitching before the seams that close a tube around them
@@ -639,6 +640,10 @@ waist goes in through a gap in the hem itself: say so in the note.
 
 **Batting.** Loose batting has the finished size. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
+
+**Quilting.** `stack([backing, batting, top])`, and then `stitch(top, parallel(10 * cm, 45 * deg))` before the edge is bound.
+The rows go over all that is sewn to `top`, one of them through its middle, and are printed on the pattern or the layout. Two
+angles in a list make diamonds. In the seams of a patchwork, it is `topstitch(seam)`.
 
 **Patchwork.** `grid("top", rows)` sews it. The edge all around is `rim_of(rows[0][0].bottom)`. The picture and the PDF show
 the layout.
