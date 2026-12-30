@@ -73,14 +73,30 @@ fn apart(design: &Design, name: &str) -> Option<Diagnostic> {
         ),
         _ => format!("{} apart", units.tell_exact(away_mm)),
     };
-    let message = format!(
-        "closed, the halves of \"{name}\" lie {missed}: one is {} from {}, and the other one {} from {}",
-        units.tell_exact(one.y),
-        edge(0),
-        units.tell_exact(other.y),
-        edge(1),
-    );
-    let help = if away.abs() > loose[1] && wanted > 0.0 {
+    let from_edges = if away_mm > loose[1] {
+        format!(
+            ": one is {} from {}, and the other one {} from {}",
+            units.tell_exact(one.y),
+            edge(0),
+            units.tell_exact(other.y),
+            edge(1),
+        )
+    } else {
+        String::new()
+    };
+    let message = format!("closed, the halves of \"{name}\" lie {missed}{from_edges}");
+    let to = across_from(design, &closure.halves[1], &meet.edges[1], -one.x, wanted);
+    let help = if along_mm > loose[0]
+        && wanted > 0.0
+        && let Some(to) = to
+    {
+        format!(
+            "move the one on \"{}\" to ({}, {}), where the other one lies then, or put both at the middles of the edges",
+            closure.halves[1].piece,
+            units.tell_exact(to.x),
+            units.tell_exact(to.y)
+        )
+    } else if away.abs() > loose[1] && wanted > 0.0 {
         format!(
             "move the one on \"{}\" to {} from {}",
             closure.halves[1].piece,
@@ -96,6 +112,23 @@ fn apart(design: &Design, name: &str) -> Option<Diagnostic> {
         "give both the same place along the edges that meet, such as their middles".to_owned()
     };
     Some(Diagnostic::warning(Code::TrimPlace, message).with_help(help))
+}
+
+/// The place on the panel of a half that lies beside an edge as [`beside`] tells it.
+fn across_from(
+    design: &Design,
+    half: &Half,
+    edge: &[EdgeName],
+    along: f64,
+    inward: f64,
+) -> Option<Point> {
+    let (middle, way) = fastened::chord(design, edge)?;
+    let along = if design.pieces[&half.piece].mirrored {
+        -along
+    } else {
+        along
+    };
+    Some(middle + way * along + Vec2::new(-way.y, way.x) * inward)
 }
 
 /// Where a half lies beside an edge: along it from its middle, counterclockwise seen from the right side of the fabric, and

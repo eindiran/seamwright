@@ -1,5 +1,6 @@
 //! The work after some of its steps: what is joined, turned, and still open.
 
+mod early;
 pub(crate) mod form;
 pub(crate) mod nest;
 pub(crate) mod order;
@@ -18,7 +19,9 @@ use crate::geometry::trim::{holding as holding_zip, seam_length};
 use crate::work::form::Form;
 use crate::work::nest::Meeting;
 use crate::work::order::{facing, holding};
-use crate::{Code, Design, Diagnostic, EdgeName, EdgeRun, Layer, Operation, Seam, Target};
+use crate::{
+    Code, Design, Diagnostic, EdgeName, EdgeRun, Layer, Operation, Seam, Smocking, Target,
+};
 
 /// A way into the work, to turn it or to stuff it through.
 pub(crate) struct WayIn<'a> {
@@ -27,6 +30,8 @@ pub(crate) struct WayIn<'a> {
     pub gap_mm: f64,
     /// Where it is, for a message.
     pub place: String,
+    /// Whether it leads through the middle of a folded band, such as a brim.
+    pub is_through_fold: bool,
 }
 
 #[derive(Clone)]
@@ -58,11 +63,15 @@ pub(crate) struct Work<'a> {
     pub patches: BTreeSet<&'a str>,
     /// Pieces that lie on each other as one, by a stack or by fusing.
     pub layered: Vec<Vec<&'a str>>,
+    /// The same, with all that was sewn to each of them when they were laid on each other.
+    pub quilted: Vec<Vec<Vec<&'a str>>>,
     /// Two pieces with their right sides outside, since the seam between them was turned.
     pub turned: BTreeSet<[&'a str; 2]>,
     pub zipped: BTreeSet<&'a str>,
     /// The halves of closures that are set.
     pub fastened: BTreeSet<(&'a str, usize)>,
+    /// The smocking that is done.
+    pub smocked: Vec<&'a Smocking>,
     /// Pieces of work that was stuffed.
     pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
@@ -95,9 +104,11 @@ impl<'a> Work<'a> {
             late: BTreeSet::new(),
             patches: BTreeSet::new(),
             layered: Vec::new(),
+            quilted: Vec::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
             fastened: BTreeSet::new(),
+            smocked: Vec::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
             joins_fit: true,
@@ -125,9 +136,22 @@ impl<'a> Work<'a> {
         let Ok(way) = self.way_in(through, "turned") else {
             return Vec::new();
         };
-        let (_, seams) = self.whole_form(way.piece);
-        let inside = seams.intersection(&self.inside_out).copied();
+        let inside = self.inside_through(&way).into_iter();
         inside.filter(|s| !self.turned_back.contains(s)).collect()
+    }
+
+    /// The seams of the work whose right sides are inside, and come out when it is turned.
+    pub(super) fn inside_through(&self, way: &WayIn<'a>) -> Vec<&'a str> {
+        let (_, seams) = self.whole_form(way.piece);
+        let mut inside: Vec<&str> = seams.intersection(&self.inside_out).copied().collect();
+        if way.is_through_fold {
+            // The work comes out through the middle of a brim, and the brim itself stays as it is.
+            let bands = self.sewn.iter().filter_map(|name| self.tube_of(name));
+            let bands: Vec<BTreeSet<&str>> = bands.map(|(band, _)| band).collect();
+            let is_shut = |seam: &&str| bands.iter().any(|b| self.pieces_of(seam).is_subset(b));
+            inside.retain(|seam| !is_shut(seam));
+        }
+        inside
     }
 
     /// The piece that a strap of fabric is made of.
@@ -315,6 +339,23 @@ impl<'a> Work<'a> {
         let double = [layers.first(), layers.last()].into_iter().flatten();
         let double = double.filter_map(|layer| self.ring_around(seam, layer));
         single.chain(double).find(is_band).unwrap_or_default()
+    }
+
+    /// A band of two rings, such as a brim, that a seam holds by both edges, with the seams between the rings. It is a tube of
+    /// its own around the way into the work, and the seam shuts it.
+    pub(super) fn tube_of(&self, seam: &str) -> Option<(BTreeSet<&'a str>, Vec<&'a str>)> {
+        let band = self.band_of(seam);
+        let rings = self.design.seams[seam].layers.iter();
+        let rings = rings.map(|layer| -> BTreeSet<&str> {
+            layer.runs.iter().map(|run| run.piece.as_str()).collect()
+        });
+        let rings: Vec<BTreeSet<&str>> = rings.filter(|ring| ring.is_subset(&band)).collect();
+        let is_between = |seam: &&&str| {
+            let pieces = self.pieces_of(seam);
+            pieces.is_subset(&band) && !rings.iter().any(|ring| pieces.is_subset(ring))
+        };
+        let between: Vec<&str> = self.sewn.iter().filter(is_between).copied().collect();
+        (!between.is_empty()).then_some((band, between))
     }
 
     /// The pieces of a layer, when they are sewn to a ring, with all that hangs on them but for `seam`.
@@ -557,6 +598,7 @@ impl<'a> Work<'a> {
             piece,
             gap_mm: long.fold(f64::INFINITY, f64::min),
             place,
+            is_through_fold: false,
         })
     }
 
@@ -596,6 +638,7 @@ impl<'a> Work<'a> {
                     piece: layer.runs[0].piece.as_str(),
                     gap_mm: gap,
                     place: format!("seam \"{seam}\""),
+                    is_through_fold: false,
                 }
             }
             Target::Edges { edges } => {
@@ -612,7 +655,9 @@ impl<'a> Work<'a> {
                 let whole =
                     |e: &EdgeName| open_length(self.design, &e.piece, &e.edge, &BTreeSet::new());
                 let bands = self.folded_bands(&self.joined_to(&edges[0].piece));
-                let gap = if gap < 0.5 && edges.iter().all(|e| bands.contains(e.piece.as_str())) {
+                let is_through_fold =
+                    gap < 0.5 && edges.iter().all(|e| bands.contains(e.piece.as_str()));
+                let gap = if is_through_fold {
                     // Through the fold of a band, which is as wide as its edge when it lies flat.
                     let layer = self.sewn.iter().flat_map(|n| &self.design.seams[*n].layers);
                     let is_own = |r: &EdgeRun, e: &EdgeName| r.piece == e.piece && r.edge == e.edge;
@@ -640,6 +685,7 @@ impl<'a> Work<'a> {
                     piece: edges[0].piece.as_str(),
                     gap_mm: gap,
                     place: name,
+                    is_through_fold,
                 }
             }
             Target::Zip { zipper } => return self.through_zip(zipper, done),

@@ -13,6 +13,8 @@ def strip(name, along, width, fabric):
     widths = width if type(width) == "list" else [width] * (len(along) + 1)
     if len(widths) != len(along) + 1:
         fail("a strip along %d edges needs %d widths, but has %d" % (len(along), len(along) + 1, len(widths)))
+    if min(widths) < 0 * mm or max(widths) <= 0 * mm:
+        fail("a strip needs a width of more than 0, but has %s" % (width,))
     half = [w / 2 for w in widths]
     for i, e in enumerate(along):
         if abs(half[i + 1] - half[i]) >= e.length:

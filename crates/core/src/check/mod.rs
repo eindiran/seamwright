@@ -1,6 +1,7 @@
 //! Everything that can be said about a design without sewing it.
 
 mod closures;
+mod covered;
 pub(crate) mod fit;
 pub(crate) mod meet;
 mod nap;
@@ -67,7 +68,9 @@ pub fn check(design: &Design) -> Vec<Diagnostic> {
     found.extend(trims::check(design));
     found.extend(closures::check(design));
     found.extend(smocked::check(design));
+    found.extend(covered::check(design));
     found.extend(narrow_pieces(design));
+    found.extend(needles(design));
     found.extend(marks_outside(design));
     found.extend(allowances(design, &patterns));
     found.extend(upside_down(design));
@@ -240,8 +243,13 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                 continue;
             }
             let runs = &seam.layers[layer].runs;
+            let calls_for = if (first_mm - wanted_mm).abs() < 0.05 {
+                String::new()
+            } else {
+                format!(" and calls for {wanted_mm:.1} mm")
+            };
             let message = format!(
-                "seam \"{name}\": layer {} ({}) is {actual_mm:.1} mm, but layer 1 is {first_mm:.1} mm and calls for {wanted_mm:.1} mm",
+                "seam \"{name}\": layer {} ({}) is {actual_mm:.1} mm, but layer 1 is {first_mm:.1} mm{calls_for}",
                 layer + 1,
                 run_names(design, runs).join(" + "),
             );
@@ -519,6 +527,26 @@ fn narrow_pieces(design: &Design) -> Vec<Diagnostic> {
         })
     };
     bodies.filter_map(narrow).collect()
+}
+
+/// Corners that run out to nothing, where a curve leaves the edge beside it in the same direction.
+fn needles(design: &Design) -> Vec<Diagnostic> {
+    const LEAST_DEG: f64 = 4.0;
+    let mut found = Vec::new();
+    for (name, piece) in &design.pieces {
+        let corners = design.panel_of(name).map_or_default(corner_angles);
+        for (point, angle) in corners.into_iter().filter(|(_, angle)| *angle < LEAST_DEG) {
+            let message = format!(
+                "\"{name}\" runs out to a tip of {angle:.0} degrees at \"{point}\", which cannot be cut or sewn"
+            );
+            found.push(
+                Diagnostic::warning(Code::TooSmall, message)
+                    .with_help("let the curve leave the corner at an angle: leave = \"square\", or another direction")
+                    .at(design.source(Kind::Panel, &piece.panel)),
+            );
+        }
+    }
+    found
 }
 
 /// Marks that disappear in a seam, or that are not on the piece at all.

@@ -1,7 +1,7 @@
 # A round case from one strip that a zip closes to a tube. The base lies across the end of the zip, so it is longer than
 # the strip by what shows of the zip.
 # expect: ok
-# expect: says "An end of closure lies in this layer, 10 mm wide"
+# expect: says "An end of closure lies in this seam, 10 mm wide"
 
 load("@blocks/shapes.star", "circle", "rectangle")
 

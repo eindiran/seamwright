@@ -3,9 +3,10 @@
 
 use crate::geometry::measured::listed;
 use crate::geometry::path::{Path, paths, run_names};
+use crate::geometry::smocked::taken_up_mm;
 use crate::sewability::hem::stretch_along;
 use crate::sewability::{Ease, Found};
-use crate::{Construction, Design, Layer, Operation, Seam};
+use crate::{Construction, Design, Layer, Seam};
 
 /// As a share of the length. More than this shows as small folds.
 const EASED: f64 = 0.1;
@@ -22,17 +23,16 @@ pub(crate) fn told(design: &Design, seam: &Seam, name: impl Fn(&Layer) -> String
     }
     let first = paths(design, seam).into_iter().next();
     let gives = first.and_then(|path| stretch(design, &path)).unwrap_or(0.0);
-    let mut smocked = design
-        .steps
-        .iter()
-        .filter_map(|step| match &step.operation {
-            Operation::Smock { piece, .. } => Some(piece),
-            _ => None,
-        });
-    let is_smocked =
-        |layer: &Layer, piece: &String| layer.runs.iter().any(|run| run.piece == *piece);
+    let is_smocked = |layer: &Layer| {
+        layer
+            .runs
+            .iter()
+            .map(|run| taken_up_mm(design, run))
+            .sum::<f64>()
+            > 1.0
+    };
     if let Some(layer) = layers.iter().find(|l| l.ease_ratio > 1.0 + 1e-6)
-        && smocked.any(|piece| is_smocked(layer, piece))
+        && is_smocked(layer)
     {
         return vec![format!(
             "{} is as long as it needs to be once it is smocked",

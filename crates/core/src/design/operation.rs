@@ -49,6 +49,17 @@ pub enum Stitching {
     Rows { apart_mm: f64, angle_deg: f64 },
 }
 
+/// Points of a piece that are drawn together, so that it gets smaller there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Smocking {
+    pub piece: String,
+    /// On the panel of the piece.
+    pub lines: Vec<Vec<Point>>,
+    /// Across and up, before and after.
+    pub flat_mm: [f64; 2],
+    pub finished_mm: [f64; 2],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
     /// Sew a seam, apart from its opening.
@@ -99,14 +110,7 @@ pub enum Operation {
         along: Vec<Stitching>,
     },
     /// Draw the points of each line together, by hand.
-    Smock {
-        piece: String,
-        /// On the panel of the piece.
-        lines: Vec<Vec<Point>>,
-        /// Across and up, before and after.
-        flat_mm: [f64; 2],
-        finished_mm: [f64; 2],
-    },
+    Smock(Smocking),
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {
         pieces: Vec<String>,

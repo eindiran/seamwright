@@ -2,11 +2,11 @@
 
 use std::f64::consts::PI;
 
-use kurbo::Rect;
+use kurbo::{Point, Rect};
 
-use crate::geometry::outline::{sewing_line, signed_area};
+use crate::geometry::outline::{EdgeShape, sewing_line, signed_area};
 use crate::sewability::{Ease, Found, Handling};
-use crate::{Design, Target};
+use crate::{Design, Layer, Target};
 
 /// A width in millimeters, with a decimal where it is only a few.
 pub(crate) fn narrow(mm: f64) -> String {
@@ -17,13 +17,12 @@ pub(crate) fn narrow(mm: f64) -> String {
     }
 }
 
-/// The longer and the shorter side of the box around a piece, without its allowance.
-fn extent(design: &Design, piece: &str) -> Option<(f64, f64)> {
+/// The width and the height of the box around a piece, without its allowance.
+fn extent(design: &Design, piece: &str) -> Option<[f64; 2]> {
     let line = sewing_line(design.panel_of(piece)?);
     let bounds = line.iter().map(|p| Rect::from_points(*p, *p));
     let bounds = bounds.reduce(|a, b| a.union(b))?;
-    let (width, height) = (bounds.width(), bounds.height());
-    Some((width.max(height), width.min(height)))
+    Some([bounds.width(), bounds.height()])
 }
 
 /// The fingers of a hand fit through this, and it is told to leave so much for one.
@@ -31,6 +30,31 @@ const HAND_MM: f64 = 75.0;
 const HAND: &str = "80 to 150 mm";
 
 impl<'a> Handling<'a, '_> {
+    /// The longer and the shorter side of a piece as it lies in the work. Where it is sewn to itself, it is a tube, which lies
+    /// flat at half its way around.
+    fn lying(&self, piece: &str) -> Option<(f64, f64)> {
+        let [mut width, mut height] = extent(self.design, piece)?;
+        let panel = self.design.panel_of(piece)?;
+        let middle = |layer: &Layer| {
+            let run = layer.runs.iter().find(|run| run.piece == piece)?;
+            let shape = EdgeShape::new(panel, panel.edges.get(&run.edge)?)?;
+            Some(shape.at(f64::midpoint(run.start, run.end)).0)
+        };
+        for name in &self.work.sewn {
+            let seam = &self.design.seams[*name];
+            let own: Vec<Point> = seam.layers.iter().filter_map(middle).collect();
+            if let ([a, b], false) = (&own[..], seam.kind.is_within_piece()) {
+                let around = *b - *a;
+                if around.x.abs() > around.y.abs() {
+                    width /= 2.0;
+                } else {
+                    height /= 2.0;
+                }
+            }
+        }
+        Some((width.max(height), width.min(height)))
+    }
+
     /// All that hangs together is pulled through one gap to turn it.
     pub(super) fn turn(&self, through: &'a Target) -> Option<Found> {
         /// The gap opens to a circle. With so many times the area of the bundle of fabric, the work
@@ -108,8 +132,11 @@ impl<'a> Handling<'a, '_> {
         const NARROW_MM: f64 = 60.0;
         const TIMES: f64 = 10.0;
         let joined = self.work.joined_to(piece).into_iter();
-        let sizes = joined.filter_map(|name| extent(self.design, name));
-        let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let sizes = joined.filter_map(|name| self.lying(name));
+        // Beside a wider piece, a narrow one is the wall of a box.
+        let (long, wide) = sizes.fold((0.0_f64, 0.0_f64), |most, own| {
+            (most.0.max(own.0), most.1.max(own.1))
+        });
         (wide < NARROW_MM && long > TIMES * wide).then(|| {
             let reason = format!(
                 "a tube {wide:.0} mm wide and {long:.0} mm long is turned right side out, and no hand reaches in"
@@ -126,7 +153,7 @@ impl<'a> Handling<'a, '_> {
         /// A narrower tube is turned with a tool anyway.
         const WIDE_MM: f64 = 100.0;
         let joined = self.work.joined_to(piece).into_iter();
-        let sizes = joined.filter_map(|name| extent(self.design, name));
+        let sizes = joined.filter_map(|name| self.lying(name));
         let (long, wide) = sizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
         (long >= FAR_MM && wide >= WIDE_MM).then_some(long)
     }
@@ -161,7 +188,7 @@ impl<'a> Handling<'a, '_> {
             let wide = limb
                 .iter()
                 .filter_map(|p| extent(self.design, p))
-                .map(|(_, wide)| wide)
+                .map(|[wide, high]| wide.min(high))
                 .fold(0.0, f64::max);
             most = most.max(across((fabric, long)) + SQUEEZED * wide * wide / PI);
         }
@@ -222,7 +249,7 @@ impl<'a> Handling<'a, '_> {
         let gap = way.gap_mm;
         let form = self.work.form_of(way.piece).into_iter();
         let sides = form.filter_map(|p| extent(self.design, p));
-        let is_large = sides.map(|(a, b)| a.min(b)).fold(0.0, f64::max) > LARGE_MM;
+        let is_large = sides.map(|[a, b]| a.min(b)).fold(0.0, f64::max) > LARGE_MM;
         let ease = match gap {
             g if g < LEAST_MM => Ease::Impossible,
             g if g < FINGERS_MM || (is_large && g < HAND_MM) => Ease::Difficult,

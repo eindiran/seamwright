@@ -271,7 +271,9 @@ fn draw(
     fill: Option<&str>,
     zoom: f64,
 ) {
-    let small = 2.6 * zoom;
+    // Letters do not cover a small pattern in a picture of large ones.
+    let (wide, high) = pattern.size_mm();
+    let small = (2.6 * zoom).min((wide.min(high) / 7.0).max(2.6));
     let (low, high) = corners(&pattern.cut_line);
     let turned = |v: Vec2| {
         if is_on_side {
@@ -294,15 +296,24 @@ fn draw(
     }
     canvas.line(&sewing, true, SEW);
     for (_, mark) in &pattern.marks {
-        match placed(mark)[..] {
-            [at] => canvas.dot(at, 1.0, BLUE),
-            ref line => canvas.line(line, false, MARK),
+        let line = placed(mark);
+        if line.len() > 1 {
+            canvas.line(&line, false, MARK);
         }
     }
     canvas.line(&placed(&pattern.cut_line), true, CUT);
     for notch in &pattern.notches {
         canvas.line(&[place(&notch.outer), place(&notch.inner)], false, CUT);
     }
+    let sides = |(_, mark): &(String, Vec<Point>)| {
+        let side = |ends: &[Point]| PathSeg::Line(kurbo::Line::new(ends[0], ends[1]));
+        placed(mark).windows(2).map(side).collect::<Vec<_>>()
+    };
+    let title = Title::new(
+        pattern,
+        &sewing,
+        pattern.marks.iter().flat_map(sides).collect(),
+    );
     let inward = |label: &Label| turned(label.inward);
     // A circle stays at its edge, and the texts keep clear of it.
     let is_circle = |label: &&Label| label.is_letter() && label.text.len() <= 3;
@@ -316,6 +327,15 @@ fn draw(
         texts.canvas.dot(at, small, RED);
         texts.write(&label.text, at, 1.15 * small, "#ffffff", Anchor::Middle);
     }
+    // On top of a letter that is there.
+    for (_, mark) in &pattern.marks {
+        if let [at] = placed(mark)[..] {
+            texts.canvas.dot(at, 1.0, BLUE);
+        }
+    }
+    // The texts leave room for a name that is as large as they are.
+    let kept = title.kept(&texts.taken, small);
+    texts.taken.insert(0, kept.area());
     for label in pattern.labels.iter().filter(|l| !is_circle(l)) {
         let (at, inward) = (place(&label.at), inward(label));
         let side = match inward.x {
@@ -342,13 +362,15 @@ fn draw(
         let middle = Point::new(f64::midpoint(low.x, high.x), y);
         texts.write_near(name, &[right, left, (middle, Anchor::Middle)], small, BLUE);
     }
-    let marks = pattern.marks.iter().map(|(_, mark)| placed(mark));
-    let sides = |line: Vec<Point>| {
-        let side = |ends: &[Point]| PathSeg::Line(kurbo::Line::new(ends[0], ends[1]));
-        line.windows(2).map(side).collect::<Vec<_>>()
+    texts.taken.remove(0);
+    let larger = title.fitted(&texts.taken, 4.5 * zoom, true);
+    let found = if larger.size > kept.size {
+        larger
+    } else {
+        kept
     };
     let up = turned(Vec2::new(0.0, 1.0));
-    name(texts, pattern, &sewing, marks.flat_map(sides), up, zoom);
+    title.write(&found, texts, pattern.has_up, up, zoom);
 }
 
 /// The texts on a pattern, which keep clear of each other and inside of the pattern where there is room.
@@ -378,7 +400,7 @@ fn around(rows: &[&str], at: Point, size: f64, anchor: Anchor) -> Rect {
 impl Texts<'_> {
     /// Writes a text at the first of some places that has room for it, or above or below one of them. Its parts,
     /// with a slash between them, go below each other when they do not fit in one line. Without room anywhere, it
-    /// is at the first place.
+    /// is where it covers least.
     fn write_near(&mut self, text: &str, places: &[(Point, Anchor)], size: f64, color: &str) {
         let parts: Vec<&str> = text.split(" / ").collect();
         let whole = [text];
@@ -389,7 +411,7 @@ impl Texts<'_> {
             &[&whole, &parts]
         };
         let shifts = [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0, -6.0, 6.0];
-        let mut tried = layouts.iter().flat_map(|rows| {
+        let tried = layouts.iter().flat_map(|rows| {
             let at = |shift: f64| {
                 let by = Vec2::new(0.0, shift * ROW * size);
                 places
@@ -398,12 +420,26 @@ impl Texts<'_> {
             };
             shifts.into_iter().flat_map(at).collect::<Vec<_>>()
         });
+        let tried: Vec<(&[&str], Point, Anchor)> = tried.collect();
         let is_free = |(rows, at, anchor): &(&[&str], Point, Anchor)| {
             let own = around(rows, *at, size, *anchor);
             self.is_inside(own) && self.is_free(own)
         };
         let first = || (layouts[0], places[0].0, places[0].1);
-        let (rows, at, anchor) = tried.find(is_free).unwrap_or_else(first);
+        // Without room, it covers as little as possible.
+        let covered = |(rows, at, anchor): &(&[&str], Point, Anchor)| {
+            let own = around(rows, *at, size, *anchor);
+            let taken = self.taken.iter();
+            taken.map(|other| own.intersect(*other).area()).sum::<f64>()
+        };
+        let least = || {
+            let inside = tried
+                .iter()
+                .filter(|(rows, at, anchor)| self.is_inside(around(rows, *at, size, *anchor)));
+            inside.min_by(|a, b| covered(a).total_cmp(&covered(b)))
+        };
+        let found = tried.iter().find(|one| is_free(one)).or_else(least);
+        let (rows, at, anchor) = found.copied().unwrap_or_else(first);
         self.taken.push(around(rows, at, size, anchor));
         for (row, line) in (0..).map(f64::from).zip(rows) {
             let below = Vec2::new(0.0, row * ROW * size);
@@ -506,136 +542,196 @@ impl Lines {
     }
 }
 
-/// The largest text that has room, with its place, and how much is clear around that. `roomiest` finds the place for
-/// a text of half a width.
-fn fitted(
-    layouts: &[Lines],
-    largest: f64,
-    roomiest: impl Fn(f64) -> (Point, f64),
-) -> (f64, &Lines, Point, f64) {
-    /// The last size that is tried is not much below this.
-    const SMALLEST_MM: f64 = 2.0;
-    let mut size = largest;
-    loop {
-        let tried = layouts.iter().map(|lines| {
-            let (at, clear) = roomiest(lines.widest * size / 2.0);
-            (lines, at, clear, clear - lines.rows * size * 0.7)
-        });
-        let tried: Vec<_> = tried.collect();
-        let mut fits = tried.iter().filter(|(.., spare)| *spare > 0.0);
-        let first = fits.next();
-        let found = first.or_else(|| {
-            let is_last = size < SMALLEST_MM;
-            let best = tried.iter().max_by(|a, b| a.3.total_cmp(&b.3));
-            best.filter(|_| is_last)
-        });
-        if let Some((lines, at, clear, _)) = found {
-            return (size, lines, *at, *clear);
-        }
-        size *= 0.8;
+/// The name of a pattern, what to cut by it, and the grain, where they have the most room.
+struct Title {
+    outline: BezPath,
+    /// The sides of the outline, and the marks.
+    sides: Vec<PathSeg>,
+    marks: Vec<PathSeg>,
+    layouts: [Lines; 3],
+}
+
+/// A text of a [`Title`] where it has room.
+struct Fitted<'a> {
+    size: f64,
+    lines: &'a Lines,
+    /// Its middle.
+    at: Point,
+    /// How much is clear around that.
+    clear: f64,
+}
+
+impl Fitted<'_> {
+    fn area(&self) -> Rect {
+        let size = (
+            self.lines.widest * self.size,
+            self.lines.rows * self.size * 1.4,
+        );
+        Rect::from_center_size(self.at, size)
     }
 }
 
-/// The name of a pattern, what to cut by it, and the grain, where they have the most room. The arrow has one head, at
-/// the top of the pattern, for a fabric that has an up.
-fn name(
-    texts: Texts,
-    pattern: &Pattern,
-    sewing: &[Point],
-    marks: impl Iterator<Item = PathSeg>,
-    up: Vec2,
-    zoom: f64,
-) {
-    const SHORT_MM: f64 = 6.0;
-    /// About 30 letters, and fewer for a narrow pattern.
-    const WIDTHS: [f64; 3] = [18.0, 12.0, 8.0];
-    let outline = closed(sewing);
-    let edges: Vec<_> = outline.segments().chain(marks).collect();
-    let room = |at: Point| {
-        let distance = |s: &PathSeg| s.nearest(at, 0.1).distance_sq;
-        let nearest = edges
-            .iter()
-            .map(distance)
-            .fold(f64::INFINITY, f64::min)
-            .sqrt();
-        if outline.contains(at) {
-            nearest
-        } else {
-            -nearest
-        }
-    };
-    let Texts { canvas, taken, .. } = texts;
-    let area = outline.bounding_box();
-    let room = |at: Point| {
-        let distance = |text: &Rect| {
-            let aside = (text.x0 - at.x).max(at.x - text.x1);
-            aside.max(text.y0 - at.y).max(at.y - text.y1)
-        };
-        taken.iter().map(distance).fold(room(at), f64::min)
-    };
-    // Wide texts need room to both sides more than above and below.
-    let score = |at: Point, half: f64| {
-        let ends = [at, at - Vec2::new(half, 0.0), at + Vec2::new(half, 0.0)];
-        ends.into_iter().map(room).fold(f64::INFINITY, f64::min)
-    };
-    let places = || {
-        (1..20)
-            .flat_map(|i| (1..20).map(move |j| (f64::from(i) / 20.0, f64::from(j) / 20.0)))
-            .map(|(i, j)| Point::new(area.x0 + i * area.width(), area.y0 + j * area.height()))
-    };
-    let layouts = WIDTHS.map(|width| Lines::new(pattern, width));
-    let roomiest = |half: f64| {
-        let scored = places().map(|at| (at, score(at, half)));
-        let best = scored.max_by(|a, b| a.1.total_cmp(&b.1));
-        best.expect("there are places")
-    };
-    let (size, lines, at, clear) = fitted(&layouts, 4.5 * zoom, roomiest);
-    let Lines {
-        all,
-        titles,
-        widest,
-        rows,
-    } = lines;
-    let first = at.y - (rows - 1.0) * size * 0.7;
-    // Wholly on the sheet.
-    let half = widest * size / 2.0;
-    let middle = at.x.min(canvas.width - half).max(half);
-    for ((i, row), line) in (0..).zip((0..).map(f64::from)).zip(all) {
-        let at = Point::new(middle, first + row * size * 1.4);
-        if i < *titles {
-            canvas.title(line, at, size, Anchor::Middle);
-        } else {
-            canvas.text(line, at, size, GRAY, Anchor::Middle);
+impl Title {
+    fn new(pattern: &Pattern, sewing: &[Point], marks: Vec<PathSeg>) -> Self {
+        /// About 30 letters, and fewer for a narrow pattern.
+        const WIDTHS: [f64; 3] = [18.0, 12.0, 8.0];
+        let outline = closed(sewing);
+        Self {
+            sides: outline.segments().collect(),
+            outline,
+            marks,
+            layouts: WIDTHS.map(|width| Lines::new(pattern, width)),
         }
     }
-    // The grain, below the text or above it.
-    let (long, wing) = ((2.0 * clear).clamp(6.0, 40.0), 1.2 * zoom);
-    let half = up * long / 2.0;
-    let aside = half.y.abs() + 2.0;
-    let below = first + rows * size * 1.4 + aside;
-    let above = first - size - aside;
-    let has_room = |middle: &Point| room(*middle - half).min(room(*middle + half)) > wing;
-    let mut beside = [below, above].map(|y| Point::new(at.x, y)).into_iter();
-    // Fabric with an up needs the arrow, so a short one goes where there is most room.
-    let elsewhere = || {
-        let half = up * SHORT_MM / 2.0;
-        let text = Rect::new(
-            middle - widest * size / 2.0,
-            first - size,
-            middle + widest * size / 2.0,
-            below - aside,
-        );
-        let free = places().filter(|at| !text.inflate(wing, half.y.abs()).contains(*at));
-        let scored = free.map(|at| (at, room(at - half).min(room(at + half))));
-        let best = scored.max_by(|a, b| a.1.total_cmp(&b.1));
-        best.map(|(at, _)| (at, half))
-    };
-    let found = beside.find(has_room).map(|at| (at, half));
-    let Some((middle, half)) = found.or_else(|| pattern.has_up.then(elsewhere).flatten()) else {
-        return;
-    };
-    let heads = if pattern.has_up { 1 } else { 2 };
-    arrow(canvas, [middle - half, middle + half], wing, heads);
+
+    fn places(&self) -> impl Iterator<Item = Point> {
+        let area = self.outline.bounding_box();
+        let at = move |i: i32, j: i32| {
+            let (x, y) = (f64::from(i) / 20.0, f64::from(j) / 20.0);
+            Point::new(area.x0 + x * area.width(), area.y0 + y * area.height())
+        };
+        (1..20).flat_map(move |i| (1..20).map(move |j| at(i, j)))
+    }
+
+    /// How far a line of text, by its middle and half its width, is from the outline and from the texts that are taken,
+    /// and from the marks if they count.
+    fn room(&self, at: Point, half: f64, taken: &[Rect], has_marks: bool) -> f64 {
+        let marks = self.marks.iter().filter(|_| has_marks);
+        let sides = self.sides.iter().chain(marks);
+        let sides: Vec<&PathSeg> = sides.collect();
+        let inside = |at: Point| {
+            let nearest = sides.iter().map(|s| s.nearest(at, 0.1).distance_sq);
+            let nearest = nearest.fold(f64::INFINITY, f64::min).sqrt();
+            if self.outline.contains(at) {
+                nearest
+            } else {
+                -nearest
+            }
+        };
+        let along: &[f64] = if half > 0.0 {
+            &[-1.0, -0.5, 0.0, 0.5, 1.0]
+        } else {
+            &[0.0]
+        };
+        let along = along.iter().map(|share| at + Vec2::new(share * half, 0.0));
+        let inside = along.map(inside).fold(f64::INFINITY, f64::min);
+        let distance = |text: &Rect| {
+            let aside = (text.x0 - at.x - half).max(at.x - half - text.x1);
+            aside.max(text.y0 - at.y).max(at.y - text.y1)
+        };
+        taken.iter().map(distance).fold(inside, f64::min)
+    }
+
+    /// The largest text that has room.
+    fn fitted(&self, taken: &[Rect], largest: f64, has_marks: bool) -> Fitted<'_> {
+        /// The last size that is tried is not much below this.
+        const SMALLEST_MM: f64 = 2.0;
+        let roomiest = |half: f64| {
+            let scored = self
+                .places()
+                .map(|at| (at, self.room(at, half, taken, has_marks)));
+            let best = scored.max_by(|a, b| a.1.total_cmp(&b.1));
+            best.expect("there are places")
+        };
+        let mut size = largest;
+        loop {
+            let tried = self.layouts.iter().map(|lines| {
+                let (at, clear) = roomiest(lines.widest * size / 2.0);
+                let found = Fitted {
+                    size,
+                    lines,
+                    at,
+                    clear,
+                };
+                (found, clear - lines.rows * size * 0.7)
+            });
+            let mut tried: Vec<_> = tried.collect();
+            if let Some(first) = tried.iter().position(|(_, spare)| *spare > 0.0) {
+                return tried.swap_remove(first).0;
+            }
+            if size < SMALLEST_MM {
+                let best = tried.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
+                return best.expect("there are layouts").0;
+            }
+            size *= 0.8;
+        }
+    }
+
+    /// The place of a name of some size, across the marks where it does not fit between them.
+    fn kept(&self, taken: &[Rect], size: f64) -> Fitted<'_> {
+        let between = self.fitted(taken, size, true);
+        if between.size >= size {
+            return between;
+        }
+        let across = self.fitted(taken, size, false);
+        if across.size > between.size {
+            across
+        } else {
+            between
+        }
+    }
+
+    /// The arrow has one head, at the top of the pattern, for a fabric that has an up.
+    fn write(&self, found: &Fitted, texts: Texts, has_up: bool, up: Vec2, zoom: f64) {
+        const SHORT_MM: f64 = 6.0;
+        /// The length of an arrow whose two heads are apart, as a multiple of half a head's width.
+        const HEADS: f64 = 6.0;
+        let Texts { canvas, taken, .. } = texts;
+        let Fitted {
+            size,
+            lines,
+            at,
+            clear,
+        } = *found;
+        let first = at.y - (lines.rows - 1.0) * size * 0.7;
+        // Wholly on the sheet.
+        let half = lines.widest * size / 2.0;
+        let middle = at.x.min(canvas.width - half).max(half);
+        for ((i, row), line) in (0..).zip((0..).map(f64::from)).zip(&lines.all) {
+            let at = Point::new(middle, first + row * size * 1.4);
+            if i < lines.titles {
+                canvas.title(line, at, size, Anchor::Middle);
+            } else {
+                canvas.text(line, at, size, GRAY, Anchor::Middle);
+            }
+        }
+        // The grain, below the text or above it, or where there is most room.
+        let room = |at: Point, half: Vec2| {
+            let room = |at: Point| self.room(at, 0.0, &taken, true);
+            room(at - half).min(room(at + half))
+        };
+        let (long, wing) = ((2.0 * clear).min(40.0), 1.2 * zoom);
+        let half = up * long / 2.0;
+        let aside = half.y.abs() + 2.0;
+        let below = first + lines.rows * size * 1.4 + aside;
+        let above = first - size - aside;
+        let beside = [below, above].map(|y| Point::new(at.x, y));
+        let is_long = long >= HEADS * wing;
+        let mut beside = beside
+            .into_iter()
+            .filter(|at| is_long && room(*at, half) > wing);
+        let elsewhere = |long: f64| {
+            let half = up * long / 2.0;
+            let text = found.area().inflate(wing, half.y.abs());
+            let scored = self.places().filter(|at| !text.contains(*at));
+            let scored = scored.map(|at| (at, room(at, half)));
+            let best = scored.max_by(|a, b| a.1.total_cmp(&b.1));
+            best.map(|(at, room)| (at, half, room))
+        };
+        let beside = beside.next().map(|at| (at, half));
+        let found = beside.or_else(|| {
+            let mut all = [HEADS * wing, SHORT_MM].into_iter().filter_map(elsewhere);
+            let clear = all.find(|(.., room)| *room > 0.0);
+            // Fabric with an up needs the arrow, also where it lies on a line.
+            let found = clear.or_else(|| elsewhere(SHORT_MM).filter(|_| has_up));
+            found.map(|(at, half, _)| (at, half))
+        });
+        if let Some((middle, half)) = found {
+            let heads = if has_up { 1 } else { 2 };
+            let wing = wing.min(2.0 * half.hypot() / HEADS);
+            arrow(canvas, [middle - half, middle + half], wing, heads);
+        }
+    }
 }
 
 /// An arrow with a head at its second end, and with two heads at both ends.

@@ -4,8 +4,8 @@ mod common;
 
 use common::evaluate;
 use seamwright_core::{
-    Code, Design, Diagnostic, Severity, check, cut_list, instructions, layouts, patterns,
-    worked_lines,
+    Code, Design, Diagnostic, Point, Severity, check, cut_list, instructions, layouts, patterns,
+    plan, worked_lines,
 };
 
 const START: &str = r#"load("@blocks/shapes.star", "rectangle")
@@ -150,24 +150,25 @@ steps({steps})
     assert_eq!(found(noted), []);
 }
 
-/// Quilting a closed cushion is not possible, and a tube is hard to reach into.
+/// Two layers that are turned are stitched through from outside, as a placemat is, and not once they are stuffed. A tube is
+/// hard to reach into.
 #[test]
 fn stitching_needs_flat_work() {
-    let made = design(
-        r#"
+    let closed = |filled: &str| {
+        let made = design(&format!(
+            r#"
 square = rectangle("square", canvas, 40 * cm, 40 * cm)
 a, b = piece("a", square), piece("b", square)
 around = seam("around", a, b, allowance = 1 * cm, opening = (a.bottom.middle, 15 * cm))
-steps([sew(around), turn(through = around), close(around), stitch(a, parallel(8 * cm))])
-"#,
-    );
-    let found = findings(&made);
-    assert!(
-        found
-            .iter()
-            .any(|d| d.code == Code::CannotSew && d.message.contains("closed form")),
-        "{found:?}"
-    );
+steps([sew(around), turn(through = around), {filled}close(around), stitch(a, parallel(8 * cm))])
+"#
+        ));
+        findings(&made)
+    };
+    assert_eq!(closed(""), []);
+    let found = closed("stuff(around, \"wool\"), ");
+    let is_told = |d: &Diagnostic| d.code == Code::CannotSew && d.message.contains("is stuffed");
+    assert!(found.iter().any(is_told), "{found:?}");
 }
 
 const POUCH: &str = r#"
@@ -436,5 +437,114 @@ fn patterns_of_smocking_are_checked() {
             .expect_err(says)
             .message;
         assert!(found.contains(says), "{call}: {found}");
+    }
+}
+
+/// The plain ends of an edge that is smocked in its middle keep their length, so its notches lie where the smocking begins
+/// and ends. A seam beside the smocking loses nothing.
+#[test]
+fn notches_lie_beside_the_smocking() {
+    let made = design(
+        r#"
+wide = piece("wide", rectangle("wide", canvas, 44 * cm, 9 * cm))
+one, two, three = [piece(n, rectangle(n, canvas, w * cm, 15 * cm)) for n, w in [("one", 12), ("two", 10), ("three", 12)]]
+seam("j1", one.right, two.left, allowance = 1 * cm)
+seam("j2", two.right, three.left, allowance = 1 * cm)
+folds = smock(wide, 1 * cm, (10, 4))
+seam("long", [one.bottom, two.bottom, three.bottom], layer(wide.top, ease = folds.width / (34 * cm)), allowance = 1 * cm)
+band = piece("band", rectangle("band", canvas, 12 * cm, 5 * cm))
+seam("beside", band.top, wide.bottom.part(0, 12 / 44), allowance = 1 * cm)
+finish([wide.left, wide.bottom, wide.right, one.left, one.top, two.top, three.top, three.right] + edges(band, but = "top"), "raw", allowance = 1 * cm)
+steps([folds, sew("j1"), sew("j2"), sew("long"), sew("beside")])
+"#,
+    );
+    assert_eq!(findings(&made), []);
+    let all = patterns(&made);
+    let wide = all
+        .iter()
+        .find(|p| p.cuts.iter().any(|c| c.pieces.contains(&"wide".to_owned())));
+    let wide = wide.expect("the smocked piece");
+    let top = wide
+        .notches
+        .iter()
+        .filter(|n| n.at.y > 80.0)
+        .map(|n| n.at.x);
+    let mut top: Vec<f64> = top.collect();
+    top.sort_by(f64::total_cmp);
+    for joint in [120.0, 320.0] {
+        assert!(
+            top.iter().any(|x| (x - joint).abs() < 0.01),
+            "{joint}: {top:?}"
+        );
+    }
+}
+
+/// Smocking is a step, which comes once, and before the seam that needs the shorter edge.
+#[test]
+fn smocking_is_not_forgotten() {
+    let source = |steps: &str| {
+        format!(
+            r#"
+yoke = piece("yoke", rectangle("yoke", canvas, 30 * cm, 12 * cm))
+skirt = piece("skirt", rectangle("skirt", canvas, 58 * cm, 60 * cm))
+folds = smock(skirt, 2 * cm, (14, 3), at = (1 * cm, 47 * cm))
+seam("waist", yoke.bottom, layer(skirt.top, ease = (folds.flat_width - folds.width) / yoke.bottom.length), allowance = 1 * cm)
+finish(edges(yoke, but = "bottom") + edges(skirt, but = "top"), "raw", allowance = 1 * cm)
+steps([{steps}])
+"#
+        )
+    };
+    assert_eq!(findings(&design(&source("folds, sew(\"waist\")"))), []);
+    for (steps, says) in [
+        ("sew(\"waist\")", "no step smocks \"skirt\""),
+        ("sew(\"waist\"), folds", "is smocked after seam \"waist\""),
+        ("folds, folds, sew(\"waist\")", "a second time"),
+    ] {
+        let found = findings(&design(&source(steps)));
+        assert!(
+            found.len() == 1 && found[0].message.contains(says),
+            "{found:?}"
+        );
+    }
+    let forgotten = design(&source("sew(\"waist\")"));
+    let planned = plan(&forgotten).unwrap();
+    assert_eq!(planned.steps[0].written(&forgotten), "smock(skirt, ...)");
+    assert_eq!(planned.findings, []);
+}
+
+/// A pocket lies on the front as wide as it is with its pleats folded, also when it is turned over.
+#[test]
+fn a_pleated_pocket_is_placed_folded() {
+    for (at, mirrored, low) in [
+        ("(10 * cm, 5 * cm)", "False", 100.0),
+        ("(10 * cm, 5 * cm)", "True", 100.0),
+        ("from_edge(front.bottom, 5 * cm)", "False", 100.0),
+    ] {
+        let made = design(&format!(
+            r#"
+front = piece("front", rectangle("front", canvas, 30 * cm, 30 * cm))
+folds = {{
+    "one": pleat("bottom", at = 2 * cm, depth = 2 * cm, toward = "left", to = "top"),
+    "two": pleat("bottom", at = 16 * cm, depth = 2 * cm, toward = "right", to = "top"),
+}}
+shape = outline("pocket", [go("bottom", right = 18 * cm), go("right", up = 15 * cm), go("top", x = 0 * cm), go("left")], fabric = canvas, pleats = folds)
+pocket = piece("pocket", shape, mirrored = {mirrored})
+others = edges(pocket, but = "top")
+hem(pocket.top, depth = 2 * cm)
+hem(others, depth = 1 * cm, folds = 1)
+hem(edges(front), depth = 1 * cm)
+steps([work(pocket.top), sew(pocket.pleats), work(others), sew_on(pocket, onto = front, at = {at}, edges = others), work(edges(front))])
+"#
+        ));
+        assert_eq!(findings(&made), []);
+        let all = patterns(&made);
+        let mut marks = all.iter().flat_map(|pattern| &pattern.marks);
+        let (_, line) = marks.find(|(name, _)| name == "pocket").expect("its place");
+        let ends = |of: fn(&Point) -> f64| {
+            let all = line.iter().map(of);
+            all.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+        };
+        assert_eq!(ends(|p| p.x), (low, low + 100.0), "{at}: {line:?}");
+        assert_eq!(ends(|p| p.y), (50.0, 200.0), "{at}: {line:?}");
     }
 }

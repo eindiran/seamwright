@@ -32,9 +32,10 @@ use crate::sewability::room::{Course, INSIDE_MM, Inside, WIDE_MM, course, goes_o
 use crate::sewability::spread::{Outlines, Side, Spread};
 use crate::sewability::thickness::{Stack, thickness};
 use crate::work::Work;
+use crate::work::nest::lies_double;
 use crate::{
     Attached, Code, Construction, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
-    Made, Operation, Seam, SeamKind, Stitching, StripFold, Target,
+    Made, Operation, Seam, SeamKind, Smocking, Stitching, StripFold, Target,
 };
 
 /// How well a step can be sewn.
@@ -217,7 +218,7 @@ impl<'a> Handling<'a, '_> {
             }
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Stitch { piece, along } => self.stitch(piece, along),
-            Operation::Smock { piece, lines, .. } => {
+            Operation::Smock(Smocking { piece, lines, .. }) => {
                 // Worked by hand, so only a form that is closed is in the way.
                 let what = format!("the smocking on \"{piece}\"");
                 let lines = lines.iter().map(|line| (piece.as_str(), line.as_slice()));
@@ -433,6 +434,11 @@ impl<'a> Handling<'a, '_> {
     fn layers_apart(&self, seam: &Seam, paths: &[Path]) -> f64 {
         const PLACES: u32 = 60;
         let sag = |layer: usize, from: f64, to: f64| -> Option<f64> {
+            // The zip between two edges is no curve of them.
+            let mut zips = paths[layer].zips.iter();
+            if zips.any(|zip| from < zip.end && zip.begin < to) {
+                return None;
+            }
             let piece = smooth_piece(&paths[layer], from, to)?;
             let mirrored = self.design.pieces.get(piece)?.mirrored;
             let is_over = (seam.layers[layer].face == Face::Down) != mirrored;
@@ -691,7 +697,7 @@ impl<'a> Handling<'a, '_> {
             }
             Inside::Tube(tube) => {
                 let (ease, reason) = self.reach_into(onto, tube.around_mm, tube.depth_mm);
-                let instead = before(self.last_sewn(&tube.seams));
+                let instead = before(self.closing_around(&tube.seams, onto));
                 unless_natural(ease, format!("{what} inside {reason}"), instead)
             }
         }
@@ -737,7 +743,19 @@ impl<'a> Handling<'a, '_> {
         let lines = |along| stitched::lines(self.design, piece, along, is_sewn);
         let lines: Vec<(&str, Vec<Point>)> = along.iter().flat_map(lines).collect();
         let lines = lines.iter().map(|(on, line)| (*on, line.as_slice()));
-        let mut found = self.on_flat_work(&what, lines);
+        let mut found = if lies_double(self.work, piece) {
+            Vec::new()
+        } else {
+            self.on_flat_work(&what, lines)
+        };
+        let mut stacks = self.work.quilted.iter().flatten();
+        if !stacks.any(|layer| layer.contains(&piece)) {
+            let layers = "stack() the layers first to stitch through all of them";
+            for (_, _, instead) in &mut found {
+                let how = instead.take().map(|how| format!("{how}. Or {layers}"));
+                *instead = how.or_else(|| Some(layers.to_owned()));
+            }
+        }
         found.extend(thickness(
             self.pressed_through(piece),
             &what,

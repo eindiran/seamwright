@@ -9,6 +9,7 @@ use kurbo::{Point, Vec2};
 use crate::geometry::measured::listed;
 use crate::geometry::outline::EdgeShape;
 use crate::geometry::path::{Path, SAME_PLACE_MM, paths};
+use crate::pattern::few;
 use crate::sewability::hem::stretch_along;
 use crate::work::stack::is_batting;
 use crate::{Design, Seam, SeamKind, Units};
@@ -98,9 +99,16 @@ pub(crate) fn clips<'a>(design: &'a Design, seam: &'a Seam) -> Vec<String> {
 
 /// Pieces that are clipped alike share a sentence. `count` is how many pieces the seam has.
 fn told(units: Units, count: usize, found: &BTreeMap<(Place, &str), Clip>) -> Vec<String> {
+    /// More pieces than that are not all named.
+    const MOST: usize = 4;
     let mut alike: Vec<(Place, String, String, Vec<String>)> = Vec::new();
     for ((place, piece), clip) in found {
-        let around = listed(clip.around.iter().map(|p| (*p).to_owned()).collect());
+        let names: Vec<&str> = clip.around.iter().copied().collect();
+        let around = if names.len() > MOST {
+            few(&names, MOST - 1, ", ")
+        } else {
+            listed(names.into_iter().map(str::to_owned).collect())
+        };
         let often = often(units, clip.radius_mm);
         let known = alike
             .iter_mut()

@@ -137,6 +137,110 @@ facing_of("corner", [sheet.right, sheet.top], 4 * cm)
 }
 
 /// A rectangle becomes a part of a ring.
+/// A shape that is drawn as a half gives the same as one that is drawn whole, and a flare is as high at both sides.
+#[test]
+fn a_half_is_spread_like_a_whole() {
+    let made = design(
+        r#"
+whole = outline("whole", [go("low", right = 34 * cm), go("right", to = (32 * cm, 10 * cm)), go("high", left = 30 * cm), go("left")], fabric = canvas)
+half = outline("half", [go("low", right = 17 * cm), go("side", to = (15 * cm, 10 * cm)), go("high", x = 0 * cm), go("middle")], fold = "middle", fabric = canvas)
+spread("wide_whole", whole.low, whole.high, by = (10 * cm, 10 * cm))
+spread("wide_half", half.low, half.high, by = (10 * cm, 10 * cm))
+spread("flared", sheet.bottom, sheet.top, by = (20 * cm, 10 * cm))
+"#,
+    );
+    for name in ["wide_whole", "wide_half"] {
+        let panel = &made.panels[name];
+        assert!(is_near(length(panel, "low"), 440.0, 1e-3), "{name}");
+        let ys = panel.points.values().map(|p| p.y);
+        let (low, high) = ys.fold((f64::MAX, f64::MIN), |(l, h), y| (l.min(y), h.max(y)));
+        assert!(is_near(high - low, 100.0, 1e-3), "{name}: {low} {high}");
+    }
+    let flared = &made.panels["flared"];
+    for [a, b] in [["bl", "br"], ["tl", "tr"]] {
+        let [a, b] = [a, b].map(|point| flared.points[point]);
+        assert!(is_near(a.y, b.y, 1e-3), "{a:?} {b:?}");
+    }
+}
+
+/// The first name is for the part above the line, also when that is steep, and a part can be cut again.
+#[test]
+fn a_part_is_cut_again() {
+    let made = design(
+        r#"
+for leg in [57 * mm, 57.1 * mm, 20 * cm]:
+    name = str(leg).replace(".", "_").replace(" ", "_")
+    split(("above_" + name, "below_" + name), sheet.left.at(-leg), sheet.bottom.at(leg))
+split(("steep_above", "steep_below"), sheet.left.at(-40 * cm), sheet.bottom.at(5 * cm))
+top, rest = split(("top", "rest"), sheet.left.at(10 * cm), sheet.right.at(-10 * cm))
+middle, low = split(("middle", "low"), rest.left.at(10 * cm), rest.right.at(-10 * cm), cut = "waist")
+offset("wider", sheet, 1 * cm, but = ["top", "bottom"])
+"#,
+    );
+    let panels = made.panels.iter();
+    let above = panels.filter(|(name, _)| name.starts_with("above") || *name == "steep_above");
+    for (name, panel) in above {
+        assert_eq!(panel.outline.len(), 5, "{name} has the upper corners");
+    }
+    let edges = |name: &str| made.panels[name].outline.join(" ");
+    assert_eq!(edges("middle"), "right cut left waist");
+    assert_eq!(edges("low"), "left bottom right waist");
+    assert!(is_near(length(&made.panels["wider"], "top"), 420.0, 1e-6));
+    let again = "a, b = split((\"a\", \"b\"), sheet.left.middle, sheet.right.middle)\nsplit((\"c\", \"d\"), a.left.middle, a.right.middle)\n";
+    let found = evaluate("test.star", &(START.to_owned() + again)).unwrap_err();
+    assert!(
+        found.message.contains("cut = \"cut_2\""),
+        "{}",
+        found.message
+    );
+}
+
+/// Half a circle and more is round and stays the right way up. Beyond three quarters of a circle, and between neighbors,
+/// there is no such shape.
+#[test]
+fn a_wide_fan_is_round_and_upright() {
+    let made = design("piece(\"p\", spread(\"fan\", sheet.bottom, sheet.top, by = 200 * cm))\n");
+    let fan = &made.panels["fan"];
+    for (edge, wanted) in [("bottom", 2400.0), ("top", 400.0), ("left", 500.0)] {
+        assert!(
+            is_near(length(fan, edge), wanted, 0.01),
+            "{edge}: {}",
+            length(fan, edge)
+        );
+    }
+    // It opens by 4 in radians, so the upper edge has a radius of 100 mm, and the lower one of 600 mm.
+    let center = {
+        let [a, b] = ["tl", "bl"].map(|point| fan.points[point]);
+        a + (a - b) * (100.0 / 500.0)
+    };
+    let mut lowest = f64::INFINITY;
+    for (edge, radius) in [("bottom", 600.0), ("top", 100.0)] {
+        for part in &fan.chains[edge] {
+            let shape = EdgeShape::new(fan, &fan.edges[part]).expect("an edge");
+            for place in &shape.points {
+                let away = place.distance(center);
+                assert!(is_near(away, radius, 0.2), "{part}: {away}");
+                lowest = lowest.min(place.y);
+            }
+        }
+    }
+    assert!(
+        is_near(center.y - lowest, 600.0, 0.5),
+        "{center:?} {lowest}"
+    );
+    for (source, says) in [
+        (
+            "sheet.bottom, sheet.top, by = 300 * cm",
+            "a fan of 344 degrees",
+        ),
+        ("sheet.bottom, sheet.right, by = 5 * cm", "meet in a corner"),
+    ] {
+        let source = format!("{START}spread(\"wrong\", {source})\n");
+        let found = evaluate("test.star", &source).unwrap_err();
+        assert!(found.message.contains(says), "{}", found.message);
+    }
+}
+
 #[test]
 fn a_shape_is_spread_along_one_edge() {
     let made = design(

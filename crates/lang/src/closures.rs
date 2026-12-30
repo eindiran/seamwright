@@ -55,8 +55,16 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = NoneOr::None)] size: NoneOr<Pair<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        /// Closer than that is one place.
+        const SAME_MM: f64 = 1.0;
         let name = &named(eval, name);
         let halves = [half(one, eval)?, half(other, eval)?];
+        if halves[0].piece == halves[1].piece && halves[0].at.distance(halves[1].at) < SAME_MM {
+            bail!(
+                "both halves are at the same place on \"{}\"",
+                halves[0].piece
+            );
+        }
         let meet = meet.into_option();
         if meet.is_none() && (apart.is_some() || lap.is_some()) {
             bail!(
@@ -99,7 +107,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             meet: meet.transpose()?,
         };
         edit(eval, |design, at| {
-            insert(&mut design.closures, "closure", name, closure)?;
+            let first = design.source(Kind::Closure, name);
+            insert(&mut design.closures, "closure", name, closure, first)?;
             design.set_source(Kind::Closure, name, at);
             Ok(ItemValue::new(Item::Closure {
                 name: name.to_owned(),

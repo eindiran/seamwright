@@ -6,7 +6,9 @@
 )]
 
 use anyhow::{anyhow, bail};
-use seamwright_core::{Attached, Design, Kind, Operation, Point, Step, Stitching, Target, nearest};
+use seamwright_core::{
+    Attached, Design, Kind, Operation, Point, Smocking, Step, Stitching, Target, nearest,
+};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
@@ -462,12 +464,19 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 .collect())
         })?;
         let (flat_mm, finished_mm) = (made.flat_mm, made.finished_mm);
-        let operation = Operation::Smock {
+        let smocking = Smocking {
             piece,
             lines,
             flat_mm,
             finished_mm,
         };
+        edit(eval, |design, at| {
+            let index = design.smocked.len().to_string();
+            design.set_source(Kind::Smocking, &index, at);
+            design.smocked.push(smocking.clone());
+            Ok(())
+        })?;
+        let operation = Operation::Smock(smocking);
         Ok(ItemValue::new(Item::Smocked {
             step: Step { operation, note },
             flat_mm,

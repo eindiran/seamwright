@@ -266,3 +266,52 @@ rim_of(soft.top)
     let found = error(quilted);
     assert!(found.contains("lies on or between the layers"), "{found}");
 }
+
+const PATCHWORK: &str = r#"load("@blocks/copies.star", "grid")
+rows = [[piece("p%d%d" % (r, c), rectangle("p%d%d" % (r, c), cotton, 10 * cm, 10 * cm)) for c in range(3)] for r in range(3)]
+grid("top", rows)
+backing = piece("backing", rectangle("backing", cotton, 30 * cm, 30 * cm))
+"#;
+
+/// That each edge of the backing lies on the same side of the patchwork. One of them is turned over, so left is on right.
+fn assert_square(design: &Design, layers_at: [usize; 2]) {
+    let layers = layers(design, "edge");
+    let [top, backing] = layers_at.map(|i| &layers[i]);
+    for (i, edge) in backing.iter().enumerate() {
+        let side = match edge.rsplit('.').next().expect("an edge") {
+            "left" => "right",
+            "right" => "left",
+            other => other,
+        };
+        assert!(top[3 * i].ends_with(side), "{} on {edge}", top[3 * i]);
+    }
+}
+
+/// A wall without corners is the first layer, and the two others still lie on each other.
+#[test]
+fn rims_meet_when_the_first_one_has_no_corners() {
+    let made = design(
+        &(PATCHWORK.to_owned()
+            + r#"
+wall = piece("wall", rectangle("wall", canvas, 120 * cm, 10 * cm))
+seam("join", wall.left, wall.right, allowance = 1 * cm)
+seam("edge", rim_of(wall.bottom), rim_of(rows[0][0].bottom), layer(backing, face = "up"), allowance = 1 * cm)
+"#),
+    );
+    assert_square(&made, [1, 2]);
+}
+
+/// Whichever patch names the rim, the lower edge of the backing lies on that of the patchwork.
+#[test]
+fn rims_lie_with_their_grain() {
+    for patch in [
+        "rows[0][0].bottom",
+        "rows[0][1].bottom",
+        "rows[1][2].right",
+        "rows[2][1].top",
+    ] {
+        let source =
+            format!("{PATCHWORK}seam(\"edge\", rim_of({patch}), backing, allowance = 1 * cm)\n");
+        assert_square(&design(&source), [0, 1]);
+    }
+}

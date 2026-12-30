@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use kurbo::{Point, Vec2};
 
+use crate::geometry::flat::lay_flat;
 use crate::geometry::joined::{Groups, ends_of, joined_by, joints};
 use crate::geometry::outline::EdgeShape;
 use crate::geometry::path::{Path, open_length};
@@ -11,7 +12,7 @@ use crate::geometry::trim::chains;
 use crate::sewability::hem::stretch_along;
 use crate::sewability::machine::{ARM_AROUND, HEIGHT, REACH};
 use crate::sewability::spread::Spread;
-use crate::sewability::surface::{Opening, Surface, Tube};
+use crate::sewability::surface::{Opening, Quilted, Surface, Tube};
 use crate::sewability::{Ease, Found, Handling};
 use crate::{EdgeName, Operation};
 
@@ -276,7 +277,9 @@ impl<'a> Handling<'a, '_> {
                 Inside::Closed(closing)
             };
         }
-        let surface = Surface::new(self.design, sewn(), is_open, (piece, places));
+        let quilted = self.quilted(piece);
+        let openings: Vec<Opening> = openings.into_iter().map(|o| o.on(&quilted)).collect();
+        let surface = Surface::new(self.design, sewn(), is_open, (piece, places), &quilted);
         let tubes = surface.tubes(&openings, piece, places);
         let best = tubes.into_iter().min_by(|a, b| {
             let [a_ease, b_ease] =
@@ -284,6 +287,36 @@ impl<'a> Handling<'a, '_> {
             a_ease.cmp(&b_ease).then(a.depth_mm.total_cmp(&b.depth_mm))
         });
         best.map_or(Inside::Flat, Inside::Tube)
+    }
+
+    /// The layer of a stack that a piece is in, with all that lay flat beside it then. Empty for a piece in no stack.
+    fn quilted(&self, piece: &str) -> Quilted<'a> {
+        let mut stacks = self.work.quilted.iter();
+        let stack = stacks.find(|stack| stack.iter().any(|layer| layer.contains(&piece)));
+        let Some((stack, (name, _))) = stack.zip(self.design.pieces.get_key_value(piece)) else {
+            return Quilted::default();
+        };
+        let (top, below): (Vec<_>, Vec<_>) = stack.iter().partition(|layer| layer.contains(&piece));
+        let is_of_top = |seam: &str| {
+            let pieces = self.work.pieces_of(seam);
+            top.iter()
+                .any(|layer| pieces.iter().all(|p| layer.contains(p)))
+        };
+        let parts = lay_flat(self.design, is_of_top);
+        let flat = parts.into_iter().find_map(|part| {
+            let own = part.0.get(piece)?.inverse();
+            Some(
+                part.0
+                    .into_iter()
+                    .map(|(piece, motion)| (piece, own * motion))
+                    .collect(),
+            )
+        });
+        Quilted {
+            name,
+            top: flat.unwrap_or_default(),
+            below: below.into_iter().flatten().copied().collect(),
+        }
     }
 
     /// The way in through a band that is folded double, at the edge that holds it.
@@ -315,6 +348,23 @@ impl<'a> Handling<'a, '_> {
         steps.into_iter().any(
             |o| matches!(o, Operation::Stack { pieces, .. } if pieces.iter().any(|p| p == piece)),
         )
+    }
+
+    /// The seam of a tube to sew something on before: the last one that holds the piece itself.
+    pub(super) fn closing_around<'n>(
+        &self,
+        seams: &BTreeSet<&'n str>,
+        piece: &str,
+    ) -> Option<&'n str> {
+        let own = seams.iter().filter(|name| {
+            let mut runs = self.design.seams[**name]
+                .layers
+                .iter()
+                .flat_map(|l| &l.runs);
+            runs.any(|run| run.piece == piece)
+        });
+        let own: BTreeSet<&str> = own.copied().collect();
+        self.last_sewn(&own).or_else(|| self.last_sewn(seams))
     }
 
     /// The seam among these that is sewn after the others.

@@ -1,7 +1,7 @@
 //! Places that are named by the edge they lie on, in place of a number that an author has to work out.
 
 use anyhow::{Context, anyhow, bail};
-use seamwright_core::{Design, EdgeName, EdgeShape, Point, Seam, Vec2, place_on_seam};
+use seamwright_core::{Design, EdgeName, EdgeShape, Point, Seam, Vec2, folded, place_on_seam};
 use starlark::environment::GlobalsBuilder;
 use starlark::starlark_module;
 use starlark::values::Value;
@@ -127,7 +127,10 @@ impl FromEdge {
             .into_iter()
             .flat_map(|p| p.edges.values().map(move |e| (p, e)));
         let points = edges.filter_map(|(panel, edge)| EdgeShape::new(panel, edge));
-        let points: Vec<Vec2> = points.flat_map(|s| s.points).map(Point::to_vec2).collect();
+        let fold = panel.map(folded);
+        let points = points.flat_map(|s| s.points);
+        let points = points.map(|p| fold.as_ref().map_or(p, |fold| fold(p)).to_vec2());
+        let points: Vec<Vec2> = points.collect();
         let along = Vec2::new(inward.y, -inward.x);
         let reach = |way: Vec2, pick: fn(f64, f64) -> f64| {
             let all = points.iter().map(|p| p.dot(way));

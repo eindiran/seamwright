@@ -7,7 +7,7 @@ use kurbo::{Point, Vec2};
 
 use crate::geometry::mouth::Mouth;
 use crate::geometry::outline::{bounds, outward, sewing_line, signed_area};
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, paths, runs_on};
 use crate::geometry::trim::spans;
 use crate::{Design, Seam, Units};
 
@@ -314,8 +314,8 @@ pub(crate) fn notched(
                     continue;
                 };
                 let place = leg.on_edge(at);
-                // A corner needs no notch.
-                if !leg.shape.is_inside(place, 5.0 * SAME_PLACE_MM) {
+                // A corner needs no notch, and the end of an edge that runs on into the next one does.
+                if !leg.shape.is_inside(place, 5.0 * SAME_PLACE_MM) && !runs_on(design, leg, at) {
                     continue;
                 }
                 let (on_line, along) = leg.shape.at(place);

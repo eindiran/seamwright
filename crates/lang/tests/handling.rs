@@ -1295,6 +1295,67 @@ steps([sew("wall")])
     assert!(!told.contains("allowance of strip"), "{told}");
 }
 
+/// A tape is sewn to one side of the fabric, and its outline is printed as it is seen from the right side.
+#[test]
+fn a_tape_goes_on_the_side_that_meets_the_other() {
+    let set = |meet: &str| {
+        let source = format!(
+            r#"{START}
+over, under, body = [piece(n, rectangle(n, canvas, 30 * cm, 20 * cm)) for n in ["over", "under", "body"]]
+tape = closure("tape", "hook and loop tape", from_edge(over.bottom, 2 * cm), from_edge({meet}, size = (20 * cm, 2 * cm))
+seam("sides", body, over, but = "bottom", allowance = 1 * cm)
+raw([body.bottom, over.bottom] + edges(under))
+steps([attach(tape), sew("sides")])
+"#
+        );
+        instructions(&design(&source)).remove(0).text
+    };
+    for (meet, told) in [
+        (
+            "under.top, 2 * cm), meet = (over.bottom, under.top), lap = 4 * cm",
+            "the hook side on the wrong side of over, and the loop side on the right side of under",
+        ),
+        (
+            "under.bottom, 2 * cm), meet = (over.bottom, under.bottom)",
+            "the hook side on the right side of over, and the loop side on the right side of under",
+        ),
+        // Whether these are turned decides it.
+        (
+            "body.bottom, 2 * cm), meet = (over.bottom, body.bottom)",
+            "the hook side on over, and the loop side on body",
+        ),
+    ] {
+        assert!(set(meet).contains(told), "{}", set(meet));
+    }
+}
+
+/// Marks that run on from each other are one line, which can close to a round.
+#[test]
+fn a_round_is_stitched_in_one_go() {
+    let told = |marks: &str| {
+        let source = format!(
+            r#"{START}
+pad = piece("pad", rectangle("pad", canvas, 20 * cm, 20 * cm, marks = {{
+    "low": [(5 * cm, 5 * cm), (15 * cm, 5 * cm)],
+    "side": [(15 * cm, 15 * cm), (15 * cm, 5 * cm)],
+    "back": [(15 * cm, 15 * cm), (5 * cm, 5 * cm)],
+}}))
+raw(edges(pad))
+steps([stitch(pad, [{marks}])])
+"#
+        );
+        instructions(&design(&source)).remove(0).text
+    };
+    assert_eq!(
+        told(r#""low", "side""#),
+        r#"Stitch through pad along the line "low" + "side", and back and forth at the ends."#
+    );
+    assert_eq!(
+        told(r#""low", "side", "back""#),
+        r#"Stitch through pad along the line "low" + "side" + "back", and a few stitches over the start of each round."#
+    );
+}
+
 /// What is told where the work is turned.
 fn turned(source: &str) -> Vec<String> {
     let done = instructions(&design(&(START.to_owned() + source)));
@@ -1326,6 +1387,20 @@ steps([sew("shell"), sew("inner"), sew("rim"), turn(through = "inner"), close("i
     let inches = bag.replace("* cm", "* inch");
     assert!(turned(&inches)[0].contains(", 1/8 in from the stitching"));
 
+    // A top and its backing go around the corners of a base together.
+    let quilted = r#"
+base, backing = [piece(n, rectangle(n, canvas, 30 * cm, 30 * cm)) for n in ["base", "backing"]]
+wall = piece("wall", rectangle("wall", canvas, 120 * cm, 10 * cm))
+seam("join", wall.left, wall.right, allowance = 1 * cm)
+raw([wall.top])
+seam("edge", rim_of(wall.bottom), base, layer(backing, face = "up"), allowance = 1 * cm)
+steps([stack([backing, base]), sew("join"), sew("edge"), turn(through = wall.top)])
+"#;
+    assert_eq!(
+        turned(quilted),
+        ["Turn the work right side out through wall.top."]
+    );
+
     // A round pad has no corner.
     let round = r#"
 a, b = [piece(n, circle(n, canvas, 30 * cm)) for n in ["a", "b"]]
@@ -1336,6 +1411,38 @@ steps([sew("around"), turn(through = "around"), close("around")])
         turned(round),
         ["Turn the work right side out through A (around)."]
     );
+}
+
+/// The wall of a low box is a ring beside a wide base, and no tube to be pulled through itself. Two straight edges with a zip
+/// between them do not curve.
+#[test]
+fn a_ring_and_a_zip_are_not_taken_for_something_else() {
+    let low = r#"
+load("@blocks/solids.star", "box")
+round = circle("round", canvas, 20 * cm)
+shell, lining = block("shell", box, canvas, round, 4 * cm), block("lining", box, canvas, round, 4 * cm, opening = 9 * cm)
+seam("rim", shell.rim, lining.rim, allowance = 1 * cm)
+steps(shell.steps + lining.steps + [sew("rim"), turn(through = lining.last), close(lining.last), insert(lining.base, into = shell.base)])
+"#;
+    let crossed = r#"
+closing = zipper("closing")
+half = rectangle("half", canvas, 20 * cm, 5 * cm)
+front, back, under_front, under_back = [piece(n, half) for n in ["front", "back", "under_front", "under_back"]]
+tab = piece("tab", rectangle("tab", canvas, 6 * cm, 10 * cm + closing.visible))
+seam("zip_front", front.top, closing.left, under_front.top)
+seam("zip_back", back.top, closing.right, under_back.top)
+seam("across", [front.right, back.left], tab.left, allowance = 1 * cm)
+raw([tab.top, tab.right, tab.bottom, front.left, front.bottom, back.right, back.bottom])
+raw(edges(under_front, but = "top") + edges(under_back, but = "top"))
+steps([sew("zip_front"), sew("zip_back"), sew("across")])
+"#;
+    for (source, step) in [(low, 6), (crossed, 3)] {
+        let (_, found) = rating(&design(&(START.to_owned() + source)), step);
+        let wrong = found
+            .iter()
+            .any(|d| d.message.contains("a tube") || d.message.contains("curve"));
+        assert!(!wrong, "{found:?}");
+    }
 }
 
 /// Batting goes around every corner with its own layer. It makes no corner of a place where a lining joins at the wrist.

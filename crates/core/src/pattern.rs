@@ -8,11 +8,11 @@ use crate::check::structure::structure;
 use crate::geometry::cutline::{Cover, cut_line, edge_covers};
 use crate::geometry::fastened;
 use crate::geometry::measured::{cut_corners, cut_out, notched};
-use crate::geometry::mouth::{Mouth, other_end, pleats};
+use crate::geometry::mouth::{Mouth, folded, line_past_folds, other_end, pleats};
 use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, sewing_line,
 };
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths, runs_on};
 use crate::geometry::stitched;
 use crate::geometry::trim::{catching, spans, straps_on};
 use crate::{Construction, Dart, Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
@@ -250,24 +250,6 @@ pub(crate) fn notch(on_line: Point, out_of_piece: Vec2, width: f64) -> Notch {
     }
 }
 
-/// True when an end of a seam does not show on the fabric: it is inside an edge, or where two
-/// edges run on into each other.
-fn runs_on(design: &Design, leg: &Leg, end: f64) -> bool {
-    let at = leg.on_edge(end);
-    if leg.shape.is_inside(at, SAME_PLACE_MM) {
-        return true;
-    }
-    let Some(panel) = design.panel_of(&leg.run.piece) else {
-        return false;
-    };
-    let edge = &panel.edges[&leg.run.edge];
-    let corner = if at < 0.5 { &edge.from } else { &edge.to };
-    let is_smooth = |angle: f64| (angle - 180.0).abs() < SMOOTH_DEG;
-    corner_angles(panel)
-        .iter()
-        .any(|(name, angle)| name == corner && is_smooth(*angle))
-}
-
 fn notches(design: &Design, piece: &str) -> Vec<Notch> {
     let mut out: Vec<Notch> = Vec::new();
     for seam in design.seams.values() {
@@ -400,8 +382,15 @@ pub(crate) fn laid_on(
 ) -> impl Fn(Point) -> Point {
     let is_mirrored = |name: &str| design.pieces.get(name).is_some_and(|p| p.mirrored);
     let is_turned = is_mirrored(piece) != is_mirrored(onto);
-    let (low, high) = bounds(&design.panel_of(piece).map_or_default(sewing_line));
+    let panel = design.panel_of(piece);
+    let fold = panel.map(folded);
+    let line = panel.map_or_default(line_past_folds).into_iter();
+    let line: Vec<Point> = line
+        .map(|p| fold.as_ref().map_or(p, |fold| fold(p)))
+        .collect();
+    let (low, high) = bounds(&line);
     move |p| {
+        let p = fold.as_ref().map_or(p, |fold| fold(p));
         let x = if is_turned { low.x + high.x - p.x } else { p.x };
         Point::new(at.x + x, at.y + p.y)
     }
@@ -416,10 +405,11 @@ pub(crate) fn patches(design: &Design, onto: &str) -> Vec<(String, Vec<Point>)> 
             at,
             ..
         } if other == onto => {
-            let line = sewing_line(design.panel_of(piece)?);
             let place = laid_on(design, piece, onto, *at);
-            let line = line.iter().chain(line.first()).map(|p| place(*p));
-            Some((piece.clone(), line.collect()))
+            let line = line_past_folds(design.panel_of(piece)?);
+            let mut line: Vec<Point> = line.iter().chain(line.first()).map(|p| place(*p)).collect();
+            line.dedup_by(|a, b| a.distance(*b) < 1e-6);
+            Some((piece.clone(), line))
         }
         _ => None,
     };
@@ -435,8 +425,7 @@ fn openings(design: &Design, piece: &str) -> Vec<Vec<Point>> {
 }
 
 fn is_smocked(design: &Design, piece: &str) -> bool {
-    let mut steps = design.steps.iter();
-    steps.any(|step| matches!(&step.operation, Operation::Smock { piece: on, .. } if on == piece))
+    design.smocked.iter().any(|s| s.piece == piece)
 }
 
 /// What is drawn inside a piece.
@@ -465,12 +454,8 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
         let name = if i == 0 { "quilting" } else { "" };
         (name.to_owned(), line)
     });
-    let smocked = design.steps.iter().flat_map(|step| match &step.operation {
-        Operation::Smock {
-            piece: on, lines, ..
-        } if on == piece => &lines[..],
-        _ => &[],
-    });
+    let smocked = design.smocked.iter().filter(|s| s.piece == piece);
+    let smocked = smocked.flat_map(|s| &s.lines);
     let smocked = smocked.enumerate().map(|(i, line)| {
         let name = if i == 0 { "smocking" } else { "" };
         (name.to_owned(), line.clone())

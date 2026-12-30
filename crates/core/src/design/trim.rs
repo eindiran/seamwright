@@ -9,6 +9,8 @@ pub struct Trim {
     pub width_mm: f64,
     /// Finished, without what is caught in a seam at either end.
     pub length_mm: f64,
+    /// What holds it where no step does, such as two rings.
+    pub held_by: Option<String>,
 }
 
 impl Trim {

@@ -2,7 +2,7 @@
 
 use kurbo::{BezPath, CubicBez, ParamCurveArclen, ParamCurveNearest, PathEl, Point, Shape, Vec2};
 
-use crate::{Curve, Edge, Panel};
+use crate::{Curve, Design, Edge, Panel};
 
 /// Edges that meet at this angle or closer to straight look like one edge.
 pub(crate) const SMOOTH_DEG: f64 = 15.0;
@@ -214,6 +214,12 @@ pub fn signed_area(polygon: &[Point]) -> f64 {
         .map(|(a, b)| a.to_vec2().cross(b.to_vec2()))
         .sum::<f64>()
         / 2.0
+}
+
+/// The area of a piece without its allowances.
+pub(crate) fn area_of(design: &Design, piece: &str) -> f64 {
+    let panel = design.panel_of(piece);
+    panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
 }
 
 /// The first place where two sides of a polygon that are not neighbors meet.
@@ -453,6 +459,16 @@ pub(crate) fn reach_outside(panel: &Panel, points: &[Point]) -> f64 {
         sides.fold(f64::INFINITY, f64::min)
     };
     points.iter().map(over).fold(0.0, f64::max)
+}
+
+/// Whether a place lies inside a polygon.
+pub(crate) fn contains(polygon: &[Point], place: Point) -> bool {
+    let next = polygon.iter().cycle().skip(1);
+    let is_passed = |(a, b): &(&Point, &Point)| {
+        (a.y > place.y) != (b.y > place.y)
+            && place.x < a.x + (place.y - a.y) / (b.y - a.y) * (b.x - a.x)
+    };
+    polygon.iter().zip(next).filter(is_passed).count() % 2 == 1
 }
 
 pub(crate) fn bounds(points: &[Point]) -> (Point, Point) {

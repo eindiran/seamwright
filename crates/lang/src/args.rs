@@ -37,17 +37,20 @@ pub(crate) fn mistake(
     Ok(())
 }
 
+/// `first` is where the name is given already, when that is known.
 pub(crate) fn insert<T>(
     map: &mut BTreeMap<String, T>,
     kind: &str,
     name: &str,
     value: T,
+    first: Option<SourceSpan>,
 ) -> anyhow::Result<()> {
     if name.is_empty() {
         bail!("a {kind} needs a name");
     }
     if map.contains_key(name) {
-        bail!("there already is a {kind} named \"{name}\"");
+        let line = first.map_or(String::new(), |at| format!(", from line {}", at.line));
+        bail!("there already is a {kind} named \"{name}\"{line}");
     }
     map.insert(name.to_owned(), value);
     Ok(())

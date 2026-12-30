@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use kurbo::{Point, Rect, Vec2};
 
 use crate::geometry::flat::lay_flat;
-use crate::geometry::outline::{reach_outside, sewing_line};
+use crate::geometry::outline::{area_of, reach_outside, sewing_line};
 use crate::work::Work;
 use crate::{
     Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam, SeamKind,
@@ -102,6 +102,8 @@ pub(crate) fn all_one_way(design: &Design, name: &str, seam: &Seam) -> Option<Di
 /// A fabric that ends up behind a layer of the same fabric, with another one outside, such as fleece that was
 /// meant to pad a mat.
 pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    /// A share of the area. A layer that is meant to cover another one can be cut a little smaller.
+    const COVERS: f64 = 0.9;
     if seam.is_edge_bound() || seam.kind.is_within_piece() || seam.zip.is_some() {
         return None;
     }
@@ -148,6 +150,11 @@ pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnos
     {
         return None;
     }
+    // A pocket does not cover all of what it lies on, which is seen beside it.
+    let area = |piece: &str| area_of(design, piece);
+    if area(&seen) < COVERS * area(&hidden) {
+        return None;
+    }
     let message = format!(
         "once seam \"{name}\" is turned, \"{seen}\" and \"{odd}\" are outside, and \"{hidden}\", which is the same fabric as \"{seen}\", is hidden between them"
     );
@@ -189,16 +196,24 @@ pub fn stack_layers(design: &Design, step: usize) -> Vec<StackLayer<'_>> {
     match design.steps.get(step).map(|s| &s.operation) {
         Some(Operation::Stack { pieces }) => {
             let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
-            layers(design, &pieces, &sewn.collect())
+            let mut before = design.steps[..step].iter();
+            let is_turned = before.any(|s| matches!(s.operation, Operation::Turn { .. }));
+            layers(design, &pieces, &sewn.collect(), is_turned)
         }
         _ => Vec::new(),
     }
 }
 
-fn layers<'a>(design: &Design, pieces: &[&'a str], sewn: &BTreeSet<&str>) -> Vec<StackLayer<'a>> {
+/// `is_turned` tells that the work was turned after its seams.
+fn layers<'a>(
+    design: &Design,
+    pieces: &[&'a str],
+    sewn: &BTreeSet<&str>,
+    is_turned: bool,
+) -> Vec<StackLayer<'a>> {
     let is_loose = loose(design, pieces);
     let held: Vec<usize> = (0..pieces.len()).filter(|i| !is_loose[*i]).collect();
-    let sides = sides(design, pieces, &held, sewn);
+    let sides = sides(design, pieces, &held, sewn, is_turned);
     let nearest = |i: usize| {
         let below = held.iter().rev().find(|h| **h < i);
         below.or_else(|| held.first()).copied()
@@ -279,13 +294,19 @@ fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
     pieces.iter().map(|p| is_filling(design, p)).collect()
 }
 
-fn is_filling(design: &Design, piece: &str) -> bool {
+pub(crate) fn is_filling(design: &Design, piece: &str) -> bool {
     let material = design.material_of(piece);
     material.is_some_and(|m| m.construction == Construction::Nonwoven)
 }
 
 /// The sides of the pieces that are not loose, in the order of `held`.
-fn sides(design: &Design, pieces: &[&str], held: &[usize], sewn: &BTreeSet<&str>) -> Vec<Face> {
+fn sides(
+    design: &Design,
+    pieces: &[&str],
+    held: &[usize],
+    sewn: &BTreeSet<&str>,
+    is_turned: bool,
+) -> Vec<Face> {
     let other = |face: Face| match face {
         Face::Up => Face::Down,
         Face::Down => Face::Up,
@@ -313,6 +334,22 @@ fn sides(design: &Design, pieces: &[&str], held: &[usize], sewn: &BTreeSet<&str>
             None => Face::Up,
         };
         return at.iter().map(side).collect();
+    }
+    // Two layers that were sewn right sides together and turned have their right sides outside.
+    if let [below, above] = held[..] {
+        let is_facing = |seam: &&Seam| {
+            let layers = fabric_layers(design, seam);
+            layers.windows(2).any(|pair| {
+                let has = |k: usize, piece: &str| pair[k].1.runs.iter().any(|r| r.piece == piece);
+                let (one, other) = (pieces[below], pieces[above]);
+                [pair[0].1.face, pair[1].1.face] == [Face::Up, Face::Down]
+                    && ((has(0, one) && has(1, other)) || (has(0, other) && has(1, one)))
+            })
+        };
+        let mut seams = sewn.iter().filter_map(|name| design.seams.get(*name));
+        if is_turned && seams.any(|seam| is_facing(&seam)) {
+            return vec![Face::Down, Face::Up];
+        }
     }
     // The wrong side goes toward the batting.
     let is_loose = |i: usize| i < pieces.len() && !held.contains(&i);
@@ -349,7 +386,8 @@ pub(crate) fn check(
     has_note: bool,
 ) -> Vec<Diagnostic> {
     let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
-    let layers = layers(design, &pieces, &work.sewn);
+    let is_turned = !work.right_out.is_empty();
+    let layers = layers(design, &pieces, &work.sewn, is_turned);
     let mut found = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         let Some((host, _)) = layer.on else { continue };
@@ -483,4 +521,35 @@ fn allowance(design: &Design, piece: &str) -> f64 {
     let seams = design.seams.values().flat_map(|s| &s.layers);
     let here = seams.filter(|l| l.runs.iter().any(|r| r.piece == piece));
     here.map(|l| l.allowance_mm).fold(0.0, f64::max)
+}
+
+/// Reports a seam that lists layers in another order than they lie in since they were basted or quilted.
+pub(super) fn against_stack(work: &Work, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    if seam.kind.is_within_piece() || seam.kind == SeamKind::Lapped {
+        return None;
+    }
+    let stack = work.layered.iter().filter(|stack| stack.len() > 2);
+    let (stack, places) = stack.into_iter().find_map(|stack| {
+        // A patchwork is in the stack by one of its patches.
+        let place = |piece: &&str| {
+            let whole = work.sewn_to(piece);
+            let mut layers = seam.layers.iter();
+            layers.position(|l| l.runs.iter().any(|run| whole.contains(&run.piece.as_str())))
+        };
+        let places: Option<Vec<usize>> = stack.iter().map(place).collect();
+        let places = places?;
+        let is_kept = places.is_sorted() || places.is_sorted_by(|a, b| a >= b);
+        (!is_kept).then_some((stack, places))
+    })?;
+    let mut listed: Vec<(usize, &str)> = places.into_iter().zip(stack.iter().copied()).collect();
+    listed.sort_unstable();
+    let listed: Vec<&str> = listed.into_iter().map(|(_, piece)| piece).collect();
+    let message = format!(
+        "seam \"{name}\" lists its layers in the order {}, but they lie on each other as {} since the stack",
+        listed.join(", "),
+        stack.join(", ")
+    );
+    Some(Diagnostic::warning(Code::Stacking, message).with_help(
+        "list the layers of the seam in the order of the stack, or the other way around",
+    ))
 }

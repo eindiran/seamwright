@@ -333,30 +333,31 @@ pub fn offset(panel: &Panel, by_mm: f64, fixed: &[String]) -> Result<Panel, Stri
     Ok(new)
 }
 
-/// The name of the new edge of both parts of a panel that is cut in two.
-const CUT: &str = "cut";
-
 /// A place on an outline: the edge by its number, and the parameter of its curve. A corner is the start of an edge.
 #[derive(Clone, Copy)]
 struct Spot {
     edge: usize,
     t: f64,
-    /// The name of the point there, when it is no corner.
-    name: &'static str,
+    /// Whether it is the second one, which tells the names of two points that are no corners.
+    is_end: bool,
 }
 
 /// Cuts a panel along a straight line between two places, each an edge and a fraction of its length. The new edge of both
-/// parts is named `cut`. The first part is the one above the line, or at the left of an upright one.
+/// parts gets the name `cut`. The first part is the one above the line, or at the left of an upright one.
 ///
 /// # Errors
 ///
 /// Says why the panel cannot be cut there.
-pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], String> {
+pub fn split(panel: &Panel, places: [(&str, f64); 2], cut: &str) -> Result<[Panel; 2], String> {
+    /// A line that leans by less than this, across and along, is upright.
+    const UPRIGHT: f64 = 0.01;
     let edges = drawn(panel)?;
-    if edges.iter().any(|e| e.name == CUT) {
-        return Err("it already has an edge named \"cut\"".to_owned());
+    if edges.iter().any(|e| e.name == cut) {
+        return Err(format!(
+            "it already has an edge named \"{cut}\". Give the new one another name: cut = \"{cut}_2\""
+        ));
     }
-    let spot = |(edge, at): (&str, f64), name| {
+    let spot = |(edge, at): (&str, f64), is_end| {
         let i = edges.iter().position(|e| e.name == edge);
         let i = i.ok_or_else(|| format!("it has no edge \"{edge}\""))?;
         let length = edges[i].curve.arclen(ACCURACY);
@@ -365,10 +366,11 @@ pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], Stri
             mm if mm < SAME_MM => (i, 0.0),
             _ => (i, edges[i].at(at)),
         };
-        Ok::<_, String>(Spot { edge, t, name })
+        Ok::<_, String>(Spot { edge, t, is_end })
     };
-    let (a, b) = (spot(places[0], "cut_start")?, spot(places[1], "cut_end")?);
-    let mut parts = [between(panel, &edges, a, b)?, between(panel, &edges, b, a)?];
+    let (a, b) = (spot(places[0], false)?, spot(places[1], true)?);
+    let part = |from, to| between(panel, &edges, [from, to], cut);
+    let mut parts = [part(a, b)?, part(b, a)?];
     for (name, mark) in &panel.marks {
         let is_in = |part: &&mut Panel| mark.iter().all(|p| holds(&sewing_line(part), *p));
         let part = parts.iter_mut().find(is_in);
@@ -389,7 +391,7 @@ pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], Stri
     }
     // The first part lies at the left of the way back from the second place to the first one.
     let back = from - to;
-    let is_upright = back.y.abs() > back.x.abs();
+    let is_upright = back.x.abs() < UPRIGHT * back.hypot();
     let is_first = if is_upright {
         back.y > 0.0
     } else {
@@ -402,7 +404,12 @@ pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], Stri
 }
 
 /// The part of a panel along its outline from one place to another one, closed by a straight line.
-fn between(panel: &Panel, edges: &[Drawn], from: Spot, to: Spot) -> Result<Panel, String> {
+fn between(
+    panel: &Panel,
+    edges: &[Drawn],
+    [from, to]: [Spot; 2],
+    cut: &str,
+) -> Result<Panel, String> {
     let count = edges.len();
     let steps = (to.edge + count - from.edge) % count;
     if steps == 0 || (steps == 1 && from.t == 0.0 && to.t == 0.0) {
@@ -414,7 +421,8 @@ fn between(panel: &Panel, edges: &[Drawn], from: Spot, to: Spot) -> Result<Panel
     let names = starts(panel);
     let point = |spot: Spot| match spot.t {
         0.0 => names[spot.edge].clone(),
-        _ => spot.name.to_owned(),
+        _ if spot.is_end => format!("{cut}_end"),
+        _ => format!("{cut}_start"),
     };
     let (mut out, mut points) = (Vec::new(), Vec::new());
     for k in 0..=steps {
@@ -431,7 +439,7 @@ fn between(panel: &Panel, edges: &[Drawn], from: Spot, to: Spot) -> Result<Panel
         }
     }
     let [start, end] = [from, to].map(|spot| edges[spot.edge].curve.eval(spot.t));
-    out.push(Drawn::line(CUT, end, start));
+    out.push(Drawn::line(cut, end, start));
     points.push(point(to));
     let mut part = panel_of(&out, &points);
     part.chains = chains(panel, &out);
@@ -554,6 +562,8 @@ pub fn spread(
 ) -> Result<Panel, String> {
     const ROUNDS: usize = 12;
     const CLOSE_MM: f64 = 1e-6;
+    /// Three quarters of a circle. One curve cannot go around much more.
+    const WIDEST_FAN: f64 = 1.5 * std::f64::consts::PI;
     no_darts(panel)?;
     let edges = drawn(panel)?;
     let count = edges.len();
@@ -575,6 +585,13 @@ pub fn spread(
     if runs[0].iter().any(|i| runs[1].contains(i)) {
         return Err("it is spread between two different edges".to_owned());
     }
+    let goes_on = |[a, b]: [&Vec<usize>; 2]| b[0] == (a[a.len() - 1] + 1) % count;
+    if goes_on([&runs[0], &runs[1]]) || goes_on([&runs[1], &runs[0]]) {
+        let [a, b] = [0, 1].map(|i| &edges[runs[i][0]].name);
+        return Err(format!(
+            "\"{a}\" and \"{b}\" meet in a corner. The second one has to lie across from the first"
+        ));
+    }
     let whole = runs.each_ref().map(|run| length(&edges, run));
     for ((run, whole), by) in runs.iter().zip(whole).zip(by_mm) {
         if whole + by <= 0.1 * whole {
@@ -586,19 +603,48 @@ pub fn spread(
     }
     // An edge that is not square to the cuts, or that curves, gets longer by a little less than they open.
     let mut open = by_mm;
-    let mut out = opened(&edges, &runs, open);
+    let mut out = opened(&edges, &runs, open, CUTS);
+    let fan = out.fan.abs();
+    if fan > WIDEST_FAN {
+        return Err(format!(
+            "spread like that, it is a fan of {:.0} degrees. Make it of several panels, each with a part of the width",
+            fan.to_degrees()
+        ));
+    }
+    let cuts = if fan > QUARTER { 4 * CUTS } else { CUTS };
     for _ in 0..ROUNDS {
-        let found = runs.each_ref().map(|run| length(&out, run));
+        out = opened(&edges, &runs, open, cuts);
+        let long = |i: &usize| length(&out.edges[*i], &Vec::from_iter(0..out.edges[*i].len()));
+        let found = runs.each_ref().map(|run| run.iter().map(long).sum::<f64>());
         let missing = [0, 1].map(|i| whole[i] + by_mm[i] - found[i]);
         if missing.iter().all(|mm| mm.abs() < CLOSE_MM) {
             break;
         }
         open = [open[0] + missing[0], open[1] + missing[1]];
-        out = opened(&edges, &runs, open);
     }
-    close(&mut out);
-    let mut new = panel_of(&out, &starts(panel));
-    new.chains = chains(panel, &out);
+    let mut names = Vec::new();
+    let mut parted = panel.chains.clone();
+    for ((edge, parts), start) in edges.iter().zip(&out.edges).zip(starts(panel)) {
+        names.push(start);
+        names.extend(parts[1..].iter().map(|part| format!("{}_start", part.name)));
+        if parts.len() > 1 {
+            let new: Vec<String> = parts.iter().map(|part| part.name.clone()).collect();
+            let known = parted.values_mut().find(|chain| chain.contains(&edge.name));
+            if let Some(chain) = known {
+                let at = chain
+                    .iter()
+                    .position(|name| *name == edge.name)
+                    .unwrap_or(0);
+                chain.splice(at..=at, new);
+            } else {
+                parted.insert(edge.name.clone(), new);
+            }
+        }
+    }
+    let mut all = out.edges.concat();
+    close(&mut all);
+    let mut new = panel_of(&all, &names);
+    new.chains = parted;
     Ok(new)
 }
 
@@ -606,48 +652,112 @@ fn length(edges: &[Drawn], run: &[usize]) -> f64 {
     run.iter().map(|i| edges[*i].curve.arclen(ACCURACY)).sum()
 }
 
-/// The edges after many cuts between two runs of them, each of which opens by its share of `open_mm`.
-fn opened(edges: &[Drawn], [wide, other]: &[Vec<usize>; 2], open_mm: [f64; 2]) -> Vec<Drawn> {
-    /// So many, evenly spread, are as good as a smooth change.
-    const CUTS: u32 = 64;
-    let count = edges.len();
-    let at = |run: &[usize], share: f64| -> Point {
-        let mut left = share * length(edges, run);
-        for (k, i) in run.iter().enumerate() {
-            let own = edges[*i].curve.arclen(ACCURACY);
-            if left <= own || k + 1 == run.len() {
-                return edges[*i].curve.eval(edges[*i].at(left / own));
+/// A shape after it was spread.
+struct Opened {
+    /// Each edge, in several parts where one curve cannot go around so far.
+    edges: Vec<Vec<Drawn>>,
+    /// The angle that all cuts together turn by.
+    fan: f64,
+}
+
+/// So many cuts, evenly spread, are as good as a smooth change over a quarter of a circle.
+const CUTS: u32 = 64;
+const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
+
+/// How the parts of a shape move when it is cut many times between two runs of its edges, and each cut opens.
+struct Cuts {
+    /// The motion of what lies beyond each cut, the first one before any of them.
+    motions: Vec<Affine>,
+    /// How far they have turned there.
+    turns: Vec<f64>,
+}
+
+impl Cuts {
+    /// `count` cuts, each of which opens by its share of `open_mm`. The outline goes along the first run, and back along
+    /// the other one.
+    fn new(
+        edges: &[Drawn],
+        [wide, other]: &[Vec<usize>; 2],
+        open_mm: [f64; 2],
+        count: u32,
+    ) -> Self {
+        let at = |run: &[usize], share: f64| -> Point {
+            let mut left = share * length(edges, run);
+            for (k, i) in run.iter().enumerate() {
+                let own = edges[*i].curve.arclen(ACCURACY);
+                if left <= own || k + 1 == run.len() {
+                    return edges[*i].curve.eval(edges[*i].at(left / own));
+                }
+                left -= own;
             }
-            left -= own;
-        }
-        edges[run[0]].curve.p0
-    };
-    // The motion of what lies beyond each cut. The outline goes along the first run, and back along the other one.
-    let cuts = f64::from(CUTS);
-    let mut motions = vec![Affine::IDENTITY];
-    for k in 0..CUTS {
-        let share = (f64::from(k) + 0.5) / cuts;
-        let (a, b) = (at(wide, share), at(other, 1.0 - share));
-        let across = b - a;
-        // Beyond a cut is where the first run goes on to.
+            edges[run[0]].curve.p0
+        };
+        // Beyond a cut is where the first run goes on to. All of them open the same way, square to the one in the middle.
+        let across = at(other, 0.5) - at(wide, 0.5);
         let way = Vec2::new(across.y, -across.x) / across.hypot();
-        let [open_a, open_b] = open_mm.map(|by| by / cuts);
-        let turn = (open_a - open_b) / across.hypot();
-        let one = Affine::rotate_about(turn, b).then_translate(way * open_b);
-        motions.push(motions[motions.len() - 1] * one);
+        let (mut motions, mut turns) = (vec![Affine::IDENTITY], vec![0.0]);
+        for k in 0..count {
+            let share = (f64::from(k) + 0.5) / f64::from(count);
+            let (a, b) = (at(wide, share), at(other, 1.0 - share));
+            let [open_a, open_b] = open_mm.map(|by| by / f64::from(count));
+            let turn = (open_a - open_b) / a.distance(b);
+            // Half of the turn comes before what it opens at both ends, and half of it after that.
+            let along = Affine::rotate(turn / 2.0) * (way * open_b).to_point();
+            let one = Affine::rotate_about(turn, b).then_translate(along.to_vec2());
+            motions.push(motions[motions.len() - 1] * one);
+            turns.push(turns[turns.len() - 1] + turn);
+        }
+        Self { motions, turns }
     }
-    let last = motions[motions.len() - 1];
-    // Half of the turn goes to each side.
-    let [m, n, ..] = last.as_coeffs();
-    let upright = Affine::rotate(-n.atan2(m) / 2.0);
-    // A place that was at a share of the way between the first cut and the last one.
-    let moved = |share: f64, place: Point| {
+
+    fn fan(&self) -> f64 {
+        self.turns[self.turns.len() - 1]
+    }
+
+    /// Half of the turn goes to each side.
+    fn upright(&self) -> Affine {
+        Affine::rotate(-self.fan() / 2.0)
+    }
+
+    /// What lies beyond all cuts.
+    fn last(&self) -> Affine {
+        self.motions[self.motions.len() - 1]
+    }
+
+    /// The cut before a share of the way from the first one to the last one, and the way from there to the next.
+    #[expect(clippy::cast_precision_loss, reason = "there are a few hundred cuts")]
+    fn between(&self, share: f64) -> (usize, f64) {
+        let cuts = (self.motions.len() - 1) as f64;
         let at = (share * cuts).clamp(0.0, cuts);
-        let low = index(at.floor(), motions.len() - 1);
-        let part = at - at.floor().min(cuts - 1.0);
-        upright * (motions[low] * place).lerp(motions[low + 1] * place, part)
-    };
-    let one = |(i, edge): (usize, &Drawn)| {
+        let low = index(at.floor(), self.motions.len() - 1);
+        (low, at - at.floor().min(cuts - 1.0))
+    }
+
+    /// Where a place goes that was at a share of the way.
+    fn moved(&self, share: f64, place: Point) -> Point {
+        let (low, part) = self.between(share);
+        self.upright() * (self.motions[low] * place).lerp(self.motions[low + 1] * place, part)
+    }
+
+    fn turned(&self, share: f64, way: Vec2) -> Vec2 {
+        let (low, part) = self.between(share);
+        let turn = self.turns[low] + part * (self.turns[low + 1] - self.turns[low]);
+        (Affine::rotate(turn - self.fan() / 2.0) * way.to_point()).to_vec2()
+    }
+}
+
+/// The edges after many cuts between two runs of them, each of which opens by its share of `open_mm`.
+fn opened(
+    edges: &[Drawn],
+    runs: &[Vec<usize>; 2],
+    open_mm: [f64; 2],
+    count_of_cuts: u32,
+) -> Opened {
+    let [wide, other] = runs;
+    let count = edges.len();
+    let cuts = Cuts::new(edges, runs, open_mm, count_of_cuts);
+    let fan = cuts.fan();
+    let one = |(i, edge): (usize, &Drawn)| -> Vec<Drawn> {
         let place_in = |run: &[usize]| run.iter().position(|j| *j == i);
         let (run, is_forward) = match (place_in(wide), place_in(other)) {
             (Some(_), _) => (wide, true),
@@ -655,12 +765,16 @@ fn opened(edges: &[Drawn], [wide, other]: &[Vec<usize>; 2], open_mm: [f64; 2]) -
             _ => {
                 let after = |j: usize| (j + count - wide[0]) % count;
                 let is_beyond = after(i) >= wide.len() && after(i) < after(other[0]);
-                let motion = if is_beyond { last } else { Affine::IDENTITY };
-                let curve = upright * motion * edge.curve;
-                return Drawn {
+                let motion = if is_beyond {
+                    cuts.last()
+                } else {
+                    Affine::IDENTITY
+                };
+                let curve = cuts.upright() * motion * edge.curve;
+                return vec![Drawn {
                     curve,
                     ..edge.clone()
-                };
+                }];
             }
         };
         let before: Vec<usize> = run.iter().take_while(|j| **j != i).copied().collect();
@@ -670,30 +784,46 @@ fn opened(edges: &[Drawn], [wide, other]: &[Vec<usize>; 2], open_mm: [f64; 2]) -
             let share = (before + part * own) / whole;
             if is_forward { share } else { 1.0 - share }
         };
-        let place = |part: f64| moved(share(part), edge.curve.eval(edge.at(part)));
-        let ways = edge.ways();
-        let end = |part: f64, way: Vec2| {
-            let motion = motions[index((share(part) * cuts).round(), motions.len())];
-            (place(part), turned(upright * motion, way))
+        let place = |part: f64| cuts.moved(share(part), edge.curve.eval(edge.at(part)));
+        let end = |part: f64| {
+            let way = match part {
+                0.0 => edge.ways()[0],
+                1.0 => edge.ways()[1],
+                _ => edge.beside(edge.at(part), 0.0).1,
+            };
+            (place(part), cuts.turned(share(part), way))
         };
-        let ends = [end(0.0, ways[0]), end(1.0, ways[1])];
-        let chord = ends[1].0 - ends[0].0;
-        let is_straight = |way: Vec2| way.cross(chord).abs() < 1e-6 * chord.hypot();
-        if edge.is_line && ends.iter().all(|(_, way)| is_straight(*way)) {
-            return Drawn::line(edge.name.clone(), ends[0].0, ends[1].0);
+        let piece = |[from, to]: [f64; 2], name: String| {
+            let ends = [end(from), end(to)];
+            let chord = ends[1].0 - ends[0].0;
+            let is_straight = |way: Vec2| way.cross(chord).abs() < 1e-6 * chord.hypot();
+            if edge.is_line && ends.iter().all(|(_, way)| is_straight(*way)) {
+                return Drawn::line(name, ends[0].0, ends[1].0);
+            }
+            Drawn {
+                name,
+                curve: fitted(ends, |along| place(from + along * (to - from))),
+                is_line: false,
+            }
+        };
+        let around = (fan * own / whole).abs();
+        if around <= QUARTER {
+            return vec![piece([0.0, 1.0], edge.name.clone())];
         }
-        Drawn {
-            name: edge.name.clone(),
-            curve: fitted(ends, place),
-            is_line: false,
-        }
+        let parts = (around / QUARTER).ceil();
+        let stops = std::iter::successors(Some(0.0), |k| Some(k + 1.0)).take_while(|k| *k < parts);
+        let part = |k: f64| {
+            piece(
+                [k / parts, (k + 1.0) / parts],
+                format!("{}_{}", edge.name, k + 1.0),
+            )
+        };
+        stops.map(part).collect()
     };
-    edges.iter().enumerate().map(one).collect()
-}
-
-fn turned(motion: Affine, way: Vec2) -> Vec2 {
-    let [a, b, c, d, ..] = motion.as_coeffs();
-    Vec2::new(a * way.x + c * way.y, b * way.x + d * way.y)
+    Opened {
+        edges: edges.iter().enumerate().map(one).collect(),
+        fan,
+    }
 }
 
 #[expect(

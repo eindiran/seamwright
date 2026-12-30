@@ -46,7 +46,7 @@ fn expected(source: &str) -> Vec<Expected> {
             .to_owned();
         match kind.split_whitespace().collect::<Vec<_>>()[..] {
             ["says"] => Expected::Said(part),
-            [severity @ ("error" | "warning"), code] => Expected::Finding {
+            [severity @ ("error" | "warning" | "note"), code] => Expected::Finding {
                 severity: severity.to_owned(),
                 code: code.to_owned(),
                 part,
@@ -74,11 +74,10 @@ fn compare(design: &Path) -> Vec<String> {
     let listed = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let designs = listed(&report["designs"]);
     let findings = designs.iter().flat_map(|d| listed(&d["findings"]));
+    let all = findings.map(|f| ["severity", "code", "message"].map(|name| field(&f, name)));
     // A note is no blame.
-    let found: BTreeSet<[String; 3]> = findings
-        .map(|f| ["severity", "code", "message"].map(|name| field(&f, name)))
-        .filter(|[severity, ..]| severity != "note")
-        .collect();
+    let (notes, found): (BTreeSet<[String; 3]>, BTreeSet<[String; 3]>) =
+        all.partition(|[severity, ..]| severity == "note");
 
     let mut wrong = Vec::new();
     let is_right = expected.iter().any(|e| matches!(e, Expected::Nothing));
@@ -94,7 +93,10 @@ fn compare(design: &Path) -> Vec<String> {
     for line in &expected {
         let is_met = match line {
             Expected::Nothing => found.is_empty(),
-            Expected::Finding { .. } => found.iter().any(|finding| meets(finding, line)),
+            Expected::Finding { .. } => {
+                let mut all = found.iter().chain(&notes);
+                all.any(|finding| meets(finding, line))
+            }
             Expected::Said(part) => printed.contains(part),
         };
         if !is_met {

@@ -33,17 +33,18 @@ def box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, openi
     a gap in the last seam, in the middle of an edge. Returns `base`, `walls`, `lid`, `last` (the seam with the opening), `rim`
     without a lid, and `steps`.
     """
+    _check_count("parts", parts, 1)
     base = piece("base", shape, fabric)
     wall = rectangle("wall", fabric, total_length(edges(base)) / parts, height)
     walls = [piece("wall_%d" % (i + 1), wall) for i in range(parts)]
     sides = ring("side", walls, allowance = allowance)
-    seams = [seam("foot", base, rim_of(walls[0].bottom), allowance = allowance, opening = None if lid else _gap(edges(base)[0], opening))]
+    seams = [seam("foot", base, rim_of(walls[0].bottom), allowance = allowance, opening = None if lid else _gap(edges(base), opening))]
     top = None
     if lid:
         # The lid lies over the base, and both start at the same place of the wall.
         top = piece("lid", shape, fabric, mirrored = True)
         first = edges(top)[-1]
-        seams.append(seam("top", rim_of(first), rim_of(walls[1 % parts].top), allowance = allowance, opening = _gap(first, opening)))
+        seams.append(seam("top", rim_of(first), rim_of(walls[1 % parts].top), allowance = allowance, opening = _gap(rim_of(first).edges, opening)))
     return struct(base = base, walls = walls, lid = top, last = seams[-1], rim = None if lid else rim_of(walls[0].top), steps = sides.steps + [sew(s) for s in seams])
 
 def cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = None):
@@ -72,7 +73,7 @@ def cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = Non
         around["right"] = line("low_%d" % count, "tip")
         around["left"] = line("tip", "low_0")
     cone = piece("cone", panel("cone", fabric = fabric, points = points, edges = around))
-    side = seam("side", cone.right, cone.left, allowance = allowance, opening = _gap(cone.right, opening))
+    side = seam("side", cone.right, cone.left, allowance = allowance, opening = _gap([cone.right], opening))
     return struct(cone = cone, side = side, rim = rim_of(cone.hem_1), upper_rim = rim_of(cone.top_1) if top > 0 * mm else None, steps = [sew(side)])
 
 def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
@@ -80,6 +81,7 @@ def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
 
     Returns `gores`, `last` (the seam with the opening), and `steps`.
     """
+    _check_count("gores", gores, 3)
     high, half = pi * across / 4, pi * across / (2 * gores)
     # One curve from tip to tip that is within 2 percent of the true one.
     out, up = 4 / 3 * half, 0.849 * high
@@ -89,11 +91,21 @@ def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
         go("left", leave = lean - 180 * deg, arrive = -lean, full = full),
     ], fabric = fabric, start = (0 * mm, -high))
     pieces = [piece("gore_%d" % (i + 1), shape) for i in range(gores)]
-    joined = ring("side", pieces, allowance = allowance, opening = _gap(pieces[-1].right, opening))
+    joined = ring("side", pieces, allowance = allowance, opening = _gap([pieces[-1].right], opening))
     return struct(gores = pieces, last = joined.seams[-1], steps = joined.steps)
 
-def _gap(edge, opening):
-    """An opening in the middle of an edge, by its width."""
+def _check_count(name, count, least):
+    """Refuses what is no whole number, or too small."""
+    if type(count) != "int" or count < least:
+        fail("%s is a whole number from %d on, but is %s" % (name, least, count))
+
+def _gap(rim, opening):
+    """An opening by its width: in the middle of the first edge, or of the rim when that is too short, as on a circle."""
     if type(opening) == "tuple":
         fail("the opening of a solid is the width of a gap, such as 10 * cm")
-    return (edge.middle, opening) if opening else None
+    if not opening:
+        return None
+    if opening < 0.9 * rim[0].length:
+        return (rim[0].middle, opening)
+    half = opening / total_length(rim) / 2
+    return (0.5 - half, 0.5 + half)

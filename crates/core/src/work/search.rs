@@ -9,7 +9,7 @@ use crate::sewability::spread::Outlines;
 use crate::work::Work;
 use crate::work::order::check;
 use crate::work::plan::{Proposal, Proposed};
-use crate::{Attached, Design, Diagnostic, Operation, Severity, Target};
+use crate::{Attached, Design, Diagnostic, Operation, Severity, Smocking, Target};
 
 /// How bad some findings are together.
 pub(super) fn trouble(findings: &[Diagnostic]) -> f64 {
@@ -58,11 +58,9 @@ pub(super) fn ordered(design: &Design, all: Vec<Proposed>) -> Proposal {
         }
         let mut found: Vec<_> = next.into_iter().collect();
         found.sort_by(|a, b| a.1.1.total_cmp(&b.1.1));
-        let (own, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|(key, _)| key.0);
-        let kept = own
-            .into_iter()
-            .take(OWN)
-            .chain(others.into_iter().take(WAYS));
+        let rest = found.split_off(found.len().min(WAYS));
+        let own = rest.into_iter().filter(|((is_own, _), _)| *is_own);
+        let kept = found.into_iter().chain(own.take(OWN));
         ways = kept.map(|(_, way)| way).collect();
     }
     let proposals = ways.into_iter().map(|(order, cost)| {
@@ -206,7 +204,7 @@ fn after(
     let mut left: Vec<usize> = (0..units.len()).filter(|unit| !is_done(unit)).collect();
     // Some checks look at the steps that come later, so those that wait for others are asked first.
     left.sort_by_key(|unit| match operation(&units[*unit]) {
-        Operation::Stitch { .. } => 0,
+        Operation::Stitch { .. } | Operation::Set { .. } => 0,
         Operation::Finish { .. } => 1,
         _ => 2,
     });
@@ -269,7 +267,7 @@ fn findings(work: &Work, outlines: &Outlines, steps: Range<usize>) -> Vec<Diagno
             found.extend(rate_quickly(&now, outlines, index));
         }
         found.extend(applied);
-        found.extend(then.stitched_too_early(index));
+        found.extend(then.comes_too_early(index));
         now = then;
     }
     found
@@ -286,7 +284,7 @@ fn number(count: usize) -> f64 {
 /// How late a step usually comes: flat work first, then the seams, and what needs the right side outside at the end.
 fn rank(operation: &Operation) -> u32 {
     match operation {
-        Operation::Smock { .. } | Operation::Manual => 0,
+        Operation::Smock(_) | Operation::Manual => 0,
         Operation::Set { .. } | Operation::Finish { .. } => 1,
         Operation::SewOn { .. } | Operation::Stack { .. } => 2,
         Operation::Attach { what, .. } => match what {
@@ -305,7 +303,7 @@ fn rank(operation: &Operation) -> u32 {
 }
 
 /// The pieces that a step works on.
-fn touched(design: &Design, operation: &Operation) -> BTreeSet<String> {
+pub(super) fn touched(design: &Design, operation: &Operation) -> BTreeSet<String> {
     let of_seam = |name: &String| -> BTreeSet<String> {
         let layers = design
             .seams
@@ -338,7 +336,7 @@ fn touched(design: &Design, operation: &Operation) -> BTreeSet<String> {
         }
         Operation::Attach { piece, .. }
         | Operation::Stitch { piece, .. }
-        | Operation::Smock { piece, .. } => BTreeSet::from([piece.clone()]),
+        | Operation::Smock(Smocking { piece, .. }) => BTreeSet::from([piece.clone()]),
         Operation::SewOn {
             piece, onto: other, ..
         }
