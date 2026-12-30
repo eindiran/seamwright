@@ -468,3 +468,53 @@ steps(around.steps + [work(rim), turn(through = rim)])
         assert!(found.contains(says), "{found}");
     }
 }
+
+#[test]
+fn solids_have_their_sizes() {
+    let source = r#"load("@blocks/solids.star", "ball", "box", "cone", "tray")
+sheet = block("sheet", tray, canvas, 70 * cm, 120 * cm, 25 * cm)
+require("around the tray", sheet.rim.length, equals = 380 * cm)
+require("its height", sheet.tray.front_right_1.length, equals = 25 * cm)
+hat = block("hat", cone, canvas, 18 * cm, 30 * cm)
+require("around the hat", hat.rim.length, equals = pi * 18 * cm, within = 0.5 * mm)
+require("its side", hat.cone.right.length, equals = hypot(9 * cm, 30 * cm))
+require("no upper rim", 1 if hat.upper_rim else 0, equals = 0)
+for name, high, count in [("steep", 25 * cm, 1), ("low", 8 * cm, 3), ("flat", 1 * cm, 4)]:
+    shade = block(name, cone, canvas, 40 * cm, high, top = 20 * cm)
+    require("around the %s one" % name, shade.rim.length, equals = pi * 40 * cm, within = 0.5 * mm)
+    require("above the %s one" % name, shade.upper_rim.length, equals = pi * 20 * cm, within = 0.5 * mm)
+    require("arcs of the %s one" % name, len(shade.rim.edges), at_least = count)
+for n in [4, 6, 12]:
+    toy = block("ball_%d" % n, ball, canvas, 20 * cm, gores = n)
+    require("widest of %d" % n, toy.gores[0].distance("right_left", "left_right"), equals = pi * 10 * cm)
+can = block("can", box, canvas, circle("round", canvas, 10 * cm), 18 * cm, parts = 3)
+require("around the can", can.rim.length, equals = pi * 20 * cm, within = 0.5 * mm)
+require("its parts", len(can.walls), equals = 3)
+"#;
+    let made = in_folder(&(CLOTH.to_owned() + source), &[]).unwrap_or_else(|e| panic!("{e:?}"));
+    let missed = made.requirements.iter().filter(|r| r.miss() > r.within);
+    let missed: Vec<_> = missed.map(|r| (&r.name, r.miss())).collect();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The lid lies over the base, however unlike its two sides are, and wherever the wall is joined.
+#[test]
+fn a_box_is_not_twisted() {
+    for parts in 1..=4 {
+        for shape in [
+            "rectangle(\"r\", canvas, 40 * cm, 25 * cm)",
+            "circle(\"c\", canvas, 15 * cm)",
+            "outline(\"o\", [go(\"low\", right = 40 * cm, round = 5 * cm), go(\"side\", up = 20 * cm), go(\"slope\", to = (0 * cm, 35 * cm)), go(\"back\")])",
+        ] {
+            let source = format!(
+                r#"{CLOTH}load("@blocks/solids.star", "box")
+made = box(canvas, {shape}, 8 * cm, lid = True, parts = {parts}, opening = 12 * cm)
+steps(made.steps + [turn(through = made.last), stuff(made.last, "fiberfill"), close(made.last)])
+"#
+            );
+            let found = mistakes(&source);
+            let found: Vec<_> = found.iter().filter(|m| !m.contains("wide")).collect();
+            assert!(found.is_empty(), "{parts} parts of {shape}: {found:?}");
+        }
+    }
+}

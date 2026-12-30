@@ -547,6 +547,10 @@ folder below, or from the built-in files:
 | | `grid(name, rows, allowance = 0.25 * inch)` | Sews rectangles to rows, and the rows to each other. The lowest row comes first |
 | `@blocks/strips.star` | `strip(name, along, width, fabric)` | A strip that is sewn to edges from end to end. `width` can be a list for where the edges begin and end, with 0 for a point. Returns `strip`, its edges `near` and `far` in the order of `along`, `start`, `end` |
 | | `gusset(name, one, other, width, but, fabric, allowance = 1 * cm)` | A strip between two like pieces, around all edges but those that `but` names. Returns the same, `seams`, and `steps` |
+| `@blocks/solids.star` | `tray(fabric, width, length, height, allowance = 1 * cm, kind = "plain")` | An open box from one piece with cut corners: a fitted sheet or a cover. Returns `tray`, `corners`, `rim`, `steps` |
+| | `box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, opening = None)` | A base of any shape with a wall around it, in several parts for a narrow fabric. Returns `base`, `walls`, `lid`, `last`, `rim`, `steps` |
+| | `cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = None)` | A hat, or with a `top` that is open a lampshade. Returns `cone`, `side`, `rim`, `upper_rim`, `steps` |
+| | `ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None)` | A ball of gores. Returns `gores`, `last`, `steps` |
 | `@blocks/bag.star` | `bag(fabric, width, height, depth, opening = None, allowance = 1 * cm)` | One layer of a bag with a flat base. Returns `front`, `back`, `base`, `steps` |
 | | `line_with(shell, lining, caught_front = [], caught_back = [], allowance = 1 * cm)` | Joins two bags at the top. Returns all steps |
 | `@blocks/pocket.star` | `patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm)` | A hemmed pocket. Returns `pocket`, `steps` |
@@ -570,6 +574,25 @@ steps(line_with(shell, lining))
 
 In a block of your own, take the fabric and the finished sizes as arguments, put its requirements inside, and return the
 pieces and the steps with `struct(front = front, steps = [...])`. A file that is loaded makes nothing by itself.
+
+The `opening` of a solid is the width of a gap in its last seam. To line one, make it twice and sew the rims to each other:
+
+```py
+load("@blocks/shapes.star", "circle")
+load("@blocks/solids.star", "box")
+
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm)
+round = circle("round", canvas, 10 * cm)
+shell = block("shell", box, canvas, round, 18 * cm)
+lining = block("lining", box, canvas, round, 18 * cm, opening = 10 * cm)
+seam("rim", shell.rim, lining.rim, allowance = 1 * cm)
+steps(shell.steps + lining.steps + [
+    sew("rim"),
+    turn(through = lining.last),
+    close(lining.last),
+    insert(lining.base, into = shell.base),
+])
+```
 
 ## Recipes
 
