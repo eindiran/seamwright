@@ -6,6 +6,7 @@ use kurbo::{Point, Vec2};
 
 use crate::check::structure::structure;
 use crate::geometry::cutline::{Cover, cut_line, edge_covers};
+use crate::geometry::fastened;
 use crate::geometry::measured::{cut_corners, cut_out, notched};
 use crate::geometry::mouth::{Mouth, other_end, pleats};
 use crate::geometry::outline::{
@@ -465,6 +466,7 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
         .chain(darts.map(|line| (String::new(), line)))
         .chain(straps)
         .chain(rows)
+        .chain(fastened::on_piece(design, piece))
         .collect()
 }
 
@@ -627,6 +629,7 @@ fn by_measure(design: &Design, pattern: &Pattern) -> Option<String> {
         let is_dart = |d: &Dart| d.pleat.is_none();
         panel.is_some_and(|p| !p.marks.is_empty() || p.darts.values().any(is_dart))
             || !patches(design, piece).is_empty()
+            || !fastened::on_piece(design, piece).is_empty()
     });
     if is_marked {
         return None;

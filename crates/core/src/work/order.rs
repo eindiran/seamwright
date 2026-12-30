@@ -192,11 +192,25 @@ impl<'a> Work<'a> {
                     Vec::new()
                 }
                 Attached::Form { piece: form, edges } => self.sew_form_on(form, edges, piece),
+                Attached::Hardware { .. } => Vec::new(),
             },
             Operation::Thread { trim, through } => self.thread(trim, through),
             Operation::Stuff {
                 through, size_mm, ..
             } => self.stuff(through, size_mm.is_some()),
+            Operation::Set { closure, half } => {
+                let halves = half.map_or(vec![0, 1], |half| vec![half]);
+                let again = halves
+                    .into_iter()
+                    .filter(|half| !self.fastened.insert((closure, *half)));
+                let again = again.map(|half| {
+                    let piece = &self.design.closures[closure].halves[half].piece;
+                    out_of_order(format!(
+                        "the half of \"{closure}\" on \"{piece}\" is set a second time"
+                    ))
+                });
+                again.collect()
+            }
             Operation::Stitch { .. } | Operation::Manual => Vec::new(),
         }
     }
@@ -892,6 +906,24 @@ impl<'a> Work<'a> {
                 found.push(
                     Diagnostic::warning(Code::StepOrder, message)
                         .with_help("add close(), or insert_zip() for a zip. For an opening that stays, give the seam a reason, such as open_for = \"the cord\"")
+                        .at(at),
+                );
+            }
+        }
+        for (name, closure) in &self.design.closures {
+            let left = (0..2).filter(|half| !self.fastened.contains(&(name.as_str(), *half)));
+            let left: Vec<&str> = left
+                .map(|half| closure.halves[half].piece.as_str())
+                .collect();
+            if !left.is_empty() {
+                let message = format!("no step sets \"{name}\" on {}", left.join(" and "));
+                let help = format!(
+                    "add attach({name}) while both pieces can be reached, or attach({name}.one) and attach({name}.other) at two times"
+                );
+                let at = self.design.source(Kind::Closure, name);
+                found.push(
+                    Diagnostic::warning(Code::StepOrder, message)
+                        .with_help(help)
                         .at(at),
                 );
             }

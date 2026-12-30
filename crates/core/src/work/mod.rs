@@ -58,6 +58,8 @@ pub(crate) struct Work<'a> {
     /// Two pieces with their right sides outside, since the seam between them was turned.
     pub turned: BTreeSet<[&'a str; 2]>,
     pub zipped: BTreeSet<&'a str>,
+    /// The halves of closures that are set.
+    pub fastened: BTreeSet<(&'a str, usize)>,
     /// Pieces of work that was stuffed.
     pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
@@ -92,6 +94,7 @@ impl<'a> Work<'a> {
             layered: Vec::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
+            fastened: BTreeSet::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
             joins_fit: true,

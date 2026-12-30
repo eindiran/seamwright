@@ -2,6 +2,7 @@
 
 pub(crate) mod cutline;
 pub(crate) mod draft;
+pub(crate) mod fastened;
 pub(crate) mod flat;
 pub(crate) mod joined;
 pub(crate) mod measured;

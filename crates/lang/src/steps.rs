@@ -22,7 +22,11 @@ use crate::scope::draft;
 use crate::value::{Item, ItemValue};
 
 /// A place on the panel of a piece: a point, or the name of a mark.
-fn place_on(at: Value<'_>, piece: &str, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Point> {
+pub(crate) fn place_on(
+    at: Value<'_>,
+    piece: &str,
+    eval: &Evaluator<'_, '_, '_>,
+) -> anyhow::Result<Point> {
     if let Some(mark) = at.unpack_str() {
         return marked(&draft(eval).design.borrow(), piece, mark);
     }
@@ -76,6 +80,7 @@ fn marked_for(
             )
         }
         Attached::Form { piece, .. } => piece.clone(),
+        Attached::Hardware { what } => what.clone(),
     };
     let place = match ItemValue::of(at).as_deref() {
         Some(Item::FromEdge(place)) => place.point(&draft(eval).design.borrow(), piece)?,
@@ -87,16 +92,27 @@ fn marked_for(
         let marks = &mut panel
             .ok_or_else(|| anyhow!("there is no piece \"{piece}\""))?
             .marks;
-        match marks.get(&name).map(Vec::as_slice) {
-            Some([known]) if known.distance(place) < 1e-6 => {}
-            Some(_) => bail!("there already is a mark \"{name}\" at another place"),
-            None => {
-                marks.insert(name.clone(), vec![place]);
-            }
+        let is_here = |name: &String| {
+            let mark = marks.get(name).map(Vec::as_slice);
+            matches!(mark, Some([known]) if known.distance(place) < 1e-6)
+        };
+        if matches!(what, Attached::Hardware { .. }) {
+            // There can be several rivets.
+            let numbered = (2..).map(|i| format!("{name} {i}"));
+            let mut names = std::iter::once(name.clone()).chain(numbered);
+            let free = names.find(|name| is_here(name) || !marks.contains_key(name));
+            let name = free.unwrap_or(name);
+            marks.insert(name.clone(), vec![place]);
+            return Ok(name);
         }
-        Ok(())
-    })?;
-    Ok(name)
+        if !is_here(&name) {
+            if marks.contains_key(&name) {
+                bail!("there already is a mark \"{name}\" at another place");
+            }
+            marks.insert(name.clone(), vec![place]);
+        }
+        Ok(name)
+    })
 }
 
 #[starlark_module]
@@ -282,11 +298,22 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     /// Stitches a strap, one end of it, or the end of a limb onto a mark of a piece.
     fn attach<'v>(
         what: Value<'v>,
-        #[starlark(require = named)] to: Value<'v>,
-        #[starlark(require = named)] at: Value<'v>,
+        #[starlark(require = named)] to: Option<Value<'v>>,
+        #[starlark(require = named)] at: Option<Value<'v>>,
         #[starlark(require = named)] note: Option<String>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        if let Some(Item::Closure { name, half }) = ItemValue::of(what).as_deref() {
+            if to.is_some() || at.is_some() {
+                bail!("a closure() knows where its halves go, so leave out to and at");
+            }
+            let closure = name.clone();
+            let half = *half;
+            return Ok(ItemValue::step(Operation::Set { closure, half }, note));
+        }
+        let (Some(to), Some(at)) = (to, at) else {
+            bail!("say where it goes: to = front, at = from_edge(front.top, 5 * cm)");
+        };
         let attached = match ItemValue::of(what).as_deref() {
             Some(Item::Trim { name, .. }) => Attached::Trim {
                 trim: name.clone(),
@@ -299,6 +326,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             Some(Item::Piece { .. }) => Attached::Form {
                 piece: piece_name(what)?,
                 edges: Vec::new(),
+            },
+            None if what.unpack_str().is_some() => Attached::Hardware {
+                what: what.unpack_str().unwrap_or_default().to_owned(),
             },
             _ => {
                 let end = whole_edges(what).ok().filter(|e| !e.is_empty());

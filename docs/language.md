@@ -462,6 +462,24 @@ seam("zip_front", front.top, closure.left, lining_front.top)
 seam("zip_back", back.top, closure.right, lining_back.top)
 ```
 
+### closure
+
+`closure(name, what, one, other, *, meet = None, apart = None, lap = None, size = None)`
+
+Two halves on two pieces that hold the finished work closed, such as a snap, a button, or a hook and loop tape. `what` is what
+to buy, in words.
+
+| Argument | Meaning |
+| --- | --- |
+| `one`, `other` | Where each half goes: `from_edge(front.top, 5 * cm)`, or the piece with a mark or a place, `(front, "snap")`. The piece on top comes first, with the buttonhole or the hook side |
+| `meet` | An edge of each piece that lie on each other when the work is closed, such as `(flap_lining.hinge, front.top)`. With it, a warning tells when the halves miss each other |
+| `apart` | How far these edges stay apart, with the right sides facing each other: the depth of a bag that a flap goes over |
+| `lap` | For two right sides that point up, how far the first piece lies over the second one, such as the fronts of a coat |
+| `size` | Of a tape or a patch, along the edges and across them |
+
+The halves are printed on their patterns. `attach(snap)` sets both, and `attach(snap.one)` and `attach(snap.other)` one each,
+for a half that disappears under a lining.
+
 ## Steps
 
 ### steps
@@ -483,7 +501,7 @@ which is added to the instructions.
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes them |
 | `stitch(piece, along)` | Stitches through a piece and all that it lies on: along a mark that is a line, such as the divider of a pocket, or in rows for quilting, as `parallel(8 * cm, 45 * deg)` makes them. A list has several |
 | `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
-| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
+| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. A text is hardware that is set there, such as `"rivet"`. A `closure()` needs no `to` and `at`. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
 | `manual(text)` | Anything else, in your words. No check looks at it |
@@ -509,7 +527,7 @@ steps([
     turn(through = "lining"),
     close("lining"),
     insert(lining_front, into = front),
-    manual("Set the snap at its mark"),
+    attach("rivet", to = front, at = from_edge(front.right.at(-3 * cm), 2 * cm)),
 ])
 ```
 

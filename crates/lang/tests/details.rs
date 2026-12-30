@@ -1,9 +1,12 @@
-//! Stitching along lines.
+//! Stitching along lines, and what holds the work closed.
 
 mod common;
 
 use common::evaluate;
-use seamwright_core::{Code, Design, Diagnostic, Severity, check, layouts, patterns, worked_lines};
+use seamwright_core::{
+    Code, Design, Diagnostic, Severity, check, cut_list, instructions, layouts, patterns,
+    worked_lines,
+};
 
 const START: &str = r#"load("@blocks/shapes.star", "rectangle")
 load("@blocks/copies.star", "grid")
@@ -165,4 +168,190 @@ steps([sew(around), turn(through = around), close(around), stitch(a, parallel(8 
             .any(|d| d.code == Code::CannotSew && d.message.contains("closed form")),
         "{found:?}"
     );
+}
+
+const POUCH: &str = r#"
+wide = 24 * cm
+front, back = [piece(n, rectangle(n, canvas, wide, 16 * cm)) for n in ["front", "back"]]
+shape = outline("flap", [go("tip", right = wide, round = 3 * cm), go("side", up = 11 * cm), go("hinge", left = wide), go("left", round = 3 * cm)], fabric = canvas)
+flap, under = piece("flap", shape), piece("under", shape, mirrored = True)
+seam("around_flap", flap, under, but = "hinge", allowance = 1 * cm)
+seam("hinge", back.top, layer(flap.hinge, face = "down"), layer(under.hinge, face = "up"), allowance = 1 * cm)
+seam("sides", front, back, but = "top", allowance = 1 * cm)
+hem(front.top, depth = 1 * cm)
+first = [sew("around_flap"), turn(through = flap.hinge)]
+last = [sew("hinge"), work(front.top), sew("sides"), turn(through = front.top)]
+"#;
+
+fn pouch(closure: &str, set: &str) -> Vec<String> {
+    let steps = format!("steps([{set}] + first + last)\n");
+    let made = design(&format!("{POUCH}{closure}\n{steps}"));
+    findings(&made).into_iter().map(|d| d.message).collect()
+}
+
+#[test]
+fn the_halves_of_a_closure_meet() {
+    let snap = |one: &str, other: &str, how: &str| {
+        let closure = format!(
+            "s = closure(\"snap\", \"snap\", {one}, {other}, meet = (under.hinge, front.top){how})"
+        );
+        pouch(&closure, "attach(s)")
+    };
+    // 5 cm from the left side of the front, where the right side of the flap is when it is turned over.
+    let one = "(under, (5 * cm, 2 * cm))";
+    assert_eq!(snap(one, "(front, (5 * cm, 7 * cm))", ""), [""; 0]);
+    assert_eq!(
+        snap(one, "from_edge(front.top.at(-5 * cm), 9 * cm)", ""),
+        [""; 0]
+    );
+    // A bag that is 4 cm deep takes that much of the flap.
+    assert_eq!(
+        snap(one, "(front, (5 * cm, 11 * cm))", ", apart = 4 * cm"),
+        [""; 0]
+    );
+    for (other, how, says) in [
+        (
+            "(front, (5 * cm, 4 * cm))",
+            "",
+            "lie 30 mm apart: one is 90 mm from under.hinge, and the other one 120 mm from front.top",
+        ),
+        (
+            "(front, (19 * cm, 7 * cm))",
+            "",
+            "lie 140 mm apart along the edges that meet",
+        ),
+        (
+            "(front, (5 * cm, 7 * cm))",
+            ", apart = 4 * cm",
+            "lie 40 mm apart",
+        ),
+        (
+            "(front, (5 * cm, 7 * cm))",
+            ", size = (12 * cm, 2 * cm)",
+            "reaches 15 mm beyond the edge",
+        ),
+    ] {
+        let found = snap(one, other, how);
+        assert!(
+            found.len() == 1 && found[0].contains(says),
+            "{other}{how}: {found:?}"
+        );
+    }
+    // A tape still holds with most of its width.
+    let tape = |away: &str| {
+        snap(
+            "(under, (12 * cm, 3 * cm))",
+            &format!("(front, (12 * cm, {away}))"),
+            ", size = (8 * cm, 2 * cm)",
+        )
+    };
+    assert_eq!(tape("84 * mm"), [""; 0]);
+    assert_eq!(tape("90 * mm").len(), 1);
+}
+
+#[test]
+fn both_halves_of_a_closure_are_set() {
+    let snap = "s = closure(\"snap\", \"snap\", from_edge(under.tip, 2 * cm), from_edge(front.top, 9 * cm), meet = (under.hinge, front.top))";
+    assert_eq!(pouch(snap, "attach(s.one), attach(s.other)"), [""; 0]);
+    for (set, says) in [
+        ("attach(s.one)", "no step sets \"snap\" on front"),
+        ("", "no step sets \"snap\" on under and front"),
+        (
+            "attach(s), attach(s.one)",
+            "on \"under\" is set a second time",
+        ),
+    ] {
+        let found = pouch(snap, set);
+        assert!(
+            found.len() == 1 && found[0].contains(says),
+            "{set}: {found:?}"
+        );
+    }
+    // Not every closure is closed in a way that the design knows.
+    let free = "s = closure(\"snap\", \"snap\", from_edge(under.tip, 2 * cm), from_edge(front.top, 1 * cm))";
+    assert_eq!(pouch(free, "attach(s)"), [""; 0]);
+}
+
+/// The fronts of a coat lie on each other with their right sides up.
+#[test]
+fn fronts_are_buttoned_over_each_other() {
+    let coat = |away: &str, up: &str| {
+        let made = design(&format!(
+            r#"
+half = outline("half", [go("low", right = 26 * cm), go("side", up = 50 * cm), go("high", left = 26 * cm), go("opening")], fabric = canvas)
+right, left = piece("right", half), piece("left", half, mirrored = True)
+seam("back", right.side, left.side, allowance = 1 * cm)
+hem([p.edge(n) for p in [right, left] for n in ["low", "high", "opening"]], depth = 1 * cm)
+button = closure("button", "20 mm button", (right, (15 * mm, 20 * cm)), (left, ({away}, {up})), meet = (right.opening, left.opening), lap = 3 * cm)
+steps([sew("back"), work([p.edge(n) for p in [right, left] for n in ["low", "high", "opening"]]), attach(button)])
+"#
+        ));
+        let told = instructions(&made).pop().expect("a step").text;
+        assert!(
+            told.contains("the buttonhole on right, and the button on left, each at its mark"),
+            "{told}"
+        );
+        findings(&made)
+    };
+    assert_eq!(coat("15 * mm", "20 * cm"), []);
+    assert_eq!(coat("25 * mm", "20 * cm").len(), 1);
+    assert_eq!(coat("15 * mm", "22 * cm").len(), 1);
+}
+
+#[test]
+fn hardware_is_counted_and_marked() {
+    let made = design(&format!(
+        "{POUCH}steps([attach(\"rivet\", to = front, at = (x * cm, 2 * cm)) for x in [4, 12, 20]] + first + last)\n"
+    ));
+    assert_eq!(findings(&made), []);
+    assert!(cut_list(&made).iter().any(|line| line == "3 x rivet"));
+    let front = patterns(&made)
+        .into_iter()
+        .find(|p| p.name.contains("front"));
+    assert_eq!(front.expect("the front").marks.len(), 3);
+    // A rivet needs a tool on both sides.
+    let closed = design(
+        r#"
+square = rectangle("square", canvas, 40 * cm, 40 * cm)
+a, b = piece("a", square), piece("b", square)
+around = seam("around", a, b, allowance = 1 * cm, opening = (a.bottom.middle, 15 * cm))
+steps([sew(around), turn(through = around), close(around), attach("rivet", to = a, at = (20 * cm, 20 * cm))])
+"#,
+    );
+    assert!(
+        findings(&closed)
+            .iter()
+            .any(|d| d.message.contains("set from both sides"))
+    );
+}
+
+#[test]
+fn slips_with_closures_are_explained() {
+    for (line, says) in [
+        (
+            "closure(\"s\", \"snap\", from_edge(under.tip, 2 * cm), from_edge(front.top, 9 * cm), meet = (front.top, under.hinge))",
+            "in the same order",
+        ),
+        (
+            "closure(\"s\", \"snap\", from_edge(under.tip, 2 * cm), from_edge(front.top, 9 * cm), apart = 2 * cm)",
+            "Give these as well",
+        ),
+        (
+            "closure(\"s\", \"snap\", under, front)",
+            "a place on a piece",
+        ),
+        (
+            "closure(\"s\", \"snap\", (under, \"snap\"), (front, \"snap\"))",
+            "has no mark",
+        ),
+        (
+            "attach(closure(\"s\", \"snap\", (under, (3 * cm, 3 * cm)), (front, (3 * cm, 3 * cm))), to = front, at = (1 * cm, 1 * cm))",
+            "knows where its halves go",
+        ),
+        ("attach(\"rivet\", to = front)", "say where it goes"),
+    ] {
+        let source = format!("{START}{POUCH}{line}\n");
+        let found = evaluate("test.star", &source).expect_err(says).message;
+        assert!(found.contains(says), "{line}: {found}");
+    }
 }

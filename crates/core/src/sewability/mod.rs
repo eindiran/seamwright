@@ -204,6 +204,14 @@ impl<'a> Handling<'a, '_> {
             }
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
             Operation::Stitch { piece, along } => self.stitch(piece, along),
+            Operation::Set { closure, half } => {
+                let closure = &self.design.closures[closure];
+                let halves = closure.halves.iter().enumerate();
+                let set = halves.filter(|(i, _)| half.is_none_or(|half| half == *i));
+                let hard =
+                    set.filter_map(|(_, half)| self.set(&closure.what, &half.piece, half.at));
+                hard.take(1).collect()
+            }
             Operation::Zip { seam, .. } => self.zip(seam),
             _ => Vec::new(),
         }
@@ -709,8 +717,44 @@ impl<'a> Handling<'a, '_> {
         found
     }
 
+    /// What is pressed or riveted through a piece needs a tool on both of its sides.
+    fn set(&self, what: &str, piece: &str, at: Point) -> Option<Found> {
+        let is_sewn_on = ["button", "loop", "hook and eye"];
+        if is_sewn_on
+            .iter()
+            .any(|word| what.to_lowercase().contains(word))
+        {
+            return None;
+        }
+        // A lined bag is reached through its mouth, with the lining between the tool and the shell.
+        let is_lined = self
+            .work
+            .nested
+            .iter()
+            .any(|(both, _)| both.iter().flatten().any(|p| *p == piece));
+        let Inside::Closed(seam) = self.inside(piece, &[at]) else {
+            return None;
+        };
+        if is_lined {
+            return None;
+        }
+        let reason = format!(
+            "the {what} on \"{piece}\" is set from both sides, and the work is closed all around"
+        );
+        let instead = seam.map(|seam| format!("set it before seam \"{seam}\""));
+        Some((Ease::Impossible, reason, instead))
+    }
+
     /// The end of a strap, or something else, at a marked place.
     fn attach(&self, what: &Attached, piece: &str, mark: &str) -> Vec<Found> {
+        if let Attached::Hardware { what } = what {
+            let mark = self.design.panel_of(piece).and_then(|p| p.marks.get(mark));
+            let place = mark.and_then(|mark| mark.first());
+            return place
+                .and_then(|at| self.set(what, piece, *at))
+                .into_iter()
+                .collect();
+        }
         // A form is sewn on by hand.
         let Attached::Trim { trim: name, end } = what else {
             return Vec::new();

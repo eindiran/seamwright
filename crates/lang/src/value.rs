@@ -240,6 +240,11 @@ pub(crate) enum Item {
         allowance_mm: Option<f64>,
     },
     Step(Step),
+    /// A closure, or one of its halves by its number.
+    Closure {
+        name: String,
+        half: Option<usize>,
+    },
     /// Parallel rows of stitching.
     Rows(Stitching),
     /// The size that the file runs for, with its measurements.
@@ -417,6 +422,7 @@ impl fmt::Display for ItemValue {
             Item::Path { from, to, .. } => write!(f, "line from \"{from}\" to \"{to}\""),
             Item::Layer { .. } => write!(f, "a seam layer"),
             Item::Step(_) => write!(f, "a step"),
+            Item::Closure { name, .. } => write!(f, "closure \"{name}\""),
             Item::Rows(_) => write!(f, "parallel rows of stitching"),
         }
     }
@@ -580,6 +586,12 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (Item::Edge(edge), "length") => {
                 Some(heap.alloc(Number::new(edge.length_mm(), Dimension::LENGTH)))
             }
+            (Item::Closure { name, half: None }, "one" | "other") => {
+                Some(heap.alloc(Self::new(Item::Closure {
+                    name: name.clone(),
+                    half: Some(usize::from(attribute == "other")),
+                })))
+            }
             (Item::Rim(edges), "edges") => {
                 let edges = edges.iter().map(|e| Self::new(Item::Edge(e.edge.clone())));
                 Some(heap.alloc(edges.collect::<Vec<_>>()))
@@ -601,6 +613,7 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             }
             Item::Edge(_) => vec!["length".to_owned(), "middle".to_owned()],
             Item::Rim(_) => vec!["length".to_owned(), "edges".to_owned()],
+            Item::Closure { .. } => vec!["one".to_owned(), "other".to_owned()],
             Item::Trim { .. } => ["name", "width", "length", "start", "end"]
                 .map(str::to_owned)
                 .to_vec(),

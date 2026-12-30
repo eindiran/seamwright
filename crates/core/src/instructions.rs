@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use kurbo::Point;
 
+use crate::geometry::fastened;
 use crate::geometry::flat::layouts;
 use crate::geometry::measured::listed;
 use crate::geometry::mouth::{Pressed, pleat_move, pressed};
@@ -103,11 +104,53 @@ pub fn cut_list(design: &Design) -> Vec<String> {
         1 => format!("{}: {how}", names[0]),
         count => format!("{}: {count} x {how}", names.join(" + ")),
     }));
+    out.extend(small_parts(design));
     for name in design.zippers.keys() {
         let long = zip_length_mm(design, name);
         out.push(format!("{name}: a zip, {} long", units.tell(long)));
     }
     out
+}
+
+/// Closures, and hardware such as rivets, with how many of each.
+fn small_parts(design: &Design) -> Vec<String> {
+    let closures = design.closures.iter().map(|(name, closure)| {
+        let size = closure.size_mm.map(|size| {
+            let [long, wide] = size.map(|mm| design.units.about(mm));
+            format!(", {long} x {wide} {}", design.units.name())
+        });
+        (closure.what.clone() + &size.unwrap_or_default(), Some(name))
+    });
+    let set = design
+        .steps
+        .iter()
+        .filter_map(|step| match &step.operation {
+            Operation::Attach {
+                what: Attached::Hardware { what },
+                ..
+            } => Some((what.clone(), None)),
+            _ => None,
+        });
+    let mut alike: Vec<(String, usize, Vec<&String>)> = Vec::new();
+    for (what, name) in closures.chain(set) {
+        match alike.iter_mut().find(|(known, ..)| *known == what) {
+            Some((_, count, names)) => {
+                *count += 1;
+                names.extend(name);
+            }
+            None => alike.push((what, 1, name.into_iter().collect())),
+        }
+    }
+    let told = alike
+        .into_iter()
+        .map(|(what, count, names)| match &names[..] {
+            [] => format!("{count} x {what}"),
+            names => {
+                let names: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+                format!("{}: {count} x {what}", names.join(" + "))
+            }
+        });
+    told.collect()
 }
 
 /// How a knit is sewn whose seams have to stretch with it.
@@ -440,6 +483,27 @@ impl<'a> Words<'a> {
         runs(self.design, &whole(edges))
     }
 
+    /// How a closure is put on, by both halves or by one.
+    fn set(&self, name: &str, half: Option<usize>) -> String {
+        let closure = &self.design.closures[name];
+        let halves = closure.names();
+        let at = |i: usize| format!("{} on {}", halves[i], closure.halves[i].piece);
+        let both = match half {
+            Some(half) => at(half),
+            None => format!("{}, and {}", at(0), at(1)),
+        };
+        let place = if closure.size_mm.is_some() {
+            "in its outline"
+        } else {
+            "at its mark"
+        };
+        let each = if half.is_none() { "each " } else { "" };
+        format!(
+            "put on the {} \"{name}\": {both}, {each}{place}",
+            closure.what
+        )
+    }
+
     /// Lines of stitching, through what lies there by now.
     fn stitch(&self, work: &Work, piece: &str, along: &[Stitching]) -> String {
         let own = work.joined_to(piece);
@@ -548,6 +612,7 @@ impl<'a> Words<'a> {
                         "stitch {trim}.{end} onto {piece} at \"{mark}\", with a box and a cross"
                     )
                 }
+                Attached::Hardware { what } => format!("set a {what} on {piece} at \"{mark}\""),
                 Attached::Form { piece: form, .. } => {
                     format!(
                         "sew {form} onto {piece} at \"{mark}\" by hand, with its open edges turned under"
@@ -560,6 +625,7 @@ impl<'a> Words<'a> {
                 "lay {piece} on {onto} at its lines, right side up, and stitch {} close to the edge",
                 self.edges(edges)
             ),
+            Operation::Set { closure, half } => self.set(closure, *half),
             Operation::Stitch { piece, along } => self.stitch(work, piece, along),
             Operation::Stack { .. } => {
                 let layers = stack_layers(self.design, index).into_iter();
@@ -1070,6 +1136,12 @@ pub fn worked_lines(design: &Design, step: &Operation) -> Vec<(String, Vec<Vec<P
             let mark = design.panel_of(piece).and_then(|p| p.marks.get(mark));
             let mark = mark.into_iter().cloned();
             mark.map(|line| (piece.as_str(), line)).collect()
+        }
+        Operation::Set { closure, half } => {
+            let halves = design.closures[closure].halves.iter().enumerate();
+            let set = halves.filter(|(i, _)| half.is_none_or(|half| half == *i));
+            set.map(|(i, one)| (one.piece.as_str(), fastened::outline(design, closure, i)))
+                .collect()
         }
         Operation::Stitch { .. } => {
             let mut steps = design.steps.iter();
