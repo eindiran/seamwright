@@ -17,11 +17,12 @@ pub(crate) const LIBRARY: &str = "@blocks/";
 /// The blocks that make a panel and nothing else.
 pub(crate) const SHAPES: &str = "@blocks/shapes.star";
 
-const BUILT_IN: [(&str, &str); 4] = [
+const BUILT_IN: [(&str, &str); 5] = [
     ("bag.star", include_str!("../blocks/bag.star")),
     ("copies.star", include_str!("../blocks/copies.star")),
     ("pocket.star", include_str!("../blocks/pocket.star")),
     ("shapes.star", include_str!("../blocks/shapes.star")),
+    ("strips.star", include_str!("../blocks/strips.star")),
 ];
 
 /// Reads each file once, however often the solver runs the design.

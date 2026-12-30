@@ -263,12 +263,15 @@ it: `from_edge(front.top.at(5 * cm), 2 * cm)`. `sew_on()` puts the near side of 
 
 ### edges
 
-`edges(piece, *, but = None, backward = False)`
+`edges(piece, *, but = None, backward = False, like = None)`
 
 All edges of a piece in order, for `hem()` and `finish()`, or for a seam that passes several pieces. `but` leaves out one
 or several, and the list starts after them. `backward` lists them the other way around, for the layer of a seam that lies
 face down. The list starts with the same edge then, so that edge has to be symmetric. A mirrored piece is turned around
 already, and needs no `backward`.
+
+`like` takes edges of a like piece, and gives those that lie on them when both lie right sides together, in the same order:
+`edges(back, like = [front.side, front.round])`.
 
 ### rim_of
 
@@ -542,6 +545,8 @@ folder below, or from the built-in files:
 | | `row(name, pieces, right = "right", left = "left", allowance = 1 * cm, kind = "plain")` | Sews pieces side by side: the edge `right` of each to the edge `left` of the next. Returns `seams`, `steps` |
 | | `ring(...)`, as `row()`, and `opening = None` | Sews the last piece to the first one as well, such as the sides of a bag or the gores of a hat. The opening is in the last seam |
 | | `grid(name, rows, allowance = 0.25 * inch)` | Sews rectangles to rows, and the rows to each other. The lowest row comes first |
+| `@blocks/strips.star` | `strip(name, along, width, fabric)` | A strip that is sewn to edges from end to end. `width` can be a list for where the edges begin and end, with 0 for a point. Returns `strip`, its edges `near` and `far` in the order of `along`, `start`, `end` |
+| | `gusset(name, one, other, width, but, fabric, allowance = 1 * cm)` | A strip between two like pieces, around all edges but those that `but` names. Returns the same, `seams`, and `steps` |
 | `@blocks/bag.star` | `bag(fabric, width, height, depth, opening = None, allowance = 1 * cm)` | One layer of a bag with a flat base. Returns `front`, `back`, `base`, `steps` |
 | | `line_with(shell, lining, caught_front = [], caught_back = [], allowance = 1 * cm)` | Joins two bags at the top. Returns all steps |
 | `@blocks/pocket.star` | `patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm)` | A hemmed pocket. Returns `pocket`, `steps` |

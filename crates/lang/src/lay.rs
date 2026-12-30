@@ -6,7 +6,8 @@
 use anyhow::{Context, bail};
 use seamwright_core::{Design, Point};
 
-use crate::value::{EdgeRef, ItemValue};
+use crate::rims::piece_of;
+use crate::value::{EdgeRef, Item, ItemValue};
 
 /// An outline as an author sees it: one edge where a dart or a fold has split it.
 pub(crate) struct Outline {
@@ -115,6 +116,41 @@ impl Outline {
 pub(crate) struct Lying {
     pub piece: ItemValue,
     pub is_turned: Option<bool>,
+}
+
+/// The edges of a piece that lie on some edges of a like one, when both lie right sides together.
+pub(crate) fn lying_on(
+    design: &Design,
+    piece: &ItemValue,
+    like: &[EdgeRef],
+) -> anyhow::Result<Vec<ItemValue>> {
+    let owner = like.first().and_then(|edge| edge.piece.clone());
+    let owner = owner.context("like needs edges of the other piece")?;
+    let other = piece_of(design, &owner.name).context("like has edges of an unknown piece")?;
+    let is_mirrored = |piece: &ItemValue| match &*piece.0 {
+        Item::Piece { piece, .. } => piece.mirrored,
+        _ => false,
+    };
+    let layers = [
+        Lying {
+            is_turned: Some(is_mirrored(&other)),
+            piece: other,
+        },
+        Lying {
+            is_turned: Some(!is_mirrored(piece)),
+            piece: piece.clone(),
+        },
+    ];
+    let pairs = paired(design, &layers, &[])?;
+    let found = like.iter().map(|edge| {
+        if edge.piece.as_ref().is_none_or(|p| p.name != owner.name) {
+            bail!("like takes edges of one piece, and these are of several");
+        }
+        let at = pairs[0].iter().position(|own| own.name == edge.name);
+        let at = at.with_context(|| format!("{} has no edge {}", owner.name, edge.name))?;
+        Ok(ItemValue::new(Item::Edge(pairs[1][at].clone())))
+    });
+    found.collect()
 }
 
 /// The edges of every layer in the order in which the seam passes them. `left_out` has names of edges of the

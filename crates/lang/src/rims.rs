@@ -24,7 +24,7 @@ pub(crate) struct OnRim {
 }
 
 /// The piece of a design as a file sees it.
-fn piece_of(design: &Design, name: &str) -> Option<ItemValue> {
+pub(crate) fn piece_of(design: &Design, name: &str) -> Option<ItemValue> {
     let piece = design.pieces.get(name)?;
     Some(ItemValue::new(Item::Piece {
         piece: PieceRef {
@@ -109,6 +109,16 @@ impl Ring {
         if matches!(&*layer.0, Item::Piece { piece, .. } if piece.mirrored) && rim.len() > 1 {
             rim[1..].reverse();
         }
+        Ok(Self { rim, face })
+    }
+
+    pub fn of_edge(design: &Design, edge: &EdgeRef, face: Face) -> anyhow::Result<Self> {
+        let piece = edge.piece.as_ref().and_then(|p| piece_of(design, &p.name));
+        let one = OnRim {
+            piece: piece.context("an edge without a piece")?,
+            edge: edge.clone(),
+        };
+        let rim = vec![one];
         Ok(Self { rim, face })
     }
 

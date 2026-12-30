@@ -23,9 +23,11 @@ use starlark::values::none::NoneOr;
 use starlark::values::{UnpackValue, Value};
 
 use crate::args::{
-    Pair, edit, insert, length, material_name, one_or_many, place, point, positive, texts, wrong,
+    Pair, edge_refs, edit, insert, length, material_name, one_or_many, place, point, positive,
+    texts, wrong,
 };
 use crate::bends::{Bend, Said, Way, radius_of};
+use crate::lay::lying_on;
 use crate::number::{Dimension, Number};
 use crate::scope::named;
 use crate::value::{
@@ -623,6 +625,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         piece: Value<'v>,
         #[starlark(require = named)] but: Option<Value<'v>>,
         #[starlark(require = named, default = false)] backward: bool,
+        #[starlark(require = named)] like: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Vec<ItemValue>> {
         let item = ItemValue::of(piece).filter(|i| matches!(&**i, Item::Piece { .. }));
         let item = ItemValue(item.ok_or_else(|| wrong(piece, "a piece"))?);
@@ -630,6 +634,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             None => Vec::new(),
             Some(value) => texts(value, "the name of an edge")?,
         };
-        item.around(&left_out, backward)
+        let Some(like) = like else {
+            return item.around(&left_out, backward);
+        };
+        if backward || !left_out.is_empty() {
+            bail!(
+                "like takes the edges and their order from the other piece, so leave out but and backward"
+            );
+        }
+        let like = edge_refs(like)?;
+        edit(eval, |design, _| lying_on(design, &item, &like))
     }
 }

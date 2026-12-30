@@ -408,3 +408,63 @@ for side in [left, right]:
     assert_eq!(mirrored.collect::<Vec<_>>(), wanted);
     assert_eq!(made.seams.len(), 2);
 }
+
+/// Each part of a strip is as long as its edge, and both sides of it are alike.
+#[test]
+fn a_strip_follows_edges() {
+    let source = r#"load("@blocks/strips.star", "strip")
+body = outline("body", [
+    go("belly", to = (30 * cm, 0 * cm), leave = -20 * deg, arrive = 25 * deg),
+    go("chest", to = (34 * cm, 12 * cm), leave = "smooth", arrive = "up"),
+    go("back", to = (0 * cm, 12 * cm), leave = "up", arrive = "down", full = 0.3),
+    go("rump"),
+], fabric = canvas)
+a, b = piece("a", body), piece("b", body, mirrored = True)
+under = [a.belly, a.chest]
+belly = strip("strip", under, [0 * cm, 9 * cm, 0 * cm], canvas)
+one = seam("one", under, belly.near, allowance = 1 * cm)
+two = seam("two", edges(b, like = under), belly.far, allowance = 1 * cm)
+spine = seam("spine", [a.back, a.rump], edges(b, like = [a.back, a.rump]), allowance = 1 * cm, opening = (a.back.middle, 8 * cm))
+for i, own in enumerate(under):
+    require("part %d" % i, belly.near[i].length, equals = own.length, within = 0.01 * mm)
+require("no ends", len([e for e in [belly.start, belly.end] if e]), equals = 0)
+steps([sew(one), sew(two), sew(spine), turn(through = spine), stuff(spine, "fiberfill"), close(spine)])
+"#;
+    assert_eq!(mistakes(&(CLOTH.to_owned() + source)), [""; 0]);
+}
+
+#[test]
+fn a_gusset_goes_between_two_like_pieces() {
+    let tote = |back: &str, but: &str, width: &str| {
+        format!(
+            r#"{CLOTH}load("@blocks/strips.star", "gusset")
+side = outline("side", [go("base", right = 30 * cm, round = 6 * cm), go("right", to = (34 * cm, 30 * cm)), go("top", left = 34 * cm), go("left", round = 4 * cm)], fabric = canvas)
+front, back = piece("front", side), piece("back", side{back})
+around = gusset("gusset", front, back, width = {width}, but = {but}, fabric = canvas)
+rim = rim_of(front.top)
+hem(rim, depth = 1 * cm)
+steps(around.steps + [work(rim), turn(through = rim)])
+"#
+        )
+    };
+    let good = tote(", mirrored = True", "\"top\"", "8 * cm");
+    assert_eq!(mistakes(&good), [""; 0]);
+    for (source, says) in [
+        (tote("", "\"top\"", "8 * cm"), "the wrong way around"),
+        (
+            tote(", mirrored = True", "\"top\"", "[8 * cm, 9 * cm]"),
+            "needs 6 widths, but has 2",
+        ),
+        (
+            tote(
+                ", mirrored = True",
+                "\"top\"",
+                "[1, 1, 60, 60, 60, 60] * cm",
+            ),
+            "cannot go from a width of 10 mm to one of 600 mm",
+        ),
+    ] {
+        let found = in_folder(&source, &[]).expect_err(says).message;
+        assert!(found.contains(says), "{found}");
+    }
+}

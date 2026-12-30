@@ -267,11 +267,13 @@ fn pair_rims(
     if !left_out.is_empty() {
         bail!("but leaves out edges of pieces, and a rim goes all around");
     }
-    let ring = |layer: &WrittenLayer| {
-        let Some(whole) = &layer.whole else {
-            bail!("some layers are rims, and others lists of edges. {ONE_WAY}");
-        };
-        Ring::new(whole, layer.face)
+    let ring = |layer: &WrittenLayer| match (&layer.whole, &layer.edges[..]) {
+        (Some(whole), _) => Ring::new(whole, layer.face),
+        // Such as a band whose ends meet.
+        (None, [edge]) => Ring::of_edge(design, edge, layer.face),
+        (None, _) => {
+            bail!("some layers are rims, and others lists of edges. {ONE_WAY}")
+        }
     };
     let rings: Vec<Ring> = layers.iter().map(ring).collect::<anyhow::Result<_>>()?;
     for (layer, edges) in layers.iter_mut().zip(paired_rims(design, kind, &rings)?) {
