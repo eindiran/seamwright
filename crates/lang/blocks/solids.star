@@ -33,6 +33,7 @@ def box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, openi
     a gap in the last seam, in the middle of an edge. Returns `base`, `walls`, `lid`, `last` (the seam with the opening), `rim`
     without a lid, and `steps`.
     """
+    _check_count("parts", parts, 1)
     base = piece("base", shape, fabric)
     wall = rectangle("wall", fabric, total_length(edges(base)) / parts, height)
     walls = [piece("wall_%d" % (i + 1), wall) for i in range(parts)]
@@ -80,6 +81,7 @@ def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
 
     Returns `gores`, `last` (the seam with the opening), and `steps`.
     """
+    _check_count("gores", gores, 3)
     high, half = pi * across / 4, pi * across / (2 * gores)
     # One curve from tip to tip that is within 2 percent of the true one.
     out, up = 4 / 3 * half, 0.849 * high
@@ -91,6 +93,11 @@ def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
     pieces = [piece("gore_%d" % (i + 1), shape) for i in range(gores)]
     joined = ring("side", pieces, allowance = allowance, opening = _gap([pieces[-1].right], opening))
     return struct(gores = pieces, last = joined.seams[-1], steps = joined.steps)
+
+def _check_count(name, count, least):
+    """Refuses what is no whole number, or too small."""
+    if type(count) != "int" or count < least:
+        fail("%s is a whole number from %d on, but is %s" % (name, least, count))
 
 def _gap(rim, opening):
     """An opening by its width: in the middle of the first edge, or of the rim when that is too short, as on a circle."""

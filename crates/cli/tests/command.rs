@@ -265,7 +265,7 @@ fn a_line_at_the_edge_keeps_its_width() {
     }
 }
 
-/// Velvet needs its arrow on small pieces too, with a head at the top alone.
+/// Small pieces have an arrow too. On velvet it has a head at the top alone.
 #[test]
 fn the_arrow_of_a_pile_points_to_the_top() {
     let arrows = |one_way: &str| {
@@ -287,7 +287,7 @@ fn the_arrow_of_a_pile_points_to_the_top() {
         shapes.filter_map(head).collect::<Vec<bool>>()
     };
     assert_eq!(arrows("True"), [true, true]);
-    assert_eq!(arrows("False"), [true, false]);
+    assert_eq!(arrows("False"), [true, false, true, false]);
 }
 
 /// The side of an A0 sheet is 841 mm, and 821 mm of it are printed.

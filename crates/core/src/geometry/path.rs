@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use kurbo::Point;
 
-use crate::geometry::outline::EdgeShape;
+use crate::geometry::outline::{EdgeShape, SMOOTH_DEG, corner_angles};
 use crate::geometry::smocked::{Taken, taken};
 use crate::{Design, Edge, EdgeName, EdgeRun, HeldZip, Layer, Seam};
 
@@ -523,4 +523,22 @@ pub(crate) fn open_length(design: &Design, piece: &str, edge: &str, sewn: &BTree
         reached = reached.max(end);
     }
     (open + (1.0 - reached).max(0.0)) * shape.length_mm
+}
+
+/// True when an end of a seam does not show on the fabric: it is inside an edge, or where two
+/// edges run on into each other.
+pub(crate) fn runs_on(design: &Design, leg: &Leg, end: f64) -> bool {
+    let at = leg.on_edge(end);
+    if leg.shape.is_inside(at, SAME_PLACE_MM) {
+        return true;
+    }
+    let Some(panel) = design.panel_of(&leg.run.piece) else {
+        return false;
+    };
+    let edge = &panel.edges[&leg.run.edge];
+    let corner = if at < 0.5 { &edge.from } else { &edge.to };
+    let is_smooth = |angle: f64| (angle - 180.0).abs() < SMOOTH_DEG;
+    corner_angles(panel)
+        .iter()
+        .any(|(name, angle)| name == corner && is_smooth(*angle))
 }

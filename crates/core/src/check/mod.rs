@@ -243,8 +243,13 @@ fn seam_lengths(design: &Design) -> Vec<Diagnostic> {
                 continue;
             }
             let runs = &seam.layers[layer].runs;
+            let calls_for = if (first_mm - wanted_mm).abs() < 0.05 {
+                String::new()
+            } else {
+                format!(" and calls for {wanted_mm:.1} mm")
+            };
             let message = format!(
-                "seam \"{name}\": layer {} ({}) is {actual_mm:.1} mm, but layer 1 is {first_mm:.1} mm and calls for {wanted_mm:.1} mm",
+                "seam \"{name}\": layer {} ({}) is {actual_mm:.1} mm, but layer 1 is {first_mm:.1} mm{calls_for}",
                 layer + 1,
                 run_names(design, runs).join(" + "),
             );

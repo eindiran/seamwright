@@ -40,8 +40,8 @@ impl Version {
         };
         let name = design.as_ref().map_or("", |d| &d.name);
         let stem = match &size {
-            Some(size) => format!("{}-{}", stem(name), stem(size)),
-            None => stem(name),
+            Some(size) => format!("{}-{}", stem(name, LONGEST), stem(size, LONGEST)),
+            None => stem(name, LONGEST),
         };
         Self {
             size,
@@ -195,7 +195,12 @@ impl Project {
             forget_parts(&own)?;
             let mut taken = BTreeSet::new();
             for part in parts(design) {
-                let name = stem(&format!("{} {}", part.name, part.material));
+                // The fabric is told even where the name of the part is cut short.
+                let fabric = stem(&part.material, LONGEST / 2);
+                let name = format!(
+                    "{}-{fabric}",
+                    stem(&part.name, LONGEST - fabric.chars().count())
+                );
                 let name = free(&name, &mut taken);
                 let file = own.join(format!("{name}-cut-{}.dxf", part.pieces.len()));
                 let file = write(file, dxf(&part.outline).as_bytes())?;
@@ -214,16 +219,19 @@ pub fn title(design: &Design) -> String {
     }
 }
 
+/// Of the letters in a file name.
+const LONGEST: usize = 60;
+
 /// The start of a file name: letters and digits, with single dashes between them.
-fn stem(name: &str) -> String {
-    const LONGEST: usize = 60;
+fn stem(name: &str, longest: usize) -> String {
     let words = name.split(|c: char| !c.is_alphanumeric());
     let words = words.filter(|w| !w.is_empty()).map(str::to_lowercase);
     let stem = words.collect::<Vec<_>>().join("-");
     if stem.is_empty() {
         "design".into()
     } else {
-        stem.chars().take(LONGEST).collect()
+        let cut: String = stem.chars().take(longest).collect();
+        cut.trim_end_matches('-').to_owned()
     }
 }
 

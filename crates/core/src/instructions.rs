@@ -18,10 +18,11 @@ use crate::sewability::fullness;
 use crate::sewability::points::points;
 use crate::work::Work;
 use crate::work::nest::{is_held_flat, lies_double, two_tubes};
-use crate::work::stack::stack_layers;
+use crate::work::stack::{is_batting, is_filling, stack_layers};
 use crate::{
-    Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made,
-    Operation, Panel, Seam, SeamKind, Smocking, Step, Stitching, StripFold, Target, Trim, Units,
+    Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Half, Layer,
+    Lying, Made, Operation, Panel, Seam, SeamKind, Smocking, Step, Stitching, StripFold, Target,
+    Trim, Units,
 };
 
 /// What to cut from each fabric, and how straps are made of their strips.
@@ -113,7 +114,12 @@ pub fn cut_list(design: &Design) -> Vec<String> {
     out
 }
 
-/// Closures, and hardware such as rivets, with how many of each.
+fn opening_mm(design: &Design, seam: &Seam) -> f64 {
+    let (from, to) = seam.opening.unwrap_or_default();
+    (to - from) * length_mm(design, seam)
+}
+
+/// Closures, hardware such as rivets, and zips for openings, with how many of each.
 fn small_parts(design: &Design) -> Vec<String> {
     let closures = design.closures.iter().map(|(name, closure)| {
         let size = closure.size_mm.map(|size| {
@@ -132,8 +138,16 @@ fn small_parts(design: &Design) -> Vec<String> {
             } => Some((what.clone(), None)),
             _ => None,
         });
+    let zips = design.steps.iter().filter_map(|step| {
+        let Operation::Zip { seam, what } = &step.operation else {
+            return None;
+        };
+        let gap = opening_mm(design, &design.seams[seam]);
+        let gap = design.units.tell(gap);
+        Some((format!("{what}, for an opening of {gap}"), None))
+    });
     let mut alike: Vec<(String, usize, Vec<&String>)> = Vec::new();
-    for (what, name) in closures.chain(set) {
+    for (what, name) in closures.chain(set).chain(zips) {
         match alike.iter_mut().find(|(known, ..)| *known == what) {
             Some((_, count, names)) => {
                 *count += 1;
@@ -532,7 +546,26 @@ impl<'a> Words<'a> {
     fn set(&self, name: &str, half: Option<usize>) -> String {
         let closure = &self.design.closures[name];
         let halves = closure.names();
-        let at = |i: usize| format!("{} on {}", halves[i], closure.halves[i].piece);
+        // A tape is sewn to one side of the fabric. Two pieces that are sewn to each other meet with their wrong sides once
+        // they are turned, and with their right sides in a lining, so there it is left open.
+        let is_seam_of_both = |seam: &Seam| {
+            let has = |half: &Half| {
+                let mut runs = seam.layers.iter().flat_map(|l| &l.runs);
+                runs.any(|run| run.piece == half.piece)
+            };
+            closure.halves.iter().all(has)
+        };
+        let are_joined = self.design.seams.values().any(is_seam_of_both);
+        let lying = closure.meet.as_ref().filter(|_| closure.size_mm.is_some());
+        let sides = match lying.map(|meet| meet.lying) {
+            Some(Lying::Lapped { .. }) => ["the wrong side of ", "the right side of "],
+            Some(Lying::Facing { .. }) if !are_joined => ["the right side of "; 2],
+            _ => [""; 2],
+        };
+        let at = |i: usize| {
+            let piece = &closure.halves[i].piece;
+            format!("{} on {}{piece}", halves[i], sides[i])
+        };
         let both = match half {
             Some(half) => at(half),
             None => format!("{}, and {}", at(0), at(1)),
@@ -550,20 +583,51 @@ impl<'a> Words<'a> {
     }
 
     /// Before the work is turned, what would lie in a lump in its corners is cut off.
-    fn turn(&self, work: &Work, through: &Target) -> String {
+    fn turn(&self, work: &Work, through: &Target, index: usize) -> String {
         let place = self.target(through);
         let left = match self.design.units {
             Units::Millimeters => "3 mm",
             Units::Inches => "1/8 in",
         };
-        let corners = match points(self.design, &work.turned_through(through)) {
-            0 => return format!("turn the work right side out through {place}"),
-            1 => "the outer corner".to_owned(),
-            count => format!("the {count} outer corners"),
+        let mut said = Vec::new();
+        if let Target::Seam { seam } = through {
+            let is_zip = |step: &Step| matches!(&step.operation, Operation::Zip { seam: at, .. } if at == seam);
+            if self.design.steps[..index].iter().any(is_zip) {
+                said.push(format!("open the zip in {}", self.seam(seam)));
+            }
+        }
+        let found = points(self.design, &work.turned_through(through));
+        let corners = match found.outer {
+            0 => None,
+            1 => Some("the outer corner".to_owned()),
+            count => Some(format!("the {count} outer corners")),
         };
-        format!(
-            "cut the allowances off at a slant at {corners}, {left} from the stitching. Turn the work right side out through {place}"
-        )
+        said.extend(corners.map(|corners| {
+            format!("cut the allowances off at a slant at {corners}, {left} from the stitching")
+        }));
+        if !found.inner.is_empty() {
+            /// More pairs of seams than that are not named.
+            const MOST: usize = 3;
+            let between = if found.inner.len() > MOST {
+                "the inner corners between two seams".to_owned()
+            } else {
+                let pairs = found.inner.iter().map(|[a, b]| {
+                    format!(
+                        "the inner corner between {} and {}",
+                        self.letters[*a], self.letters[*b]
+                    )
+                });
+                listed(pairs.collect())
+            };
+            said.push(format!(
+                "clip the allowances almost to the stitching at {between}"
+            ));
+        }
+        said.push(format!("turn the work right side out through {place}"));
+        said.iter()
+            .map(|s| sentence(s))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Lines of stitching, through what lies there by now.
@@ -588,11 +652,8 @@ impl<'a> Words<'a> {
             None if is_layered => format!("all layers at {piece}"),
             None => piece.to_owned(),
         };
-        let marks = along.iter().filter_map(|one| match one {
-            Stitching::Mark(name) => Some(format!("\"{name}\"")),
-            Stitching::Rows { .. } => None,
-        });
-        let marks: Vec<String> = marks.collect();
+        let lines = self.lines(piece, along).into_iter();
+        let (rounds, open): (Vec<_>, Vec<_>) = lines.partition(|(_, is_round)| *is_round);
         let rows = along.iter().filter_map(|one| match one {
             Stitching::Rows {
                 apart_mm,
@@ -613,15 +674,18 @@ impl<'a> Words<'a> {
         });
         let rows: Vec<String> = rows.collect();
         let mut said = Vec::new();
-        if !marks.is_empty() {
-            let lines = if marks.len() == 1 {
-                "the line"
-            } else {
-                "the lines"
-            };
+        for (lines, how) in [
+            (open, "back and forth at the ends"),
+            (rounds, "a few stitches over the start of each round"),
+        ] {
+            if lines.is_empty() {
+                continue;
+            }
+            let each = if lines.len() == 1 { "line" } else { "lines" };
+            let names = lines.into_iter().map(|(name, _)| name).collect();
             said.push(format!(
-                "stitch through {through} along {lines} {}, and back and forth at the ends",
-                listed(marks)
+                "stitch through {through} along the {each} {}, and {how}",
+                listed(names)
             ));
         }
         if !rows.is_empty() {
@@ -631,6 +695,49 @@ impl<'a> Words<'a> {
             ));
         }
         said.join(". Then ")
+    }
+
+    /// The marks that are stitched along, those that run on from each other as one line, and whether that ends where it
+    /// starts.
+    fn lines(&self, piece: &str, along: &[Stitching]) -> Vec<(String, bool)> {
+        const SAME_MM: f64 = 0.1;
+        let marks = along.iter().filter_map(|one| match one {
+            Stitching::Mark(name) => Some(name),
+            Stitching::Rows { .. } => None,
+        });
+        let panel = self.design.panel_of(piece);
+        let ends = |name: &String| {
+            let line = panel?.marks.get(name)?;
+            Some([*line.first()?, *line.last()?])
+        };
+        let mut left: Vec<(String, [Point; 2])> = marks
+            .filter_map(|name| Some((format!("\"{name}\""), ends(name)?)))
+            .collect();
+        let mut out = Vec::new();
+        while !left.is_empty() {
+            let (mut told, [mut start, mut end]) = left.remove(0);
+            let is_same = |a: Point, b: Point| a.distance(b) <= SAME_MM;
+            while !is_same(start, end) {
+                let meets = |(_, [a, b]): &(String, [Point; 2])| {
+                    [start, end]
+                        .iter()
+                        .any(|at| is_same(*a, *at) || is_same(*b, *at))
+                };
+                let Some(next) = left.iter().position(meets) else {
+                    break;
+                };
+                let (name, [a, b]) = left.remove(next);
+                told = format!("{told} + {name}");
+                match () {
+                    () if is_same(a, end) => end = b,
+                    () if is_same(b, end) => end = a,
+                    () if is_same(a, start) => start = b,
+                    () => start = a,
+                }
+            }
+            out.push((told, is_same(start, end)));
+        }
+        out
     }
 
     fn target(&self, on: &Target) -> String {
@@ -651,7 +758,7 @@ impl<'a> Words<'a> {
                 zip.unwrap_or_default() + &self.sew(work, seam)
             }
             Operation::Close { seam } => format!("sew the opening of {} shut", self.seam(seam)),
-            Operation::Turn { through } => self.turn(work, through),
+            Operation::Turn { through } => self.turn(work, through, index),
             Operation::Finish { edges } => self.finish(edges),
             Operation::Press { target } => format!("press {}", self.target(target)),
             Operation::Topstitch { target } => format!("topstitch {}", self.target(target)),
@@ -677,7 +784,8 @@ impl<'a> Words<'a> {
                     let beside = work.beside(l.piece).into_iter();
                     let mut others = beside.filter(|p| !own.contains(p));
                     let with = others.next().map_or("", |_| " with all that is sewn to it");
-                    format!("{}{with}{}", l.piece, l.side.map_or("", side))
+                    let side = l.side.filter(|_| !is_filling(self.design, l.piece));
+                    format!("{}{with}{}", l.piece, side.map_or("", self::side))
                 });
                 let laid = named.collect::<Vec<_>>().join(", ");
                 let later = &self.design.steps[index + 1..];
@@ -694,9 +802,7 @@ impl<'a> Words<'a> {
             }
             Operation::Insert { piece, into } => format!("put {piece} into {into}"),
             Operation::Zip { seam, what } => {
-                let of = &self.design.seams[seam];
-                let (from, to) = of.opening.unwrap_or_default();
-                let gap = (to - from) * length_mm(self.design, of);
+                let gap = opening_mm(self.design, &self.design.seams[seam]);
                 format!(
                     "sew the {what} into the opening of {}, which is {} long",
                     self.seam(seam),
@@ -852,13 +958,20 @@ impl<'a> Words<'a> {
             path.zips.iter().map(|end| {
                 let wide = (end.end - end.begin) * path.length_mm;
                 format!(
-                    "an end of {} lies in this layer, {} wide: stitch over it slowly, with the slider out of the way",
+                    "an end of {} lies in this seam, {} wide: stitch over it slowly, with the slider out of the way",
                     end.zipper,
                     self.design.units.tell_exact(wide)
                 )
             })
         });
-        ends.collect()
+        // Once for a shell and its lining, which end at the same zip.
+        let mut told: Vec<String> = Vec::new();
+        for end in ends {
+            if !told.contains(&end) {
+                told.push(end);
+            }
+        }
+        told
     }
 
     /// The layers of a seam, from the bottom when they do not lie right sides together.
@@ -873,7 +986,11 @@ impl<'a> Words<'a> {
             return format!("{low} to {high}, right sides together");
         }
         let layers = seam.layers.iter();
-        let named = layers.map(|l| format!("{}{}", self.runs(l), side(l.face)));
+        let named = layers.map(|l| {
+            let is_padding = l.runs.iter().all(|run| is_batting(self.design, &run.piece));
+            let side = if is_padding { "" } else { side(l.face) };
+            format!("{}{side}", self.runs(l))
+        });
         format!("from the bottom {}", named.collect::<Vec<_>>().join(", "))
     }
 
@@ -968,7 +1085,9 @@ impl<'a> Words<'a> {
         for edge in edges {
             let how = match self.design.pieces[&edge.piece].finishes.get(&edge.edge) {
                 Some(Finish::Hem { depth_mm, folds }) => {
-                    format!("hem, {folds} x {}", self.design.units.tell_exact(*depth_mm))
+                    let times = if *folds == 1 { "once" } else { "twice" };
+                    let wide = self.design.units.tell_exact(*depth_mm);
+                    format!("hem, {wide} folded over {times}")
                 }
                 Some(Finish::Serged { .. }) => "serge".into(),
                 Some(Finish::Bound) => "bind".into(),

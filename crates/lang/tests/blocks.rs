@@ -534,6 +534,34 @@ fn slips_with_solids_and_copies_are_explained() {
             "load(\"@blocks/copies.star\", \"grid\")\ngrid(\"g\", [piece(\"a\", rectangle(\"r\", canvas, 5 * cm, 5 * cm))])",
             "a list of rows",
         ),
+        (
+            "load(\"@blocks/copies.star\", \"grid\")\ngrid(\"g\", [])",
+            "a list of rows",
+        ),
+        (
+            "load(\"@blocks/solids.star\", \"box\")\nbox(canvas, circle(\"c\", canvas, 5 * cm), 5 * cm, parts = 0)",
+            "parts is a whole number from 1 on, but is 0",
+        ),
+        (
+            "load(\"@blocks/solids.star\", \"ball\")\nball(canvas, 20 * cm, gores = 2)",
+            "gores is a whole number from 3 on, but is 2",
+        ),
+        (
+            "load(\"@blocks/strips.star\", \"strip\")\nstrip(\"s\", piece(\"a\", rectangle(\"r\", canvas, 5 * cm, 5 * cm)).top, 0 * cm, canvas)",
+            "a width of more than 0",
+        ),
+        (
+            "a, b = [piece(n, rectangle(\"r\" + n, canvas, 5 * cm, 5 * cm)) for n in [\"a\", \"b\"]]\nclosing = zipper(\"closing\")\nseam(\"s\", a.top, [closing.left, a.left], b.top, allowance = 1 * cm)",
+            "a side of a zip is a layer of its own",
+        ),
+        (
+            "a, b = [piece(n, rectangle(\"r\" + n, canvas, 5 * cm, 5 * cm)) for n in [\"a\", \"b\"]]\nseam(\"s\", a.top, b.top, allowance = 1 * cm)\nseam(\"s\", a.left, b.right, allowance = 1 * cm)",
+            "there already is a seam named \"s\", from line",
+        ),
+        (
+            "a = piece(\"a\", rectangle(\"r\", canvas, 5 * cm, 5 * cm))\nclosure(\"s\", \"snap\", (a, (1 * cm, 1 * cm)), (a, (1 * cm, 1 * cm)))",
+            "both halves are at the same place on \"a\"",
+        ),
     ] {
         let found = in_folder(&(CLOTH.to_owned() + source + "\n"), &[])
             .expect_err(says)

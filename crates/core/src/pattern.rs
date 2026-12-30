@@ -12,7 +12,7 @@ use crate::geometry::mouth::{Mouth, folded, line_past_folds, other_end, pleats};
 use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, sewing_line,
 };
-use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths};
+use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths, runs_on};
 use crate::geometry::stitched;
 use crate::geometry::trim::{catching, spans, straps_on};
 use crate::{Construction, Dart, Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
@@ -248,24 +248,6 @@ pub(crate) fn notch(on_line: Point, out_of_piece: Vec2, width: f64) -> Notch {
         inner: on_line + out_of_piece * (width - DEPTH_MM.min(width / 2.0)),
         at: on_line,
     }
-}
-
-/// True when an end of a seam does not show on the fabric: it is inside an edge, or where two
-/// edges run on into each other.
-fn runs_on(design: &Design, leg: &Leg, end: f64) -> bool {
-    let at = leg.on_edge(end);
-    if leg.shape.is_inside(at, SAME_PLACE_MM) {
-        return true;
-    }
-    let Some(panel) = design.panel_of(&leg.run.piece) else {
-        return false;
-    };
-    let edge = &panel.edges[&leg.run.edge];
-    let corner = if at < 0.5 { &edge.from } else { &edge.to };
-    let is_smooth = |angle: f64| (angle - 180.0).abs() < SMOOTH_DEG;
-    corner_angles(panel)
-        .iter()
-        .any(|(name, angle)| name == corner && is_smooth(*angle))
 }
 
 fn notches(design: &Design, piece: &str) -> Vec<Notch> {

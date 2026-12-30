@@ -270,9 +270,10 @@ fn diagnostic(code: Code, error: &starlark::Error) -> Diagnostic {
     if let Some(name) = missing {
         found = found.with_help(format!("give the material its {name}"));
     }
-    if found.message.contains("there already is a")
-        && let Some(help) = repeated(&found.message, error)
-    {
+    if found.message.contains("there already is a") {
+        let help = repeated(&found.message, error).unwrap_or_else(|| {
+            "give one of the two another name. What a function names, such as flap(), gets a name of its own in a block: block(\"left\", flap, ...)".to_owned()
+        });
         found = found.with_help(help);
     }
     let span = error.span();

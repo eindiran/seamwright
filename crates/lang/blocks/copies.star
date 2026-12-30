@@ -20,6 +20,8 @@ def ring(name, pieces, right = "right", left = "left", allowance = 1 * cm, kind 
 
     `opening` is for the last seam. The rims are `rim_of(pieces[0].top)` and `rim_of(pieces[0].bottom)`.
     """
+    if not pieces:
+        fail("ring() needs one piece or more")
     joined = row(name, pieces, right, left, allowance, kind)
     last = seam("%s_%d" % (name, len(pieces)), _named(pieces[-1], right), _named(pieces[0], left), allowance = allowance, kind = kind, opening = opening)
     return struct(seams = joined.seams + [last], steps = joined.steps + [sew(last)])
@@ -29,7 +31,7 @@ def grid(name, rows, allowance = 0.25 * inch):
 
     `rows` starts with the lowest row, and each row at the left. Returns `seams` and `steps`.
     """
-    if type(rows[0]) != "list":
+    if not rows or [r for r in rows if type(r) != "list" or not r]:
         fail("grid() takes a list of rows, and each row is a list of pieces")
     across = [row("%s_%d" % (name, i + 1), pieces, allowance = allowance) for i, pieces in enumerate(rows)]
     up = [

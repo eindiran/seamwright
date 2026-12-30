@@ -294,7 +294,7 @@ fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
     pieces.iter().map(|p| is_filling(design, p)).collect()
 }
 
-pub(super) fn is_filling(design: &Design, piece: &str) -> bool {
+pub(crate) fn is_filling(design: &Design, piece: &str) -> bool {
     let material = design.material_of(piece);
     material.is_some_and(|m| m.construction == Construction::Nonwoven)
 }

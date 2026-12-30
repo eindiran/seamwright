@@ -345,7 +345,8 @@ pub(crate) fn add_panel(
         fabrics.insert(name.to_owned(), material.clone());
     }
     edit(eval, |design, at| {
-        insert(&mut design.panels, "panel", name, panel)?;
+        let first = design.source(Kind::Panel, name);
+        insert(&mut design.panels, "panel", name, panel, first)?;
         design.set_source(Kind::Panel, name, at);
         Ok(ItemValue::new(Item::Panel {
             name: name.to_owned(),
@@ -415,7 +416,14 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             design
                 .assumptions
                 .extend(assumed.map(|what| format!("{name}: {what}")));
-            insert(&mut design.materials, "material", name, material.clone())?;
+            let first = design.source(Kind::Material, name);
+            insert(
+                &mut design.materials,
+                "material",
+                name,
+                material.clone(),
+                first,
+            )?;
             design.set_source(Kind::Material, name, at);
             Ok(ItemValue::new(Item::Material {
                 name: name.to_owned(),
@@ -615,12 +623,20 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 mirrored,
                 finishes: BTreeMap::new(),
             };
-            insert(&mut design.pieces, "piece", name, piece)?;
+            let first = design.source(Kind::Piece, name);
+            insert(&mut design.pieces, "piece", name, piece, first)?;
             design.set_source(Kind::Piece, name, at.clone());
             let darts = design.panels.get(panel).map(|p| p.darts.clone());
             for (dart, taken_up) in darts.unwrap_or_default() {
                 let seam = dart_seam(name, &dart);
-                insert(&mut design.seams, "seam", &seam, sewn_shut(name, &taken_up))?;
+                let first = design.source(Kind::Seam, &seam);
+                insert(
+                    &mut design.seams,
+                    "seam",
+                    &seam,
+                    sewn_shut(name, &taken_up),
+                    first,
+                )?;
                 design.set_source(Kind::Seam, &seam, at.clone());
             }
             Ok(ItemValue::new(Item::Piece {

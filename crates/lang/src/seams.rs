@@ -14,6 +14,7 @@ use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::Value;
+use starlark::values::list::ListRef;
 use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::tuple::UnpackTuple;
@@ -73,6 +74,14 @@ fn take_zip(layers: &mut Vec<Value<'_>>) -> anyhow::Result<Option<(HeldZip, f64)
         _ => None,
     };
     let Some(at) = layers.iter().position(|l| side(l).is_some()) else {
+        let mut lists = layers
+            .iter()
+            .filter_map(|layer| ListRef::from_value(*layer));
+        if lists.any(|list| list.iter().any(|one| side(&one).is_some())) {
+            bail!(
+                "a side of a zip is a layer of its own, and cannot be in a list with other edges: seam(name, fabric, zip.left, lining)"
+            );
+        }
         return Ok(None);
     };
     let zip = side(&layers.remove(at));
@@ -667,7 +676,8 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             if let Some(wrong) = wrong {
                 mistake(design, at.clone(), format!("in seam \"{name}\": {wrong}"))?;
             }
-            insert(&mut design.seams, "seam", name, seam)?;
+            let first = design.source(Kind::Seam, name);
+            insert(&mut design.seams, "seam", name, seam, first)?;
             design.set_source(Kind::Seam, name, at);
             Ok(ItemValue::new(Item::Seam(name.to_owned())))
         })

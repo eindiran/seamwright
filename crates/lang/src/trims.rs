@@ -101,8 +101,10 @@ fn add_strip(
         mirrored: false,
         finishes: finishes.collect(),
     };
-    insert(&mut design.panels, "panel", name, panel)?;
-    insert(&mut design.pieces, "piece", name, piece)?;
+    let first = design.source(Kind::Panel, name);
+    insert(&mut design.panels, "panel", name, panel, first)?;
+    let first = design.source(Kind::Piece, name);
+    insert(&mut design.pieces, "piece", name, piece, first)?;
     for kind in [Kind::Panel, Kind::Piece] {
         design.set_source(kind, name, at.cloned());
     }
@@ -123,7 +125,13 @@ fn add(
         if let Some(material) = fabric {
             add_strip(design, &name, material, &trim, at.as_ref())?;
         }
-        insert(&mut design.trims, "strap or cord", &name, trim.clone())?;
+        insert(
+            &mut design.trims,
+            "strap or cord",
+            &name,
+            trim.clone(),
+            None,
+        )?;
         design.set_source(Kind::Trim, &name, at);
         Ok(ItemValue::new(Item::Trim { name, trim }))
     })
@@ -274,7 +282,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             );
         }
         edit(eval, |design, at| {
-            insert(&mut design.zippers, "zipper", name, zipper.clone())?;
+            insert(&mut design.zippers, "zipper", name, zipper.clone(), None)?;
             design.set_source(Kind::Zipper, name, at);
             Ok(ItemValue::new(Item::Zipper {
                 name: name.to_owned(),
