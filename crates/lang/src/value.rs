@@ -516,8 +516,16 @@ fn methods(builder: &mut MethodsBuilder) {
         let Item::Edge(edge) = &*this.0 else {
             return Err(anyhow!("part() works on an edge, but this is {this}"));
         };
-        let start = Number::expect(start, Dimension::NONE, "the start of the part")?;
-        let end = Number::expect(end, Dimension::NONE, "the end of the part")?;
+        let start = Number::expect(
+            start,
+            Dimension::NONE,
+            "the start of the part, as a share of the edge,",
+        )?;
+        let end = Number::expect(
+            end,
+            Dimension::NONE,
+            "the end of the part, as a share of the edge,",
+        )?;
         if !(start > -1e-9 && start < end && end < 1.0 + 1e-9) {
             let message = format!(
                 "a part goes from a smaller to a larger fraction of the edge, both from 0 to 1, but this one goes from {start} to {end}"

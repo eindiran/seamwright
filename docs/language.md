@@ -110,6 +110,8 @@ This is the long form, for a shape that is known by its points. [`outline()`](#o
 | `fold` | The name of a straight edge along y. The panel is drawn as a half, and is mirrored at this edge |
 | `fabric` | For the pieces that name none of their own |
 
+An edge cannot be named `name`, `length`, `part`, `at`, `edge`, `corner`, `distance`, `darts`, or `pleats`.
+
 On a folded panel, names get `_r` at larger x and `_l` at smaller x: `side_r`, `tip_l`. An edge that ends at the fold
 is one edge across it, and keeps its name. A mark is doubled even where it touches the fold, so draw a line across the
 fold on a panel without one. The fold is no edge of the piece.
@@ -201,7 +203,8 @@ flared = spread("flared", lower.bottom, lower.cut, by = 15 * cm)
 `facing_of(name, edges, depth)`
 
 A band inside a panel along one or several of its edges, for a neckline or an armhole. Its edges keep their names, also those
-of the parts of their neighbors, and the new one is `inner`.
+of the parts of their neighbors, and the new one is `inner`. Cut its piece `mirrored`, unless it is symmetric. Sew it to the
+edges that it follows, and `turn(through = facing.inner)` folds it to the inside.
 
 ### spread
 
@@ -448,8 +451,9 @@ A cord or an elastic for `thread()`. An elastic is usually 75 to 95 percent as l
 
 `zipper(name, *, width = 24 * mm, allowance = 7 * mm, length = None)`
 
-A zip that two seams hold by its sides, each between a fabric and its lining. `width` includes the tape. For a zip in
-the opening of one seam, use `insert_zip()`.
+A zip that two seams hold by its sides, each between a fabric and its lining. `width` includes the tape. `length` is that of
+the zip to buy, which has to be longer than the seams at it. Without it, the cut list says how long. For a zip in the opening
+of one seam, use `insert_zip()`.
 
 `left` and `right` are its sides, and `visible` is the width that shows. Both seams list the fabric first, then the side
 of the zip, then the lining, and take their allowance from the zip. A seam across an end of the zip lists the pieces on
@@ -496,14 +500,14 @@ which is added to the instructions.
 | --- | --- |
 | `sew(seam)` | Sews a seam, a dart, or a pleat. A list, such as `sew(front.darts)`, makes a step for each |
 | `close(seam)` | Closes the opening of a seam |
-| `insert_zip(seam, *, what = "zip")` | Sews a zip into the opening of a seam |
+| `insert_zip(seam, *, what = "zip")` | Sews a zip into the opening of a seam. A lining has an opening of the same length there, with `open_for = "the zip"`, and is sewn to the tape by hand in a `manual()` step |
 | `work(edges)` | Works the hem or the finish of edges, in one go |
 | `press(on)`, `topstitch(on)` | Presses, or stitches along, a seam or edges |
 | `turn(through)` | Turns the work right side out, through an open seam, a `zipper()`, or edges that are still open |
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes them |
 | `stitch(piece, along)` | Stitches through a piece and all that it lies on: along a mark that is a line, such as the divider of a pocket, or in rows for quilting, as `parallel(8 * cm, 45 * deg)` makes them. A list has several |
-| `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
+| `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), or a mark. The piece is not turned: for a pocket that is upside down on its panel, draw it with the mouth at the bottom |
 | `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. A text is hardware that is set there, such as `"rivet"`. A `closure()` needs no `to` and `at`. A strap goes along a mark that is a line, which is the middle of the strap: all of it, or an end of a webbing that leaves the piece as a handle at the last place of the line. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
@@ -546,12 +550,13 @@ are printed on the pattern.
 | Argument | Meaning |
 | --- | --- |
 | `grid` | The size of a square of the grid |
-| `count` | How often the pattern repeats, across and up |
+| `count` | How often the pattern repeats, across and up. A honeycomb repeats after two squares each way |
 | `at` | The lower left corner of the smocked part. Without it, the part lies in the middle of the piece |
 | `lines`, `repeat` | A pattern of your own: lists of places on the grid that are drawn together, and how many squares it takes until it repeats, such as `lines = [[(0, 0), (1, 1)], [(1, 2), (0, 3)]], repeat = (2, 4)`. Without them it is a honeycomb, which gets half as wide |
 
 `flat_width` and `flat_height` are the size of the part before, and `width` and `height` the largest one that it can have
-after. Draw the piece as large as it is before, and give its layer in a seam the difference as `ease`:
+after. Draw the piece as large as it is before, and give its layer in a seam the difference as `ease`. That counts from the
+first layer, so a smocked edge cannot be sewn to a gathered one: put a band between them.
 
 ```py
 cotton = material("cotton", construction = "woven", usable_width = 140 * cm)
@@ -637,13 +642,13 @@ folder below, or from the built-in files:
 | `@blocks/strips.star` | `strip(name, along, width, fabric)` | A strip that is sewn to edges from end to end. `width` can be a list for where the edges begin and end, with 0 for a point. Returns `strip`, its edges `near` and `far` in the order of `along`, `start`, `end` |
 | | `gusset(name, one, other, width, but, fabric, allowance = 1 * cm)` | A strip between two like pieces, around all edges but those that `but` names. Returns the same, `seams`, and `steps` |
 | `@blocks/solids.star` | `tray(fabric, width, length, height, allowance = 1 * cm, kind = "plain")` | An open box from one piece with cut corners: a fitted sheet or a cover. Returns `tray`, `corners`, `rim`, `steps` |
-| | `box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, opening = None)` | A base of any shape with a wall around it, in several parts for a narrow fabric. Returns `base`, `walls`, `lid`, `last`, `rim`, `steps` |
-| | `cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = None)` | A hat, or with a `top` that is open a lampshade. Returns `cone`, `side`, `rim`, `upper_rim`, `steps` |
+| | `box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, opening = None)` | A base of any shape with a wall around it, in several parts for a narrow fabric. Returns `base`, `walls`, `lid`, `last` (the seam at the lid, or else at the base), `rim`, `steps` |
+| | `cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = None)` | A hat, or with a `top` that is open a lampshade or the brim of a hat. `height` is upright, not along the slope. Returns `cone`, `side`, `rim`, `upper_rim`, `steps` |
 | | `ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None)` | A ball of gores. Returns `gores`, `last`, `steps` |
 | `@blocks/bag.star` | `bag(fabric, width, height, depth, opening = None, allowance = 1 * cm)` | One layer of a bag with a flat base. Returns `front`, `back`, `base`, `steps` |
 | | `line_with(shell, lining, caught_front = [], caught_back = [], allowance = 1 * cm)` | Joins two bags at the top. Returns all steps |
-| `@blocks/pocket.star` | `patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm)` | A hemmed pocket. Returns `pocket`, `steps` |
-| | `flap(fabric, onto, at, width, height, allowance = 1 * cm)` | A flap that is sewn on along its upper edge. Returns `outer`, `under`, `steps` |
+| `@blocks/pocket.star` | `patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm, marks = {})` | A hemmed pocket. `at` is the place of its lower left corner. Returns `pocket`, `steps` |
+| | `flap(fabric, onto, at, width, height, allowance = 1 * cm)` | A flap that is sewn on along its upper edge. `at` is the place of its lower left corner when it is closed. Returns `outer`, `under`, `steps` |
 
 ### block
 

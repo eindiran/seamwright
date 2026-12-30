@@ -2,17 +2,18 @@
 
 load("@blocks/shapes.star", "rectangle")
 
-def patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm):
+def patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm, marks = {}):
     """A pocket that is stitched onto a piece along its sides and its bottom.
 
     The sizes are finished ones. `onto` is the piece, and `at` the place of the pocket's lower left
     corner on it. `mouth` is the depth of the hem at the opening, which is folded twice, and
-    `turn_in` what is folded in once on the other sides. For a second pocket, make each in a block of its
+    `turn_in` what is folded in once on the other sides. `marks` are those of the panel, such as a divider to
+    `stitch()` along. For a second pocket, make each in a block of its
     own: `block("left", patch_pocket, ...)`.
 
     Returns `pocket` and `steps`. The steps come before the piece is lined, or sewn to a tube.
     """
-    pocket = piece("pocket", rectangle("pocket", fabric, width, height))
+    pocket = piece("pocket", rectangle("pocket", fabric, width, height, marks = marks))
     sewn = [pocket.left, pocket.bottom, pocket.right]
     hem(pocket.top, depth = mouth, folds = 2)
     hem(sewn, depth = turn_in, folds = 1)
