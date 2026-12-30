@@ -107,6 +107,19 @@ fn a_wrong_order_is_put_right() {
     }
 }
 
+/// Each of two quilts is stitched right after its layers lie on each other, before its edge is bound.
+#[test]
+fn a_quilt_is_stitched_before_it_is_bound() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../cli/tests/trials/cases/quilted_too_early.star"
+    );
+    let quilts = design(&std::fs::read_to_string(file).unwrap());
+    let found = plan(&quilts).unwrap();
+    let was: Vec<Option<usize>> = found.steps.iter().map(|s| s.was).collect();
+    assert_eq!(was, [2, 1, 3, 4, 5, 6].map(Some), "{:?}", found.findings);
+}
+
 #[test]
 fn a_design_that_does_not_fit_is_not_planned() {
     let long = POUCH.replace("pocket.top, depth = 1 * cm", "front.left, depth = 1 * cm");

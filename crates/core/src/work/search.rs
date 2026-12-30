@@ -115,7 +115,7 @@ fn waiting(units: &[Vec<Proposed>]) -> Vec<Vec<usize>> {
             edges.iter().any(|e| e.piece == *piece)
         }
         (Operation::Stitch { piece, .. }, Operation::SewOn { piece: on, .. }) => piece == on,
-        (Operation::Stitch { .. }, Operation::Stack { .. }) => true,
+        (Operation::Stitch { piece, .. }, Operation::Stack { pieces }) => pieces.contains(piece),
         (Operation::Thread { through, .. }, Operation::Finish { edges }) => {
             edges.iter().any(|e| through.contains(e))
         }
