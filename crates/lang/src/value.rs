@@ -9,10 +9,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use allocative::Allocative;
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use seamwright_core::{
-    Code, Curve, DartTip, Diagnostic, Face, Material, Operation, Step, Toward, Trim, TrimEnd,
-    ZipSide, Zipper,
+    Curve, DartTip, Face, Material, Operation, Step, Toward, Trim, TrimEnd, ZipSide, Zipper,
 };
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
@@ -20,12 +19,11 @@ use starlark::eval::Evaluator;
 use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike, starlark_value};
 use starlark::{starlark_module, starlark_simple_value};
 
-use crate::args::edit;
+use crate::args::{edit, mistake};
 use crate::bends::Bend;
 use crate::number::{Dimension, Number};
 use crate::outline::Stretch;
 use crate::places::{FromEdge, Spot};
-use crate::scope::draft;
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
@@ -453,11 +451,20 @@ fn methods(builder: &mut MethodsBuilder) {
     }
 
     /// A place on an edge, at a distance or a share of its length from its first point.
-    fn at<'v>(this: &ItemValue, place: Value<'v>) -> anyhow::Result<ItemValue> {
+    fn at<'v>(
+        this: &ItemValue,
+        place: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
         let Item::Edge(edge) = &*this.0 else {
             return Err(anyhow!("at() works on an edge, but this is {this}"));
         };
-        let spot = Spot::new(edge, place).with_context(|| format!("on {this}"))?;
+        let spot = Spot::new(edge, place)?;
+        if !spot.is_on_edge() {
+            let whole = edge.length_mm();
+            let message = format!("{place} does not lie on {this}, which is {whole:.1} mm long");
+            edit(eval, |design, at| mistake(design, at, message))?;
+        }
         Ok(ItemValue::new(Item::Spot(spot)))
     }
 
@@ -477,16 +484,7 @@ fn methods(builder: &mut MethodsBuilder) {
             let message = format!(
                 "a part goes from a smaller to a larger fraction of the edge, both from 0 to 1, but this one goes from {start} to {end}"
             );
-            let has_unknowns = !draft(eval).design.borrow().unknowns.is_empty();
-            if !has_unknowns {
-                return Err(anyhow!(message));
-            }
-            // A trial value of an unknown can lie outside, and the final one not.
-            edit(eval, |design, at| {
-                let mistake = Diagnostic::error(Code::BadEdgeRun, message);
-                design.mistakes.push(mistake.at(at));
-                Ok(())
-            })?;
+            edit(eval, |design, at| mistake(design, at, message))?;
         }
         Ok(ItemValue::new(Item::Edge(edge.between(start, end))))
     }

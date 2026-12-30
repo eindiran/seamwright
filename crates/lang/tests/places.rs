@@ -126,7 +126,7 @@ fn places_that_cannot_be_are_explained() {
     for (source, says) in [
         (
             "x = front.top.at(21 * cm)".to_owned(),
-            "210 mm does not lie on the edge, which is 200.0 mm long",
+            "210 mm does not lie on edge front.top, which is 200.0 mm long",
         ),
         (
             seam("opening = (front.top.middle, 5 * cm)"),
@@ -160,4 +160,80 @@ fn places_that_cannot_be_are_explained() {
         let found = error(&source);
         assert!(found.contains(says), "{source}: {found}");
     }
+}
+
+#[test]
+fn a_narrow_opening_stays_as_narrow() {
+    let around = r#"seam("around", front, back, but = "top", allowance = 1 * cm, opening = (front.bottom.middle, 1 * mm))"#;
+    let (from, to) = design(around).seams["around"].opening.expect("an opening");
+    assert!(is_near((to - from) * 400.0, 1.0));
+}
+
+#[test]
+fn a_place_counts_the_end_of_a_zip() {
+    // Two pieces that zips join to a tube around a base. Each zip is 10 mm wide between its sides.
+    let source = |at: &str| {
+        format!(
+            r#"load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven")
+panel_a = rectangle("half", canvas, 30 * cm, 20 * cm)
+a, b, la, lb = [piece(n, panel_a) for n in ["a", "b", "lining_a", "lining_b"]]
+one, two = zipper("one"), zipper("two")
+seam("one_a", a.right, one.left, la.left)
+seam("one_b", b.left, one.right, lb.right)
+seam("two_b", b.right, two.left, lb.left)
+seam("two_a", a.left, two.right, la.right)
+base = piece("base", rectangle("base", canvas, 21 * cm, 10 * cm))
+tab = strap("tab", bought = "tape", width = 2 * cm, length = 8 * cm)
+seam("low", [a.bottom, b.bottom], edges(base, backward = True), allowance = 1 * cm, caught = [(tab.start, {at})])
+"#
+        )
+    };
+    let caught = |at: &str| {
+        let design = evaluate("test.star", &source(at)).unwrap_or_else(|e| panic!("{at}: {e:?}"));
+        design.seams["low"].caught[0].at * 620.0
+    };
+    for (at, wanted) in [
+        ("a.bottom.at(5 * cm)", 50.0),
+        ("b.bottom.at(5 * cm)", 360.0),
+        ("36 * cm", 360.0),
+    ] {
+        let found = caught(at);
+        assert!((found - wanted).abs() < 1e-6, "{at}: {found}");
+    }
+}
+
+#[test]
+fn a_place_can_be_past_its_edge_until_the_size_is_solved() {
+    let source = |wide: u32, opening: &str| {
+        format!(
+            r#"load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven")
+wide = free("wide", start = 10 * cm)
+shape = rectangle("shape", canvas, wide, 20 * cm)
+a, b = piece("a", shape), piece("b", shape)
+seam("around", a, b, but = "top", allowance = 1 * cm, opening = {opening})
+require("width", a.top.length, equals = {wide} * cm)
+"#
+        )
+    };
+    let mistakes = |wide, opening| {
+        let design = evaluate("test.star", &source(wide, opening)).expect("a design");
+        let mistakes = design.mistakes.into_iter().map(|m| m.message);
+        mistakes.collect::<Vec<_>>()
+    };
+    let far = "(a.bottom.at(30 * cm), 6 * cm)";
+    let wider = "(a.bottom.middle, 60 * cm)";
+    assert_eq!(mistakes(40, far), [""; 0]);
+    assert_eq!(mistakes(40, wider), [""; 0]);
+    let found = mistakes(25, far);
+    assert!(
+        found[0].contains("300 mm does not lie on edge a.bottom"),
+        "{found:?}"
+    );
+    let found = mistakes(12, wider);
+    assert!(
+        found[0].contains("in seam \"around\": the opening goes from"),
+        "{found:?}"
+    );
 }

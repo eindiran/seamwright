@@ -6,7 +6,7 @@
 use anyhow::{Context, bail};
 use seamwright_core::{
     Caught, Construction, Design, EdgeName, EdgeRun, Face, Finish, HeldZip, Kind, Layer, Seam,
-    SeamKind,
+    SeamKind, seam_length,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -17,7 +17,7 @@ use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::tuple::UnpackTuple;
 
 use crate::args::{
-    Pair, allowance, edge_refs, edit, insert, length, place, texts, whole_edges, wrong,
+    Pair, allowance, edge_refs, edit, insert, length, mistake, place, texts, whole_edges, wrong,
 };
 use crate::lay::{Lying, paired};
 use crate::number::{Dimension, Number};
@@ -90,7 +90,8 @@ fn take_zip(layers: &mut Vec<Value<'_>>) -> anyhow::Result<Option<(HeldZip, f64)
 }
 
 impl Written<'_> {
-    fn into_seam(mut self, design: &Design) -> anyhow::Result<Seam> {
+    /// The seam, and what is wrong with its opening at the lengths that the design has now.
+    fn into_seam(mut self, design: &Design) -> anyhow::Result<(Seam, Option<String>)> {
         let kind = self.kind;
         let zip = take_zip(&mut self.layers)?;
         if zip.is_some() && (kind != SeamKind::Plain || self.opening.is_some()) {
@@ -112,29 +113,6 @@ impl Written<'_> {
         if self.open_for.is_some() && self.opening.is_none() {
             bail!("open_for says why an opening stays open, but the seam has no opening");
         }
-        let total: f64 = layers
-            .first()
-            .map_or(0.0, |l| l.edges.iter().map(EdgeRef::length_mm).sum());
-        // Places that are named by an edge are found on the finished seam.
-        let (named_opening, opening_shares) = match self.opening {
-            Some((from, to)) if is_spot(from) || is_spot(to) => (Some((from, to)), None),
-            shares => (None, shares),
-        };
-        let mut opening = opening_shares
-            .map(|(from, to)| opening(from, to))
-            .transpose()?;
-        let (named_ends, ends): (Vec<_>, Vec<_>) =
-            self.caught.into_iter().partition(|(_, at)| is_spot(*at));
-        let caught = ends.into_iter().map(|(end, at)| {
-            caught_end(end, || {
-                Ok(match place(at, "the place on the seam")? {
-                    Place::Fraction(share) => share,
-                    Place::Millimeters(mm) => mm / total.max(1e-9),
-                })
-            })
-        });
-        let mut caught: Vec<Caught> = caught.collect::<anyhow::Result<_>>()?;
-
         let joined = |backward| -> usize {
             let layers = layers.iter().enumerate();
             layers
@@ -149,12 +127,8 @@ impl Written<'_> {
             let piece = single.and_then(|[edge]| edge.piece.as_ref());
             piece.is_some_and(|p| kind.reverses(0, layer.face, p.mirrored) != is_backward)
         });
-        if is_from_last_point != is_backward {
-            opening = opening.map(|(start, end)| (1.0 - end, 1.0 - start));
-            for end in &mut caught {
-                end.at = 1.0 - end.at;
-            }
-        }
+        // The places of the opening and of straps count along the finished seam.
+        let is_turned = is_from_last_point != is_backward;
         if is_backward {
             for layer in &mut layers {
                 layer.edges.reverse();
@@ -164,19 +138,32 @@ impl Written<'_> {
         let mut seam = Seam {
             kind,
             layers: layers.map(|(i, layer)| layer.into_layer(i, kind)).collect(),
-            opening,
+            opening: None,
             open_for: self.open_for,
-            caught,
+            caught: Vec::new(),
             zip: zip.map(|z| z.0),
         };
-        for (end, at) in named_ends {
-            let end = caught_end(end, || share_on(design, &seam, at))?;
-            seam.caught.push(end);
+        let along = Along {
+            length_mm: seam_length(design, &seam),
+            is_turned,
+        };
+        let mut caught = Vec::new();
+        for (end, at) in self.caught {
+            caught.push(caught_end(end, || along.share(design, &seam, at))?);
         }
-        if let Some((from, to)) = named_opening {
-            seam.opening = Some(opening_at(design, &seam, from, to, total)?);
+        seam.caught = caught;
+        let mut wrong = None;
+        if let Some((from, to)) = self.opening {
+            let ((mut start, mut end), found) = along.opening(design, &seam, from, to)?;
+            if found.is_some() {
+                // Somewhere in the seam, so that a design with a trial value can be solved.
+                start = start.clamp(0.0, 0.98);
+                end = end.clamp(start + 0.01, 0.99);
+            }
+            seam.opening = Some((start.max(0.0), end.min(1.0)));
+            wrong = found;
         }
-        Ok(seam)
+        Ok((seam, wrong))
     }
 }
 
@@ -318,52 +305,80 @@ fn face_around_batting(layers: &mut [WrittenLayer], design: &Design, kind: SeamK
     }
 }
 
-/// An opening between two places on edges, or around one of them with a width.
-fn opening_at(
-    design: &Design,
-    seam: &Seam,
-    from: Value<'_>,
-    to: Value<'_>,
-    seam_mm: f64,
-) -> anyhow::Result<(f64, f64)> {
-    if is_spot(from) && is_spot(to) {
-        let [a, b] = [share_on(design, seam, from)?, share_on(design, seam, to)?];
-        return opening_within(a.min(b), a.max(b));
-    }
-    if !is_spot(from) {
-        bail!("an opening is a place and its width, or two places, or two shares of the seam");
-    }
-    let middle = share_on(design, seam, from)?;
-    let half = length(to, "the width of the opening")? / seam_mm.max(1e-9) / 2.0;
-    opening_within(middle - half, middle + half)
+/// How places are told along a seam.
+struct Along {
+    length_mm: f64,
+    /// Whether its author counts from its other end.
+    is_turned: bool,
 }
 
-fn opening(from: Value<'_>, to: Value<'_>) -> anyhow::Result<(f64, f64)> {
-    let what = "an end of the opening";
-    if Number::read(to).is_ok_and(|n| n.dimension == Dimension::LENGTH) {
-        bail!(
-            "an opening in lengths needs a place on an edge: opening = (front.bottom.middle, 10 * cm)"
-        );
+impl Along {
+    fn share(&self, design: &Design, seam: &Seam, at: Value<'_>) -> anyhow::Result<f64> {
+        if is_spot(at) {
+            return share_on(design, seam, at);
+        }
+        let share = match place(at, "the place on the seam")? {
+            Place::Fraction(share) => share,
+            Place::Millimeters(mm) => mm / self.length_mm.max(1e-9),
+        };
+        Ok(if self.is_turned { 1.0 - share } else { share })
     }
-    let from = Number::expect(from, Dimension::NONE, what)?;
-    let to = Number::expect(to, Dimension::NONE, what)?;
-    opening_within(from, to)
+
+    /// Where an opening starts and ends, and what is wrong with it: a place and its width, two places, or two shares.
+    fn opening(
+        &self,
+        design: &Design,
+        seam: &Seam,
+        from: Value<'_>,
+        to: Value<'_>,
+    ) -> anyhow::Result<((f64, f64), Option<String>)> {
+        let is_width = Number::read(to).is_ok_and(|n| n.dimension == Dimension::LENGTH);
+        if is_spot(from) && is_spot(to) {
+            let [a, b] = [share_on(design, seam, from)?, share_on(design, seam, to)?];
+            let (start, end) = (a.min(b), a.max(b));
+            return Ok(((start, end), not_within(start, end)));
+        }
+        if is_spot(from) && is_width {
+            let middle = share_on(design, seam, from)?;
+            let width_mm = length(to, "the width of the opening")?;
+            let half = width_mm / self.length_mm.max(1e-9) / 2.0;
+            let (start, end) = (middle - half, middle + half);
+            return Ok(((start, end), not_within(start, end)));
+        }
+        if is_spot(from) || is_spot(to) {
+            bail!("an opening is a place and its width, or two places, or two shares of the seam");
+        }
+        if is_width {
+            bail!(
+                "an opening in lengths needs a place on an edge: opening = (front.bottom.middle, 10 * cm)"
+            );
+        }
+        let what = "an end of the opening";
+        let from = Number::expect(from, Dimension::NONE, what)?;
+        let to = Number::expect(to, Dimension::NONE, what)?;
+        let wrong = not_within(from, to);
+        let turned = if self.is_turned {
+            (1.0 - to, 1.0 - from)
+        } else {
+            (from, to)
+        };
+        Ok((turned, wrong))
+    }
 }
 
-fn opening_within(from: f64, to: f64) -> anyhow::Result<(f64, f64)> {
+/// What is wrong with an opening that does not lie within its seam.
+fn not_within(from: f64, to: f64) -> Option<String> {
     if from < -1e-9 || to > 1.0 + 1e-9 || from >= to {
-        bail!(
+        return Some(format!(
             "the opening goes from {:.0} to {:.0} percent of the seam, but has to lie within it. Is it longer than the seam?",
             from * 100.0,
             to * 100.0
-        );
+        ));
     }
-    if from <= 1e-9 && to >= 1.0 - 1e-9 {
-        bail!(
-            "the opening is the whole seam, which leaves nothing to sew. Give the edges a finish instead"
-        );
-    }
-    Ok((from.max(0.0), to.min(1.0)))
+    (from <= 1e-9 && to >= 1.0 - 1e-9).then(|| {
+        "the opening is the whole seam, which leaves nothing to sew. Give the edges a finish instead"
+            .to_owned()
+    })
 }
 
 /// The parts of an edge in the order in which a layer of a seam passes them.
@@ -609,9 +624,12 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             open_for: open_for.into_option(),
             caught: caught.items,
         };
-        let seam = edit(eval, |design, _| written.into_seam(design))
-            .with_context(|| format!("in seam \"{name}\""))?;
+        let made = edit(eval, |design, _| written.into_seam(design));
+        let (seam, wrong) = made.with_context(|| format!("in seam \"{name}\""))?;
         edit(eval, |design, at| {
+            if let Some(wrong) = wrong {
+                mistake(design, at.clone(), format!("in seam \"{name}\": {wrong}"))?;
+            }
             insert(&mut design.seams, "seam", name, seam)?;
             design.set_source(Kind::Seam, name, at);
             Ok(ItemValue::new(Item::Seam(name.to_owned())))

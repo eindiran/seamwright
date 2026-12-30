@@ -34,6 +34,18 @@ impl Leg<'_> {
         let share = if self.is_reversed { 1.0 - share } else { share };
         self.run.start + share * (self.run.end - self.run.start)
     }
+
+    /// The fraction of the layer at a fraction of the edge. `None` for a part of the edge that the leg leaves out.
+    fn on_layer(&self, fraction: f64) -> Option<f64> {
+        const NEAR: f64 = 1e-6;
+        let (start, end) = (self.run.start, self.run.end);
+        if !(start - NEAR..=end + NEAR).contains(&fraction) {
+            return None;
+        }
+        let share = ((fraction - start) / (end - start).max(1e-9)).clamp(0.0, 1.0);
+        let share = if self.is_reversed { 1.0 - share } else { share };
+        Some(self.begin + share * (self.end - self.begin))
+    }
 }
 
 /// Where a layer goes over the end of a zip, from the piece at one side of it to the piece at the other.
@@ -248,6 +260,18 @@ pub(crate) fn paths<'a>(design: &Design, seam: &'a Seam) -> Vec<Path<'a>> {
     let zips: Vec<_> = (0..all.len()).map(zips).collect();
     let finished = all.into_iter().zip(zips);
     finished.map(|(path, zips)| path.finish(zips)).collect()
+}
+
+/// Where a place on an edge lies along a seam, as a share of the seam's length. The place is a fraction of the edge from its
+/// first point. `None` when the seam does not hold it.
+#[must_use]
+pub fn place_on_seam(design: &Design, seam: &Seam, edge: &EdgeName, at: f64) -> Option<f64> {
+    let paths = paths(design, seam);
+    let mut legs = paths.iter().flat_map(|path| &path.legs);
+    legs.find_map(|leg| {
+        let is_here = leg.run.piece == edge.piece && leg.run.edge == edge.edge;
+        is_here.then(|| leg.on_layer(at))?
+    })
 }
 
 /// The lines on each piece along a part of a seam, between two fractions of its length.
