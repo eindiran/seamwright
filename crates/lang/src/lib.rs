@@ -5,12 +5,17 @@
 //! them only from time to time, so a string that doubles in a loop can still take gigabytes.
 
 mod args;
+mod bends;
 mod conditions;
 mod draft;
+mod lay;
 mod load;
+mod loose;
 mod math;
 mod number;
+mod outline;
 mod panels;
+mod places;
 mod scope;
 mod seams;
 mod steps;
@@ -61,6 +66,8 @@ fn globals() -> Globals {
     GlobalsBuilder::extended_by(&extensions)
         .with(math::functions)
         .with(panels::functions)
+        .with(outline::functions)
+        .with(places::functions)
         .with(seams::functions)
         .with(trims::functions)
         .with(steps::functions)
@@ -225,7 +232,11 @@ impl Program<'_> {
         self.printed.replace(draft.printed.take());
         self.sizes.replace(draft.sizes.take());
         match result {
-            Ok(Ok(())) => Ok(draft.design.into_inner()),
+            Ok(Ok(())) => {
+                let mut design = draft.design.into_inner();
+                loose::leave_raw(&mut design);
+                Ok(design)
+            }
             Ok(Err(error)) => Err(diagnostic(Code::Evaluation, &error)),
             Err(_) => {
                 let message = "the design file made a value that is too large to hold";

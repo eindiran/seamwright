@@ -26,7 +26,12 @@ fn place_on(at: Value<'_>, piece: &str, eval: &Evaluator<'_, '_, '_>) -> anyhow:
         return marked(&draft(eval).design.borrow(), piece, mark);
     }
     let pair = <(Value, Value)>::unpack_value(at).ok().flatten();
-    let pair = pair.ok_or_else(|| wrong(at, "a place (x, y), or the name of a mark"))?;
+    let pair = pair.ok_or_else(|| {
+        wrong(
+            at,
+            "a place (x, y), from_edge(edge, distance), or the name of a mark",
+        )
+    })?;
     point(pair, "the place")
 }
 
@@ -50,6 +55,47 @@ fn marked(design: &Design, piece: &str, mark: &str) -> anyhow::Result<Point> {
             bail!("{piece} has no mark \"{mark}\"{hint}")
         }
     }
+}
+
+/// Marks the place where something is stitched on, with its name, so that the pattern shows it.
+fn marked_for(
+    what: &Attached,
+    piece: &str,
+    at: Value<'_>,
+    eval: &Evaluator<'_, '_, '_>,
+) -> anyhow::Result<String> {
+    let name = match what {
+        Attached::Trim {
+            trim,
+            end: Some(end),
+        } => format!("{trim} {}", end.edge()),
+        Attached::Trim { trim, end: None } => {
+            bail!(
+                "all of \"{trim}\" goes along a line: give the name of a mark that is one. Its ends can go to a place"
+            )
+        }
+        Attached::Form { piece, .. } => piece.clone(),
+    };
+    let place = match ItemValue::of(at).as_deref() {
+        Some(Item::FromEdge(place)) => place.point(&draft(eval).design.borrow(), piece)?,
+        _ => place_on(at, piece, eval)?,
+    };
+    edit(eval, |design, _| {
+        let panel = design.pieces.get(piece).map(|p| p.panel.clone());
+        let panel = panel.and_then(|name| design.panels.get_mut(&name));
+        let marks = &mut panel
+            .ok_or_else(|| anyhow!("there is no piece \"{piece}\""))?
+            .marks;
+        match marks.get(&name).map(Vec::as_slice) {
+            Some([known]) if known.distance(place) < 1e-6 => {}
+            Some(_) => bail!("there already is a mark \"{name}\" at another place"),
+            None => {
+                marks.insert(name.clone(), vec![place]);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(name)
 }
 
 #[starlark_module]
@@ -176,7 +222,12 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 other.edge
             );
         }
-        let at = place_on(at, &onto, eval)?;
+        let at = match ItemValue::of(at).as_deref() {
+            Some(Item::FromEdge(place)) => {
+                place.origin_of(&draft(eval).design.borrow(), &onto, &piece)?
+            }
+            _ => place_on(at, &onto, eval)?,
+        };
         let operation = Operation::SewOn {
             piece,
             onto,
@@ -231,8 +282,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn attach<'v>(
         what: Value<'v>,
         #[starlark(require = named)] to: Value<'v>,
-        #[starlark(require = named)] at: String,
+        #[starlark(require = named)] at: Value<'v>,
         #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let attached = match ItemValue::of(what).as_deref() {
             Some(Item::Trim { name, .. }) => Attached::Trim {
@@ -261,10 +313,15 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
                 }
             }
         };
+        let piece = piece_name(to)?;
+        let mark = match at.unpack_str() {
+            Some(mark) => mark.to_owned(),
+            None => marked_for(&attached, &piece, at, eval)?,
+        };
         let operation = Operation::Attach {
             what: attached,
-            piece: piece_name(to)?,
-            mark: at,
+            piece,
+            mark,
         };
         Ok(ItemValue::step(operation, note))
     }

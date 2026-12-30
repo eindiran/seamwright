@@ -36,7 +36,10 @@ pub fn draw(design: &Design, layout: &Layout, room: Vec2) -> Canvas {
     let colors = colors(design);
     let mut canvas = Canvas::new(size.x * scale, size.y * scale);
     for (piece, line, middle, _) in &placed {
-        let material = design.panel_of(piece).map_or("", |p| p.material.as_str());
+        let material = design
+            .pieces
+            .get(*piece)
+            .map_or("", |p| p.material.as_str());
         canvas.area(line, colors.get(material).map_or("#ffffff", String::as_str));
         canvas.line(line, true, border);
         canvas.text(piece, *middle, letters, INK, Anchor::Middle);

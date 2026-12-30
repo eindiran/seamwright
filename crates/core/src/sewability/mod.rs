@@ -606,7 +606,7 @@ impl<'a> Handling<'a, '_> {
     /// where a lining meets its shell. A seam in the middle of a body stays inside it.
     fn is_edge(&self, name: &str) -> bool {
         let seam = &self.design.seams[name];
-        let material = |piece: &str| self.design.panel_of(piece).map(|p| &p.material);
+        let material = |piece: &str| self.design.pieces.get(piece).map(|p| &p.material);
         let mut pairs = seam.layers.windows(2).flat_map(|pair| {
             let of = |i: usize| pair[i].runs.iter().map(|r| r.piece.as_str());
             of(0).flat_map(move |a| of(1).map(move |b| [a.min(b), a.max(b)]))

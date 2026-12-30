@@ -109,7 +109,7 @@ pub fn cut_list(design: &Design) -> Vec<String> {
 fn stretchy(design: &Design) -> Vec<String> {
     /// The seams of a stiffer knit, such as a plush, hold without.
     const STRETCHES: f64 = 0.25;
-    let is_used = |name: &String| design.panels.values().any(|p| p.material == *name);
+    let is_used = |name: &String| design.pieces.values().any(|p| p.material == *name);
     let knits = design.materials.iter().filter(|(name, m)| {
         let stretch = m.stretch.map_or(0.0, |s| s.warp.max(s.weft));
         m.construction == Construction::Knit && stretch >= STRETCHES && is_used(name)

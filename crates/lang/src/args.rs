@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, bail};
-use seamwright_core::{Design, EdgeName, Point, SourceSpan, Target};
+use seamwright_core::{Code, Design, Diagnostic, EdgeName, Point, SourceSpan, Target};
 use starlark::eval::Evaluator;
 use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::{UnpackValue, Value};
@@ -20,6 +20,21 @@ pub(crate) fn edit<T>(
     change: impl FnOnce(&mut Design, Option<SourceSpan>) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     change(&mut draft(eval).design.borrow_mut(), own_line(eval))
+}
+
+/// Refuses what is wrong at the lengths that the design has now. While an unknown is not solved, its trial value can be
+/// wrong and the final one not, so there the mistake is kept with the design, and the solved one tells it.
+pub(crate) fn mistake(
+    design: &mut Design,
+    at: Option<SourceSpan>,
+    message: String,
+) -> anyhow::Result<()> {
+    if design.unknowns.is_empty() {
+        bail!(message);
+    }
+    let mistake = Diagnostic::error(Code::BadEdgeRun, message);
+    design.mistakes.push(mistake.at(at));
+    Ok(())
 }
 
 pub(crate) fn insert<T>(

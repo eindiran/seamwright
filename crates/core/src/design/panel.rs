@@ -25,7 +25,6 @@ pub struct Edge {
 /// A flat shape on the sewing line, without seam allowance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Panel {
-    pub material: String,
     pub points: BTreeMap<String, Point>,
     pub edges: BTreeMap<String, Edge>,
     /// The edge names in counterclockwise order, with the fabric's right side up.
@@ -109,6 +108,7 @@ impl Finish {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Piece {
     pub panel: String,
+    pub material: String,
     /// Cut with the pattern turned over, for the other half of a left and right pair.
     pub mirrored: bool,
     /// Treatments of edges that are in no seam, by edge name.

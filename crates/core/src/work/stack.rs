@@ -46,7 +46,7 @@ fn padding_of<'a>(design: &Design, seam: &'a Seam) -> Vec<&'a Layer> {
     let pads = |without_felt: bool| -> Option<Vec<&Layer>> {
         let is_pad = |l: &&Layer| {
             l.runs.iter().all(|r| {
-                let material = design.panel_of(&r.piece).map(|p| &p.material);
+                let material = design.pieces.get(&r.piece).map(|p| &p.material);
                 let is_felt = material.is_some_and(|m| m.to_lowercase().contains("felt"));
                 is_filling(design, &r.piece) && !(without_felt && is_felt)
             })
@@ -115,7 +115,7 @@ pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnos
         return None;
     }
     let piece = |layer: &Layer| layer.runs[0].piece.clone();
-    let material = |layer: &Layer| design.panel_of(&layer.runs[0].piece).map(|p| &p.material);
+    let material = |layer: &Layer| design.pieces.get(&layer.runs[0].piece).map(|p| &p.material);
     let (one, other) = (fabrics[turn - 1], fabrics[turn]);
     let behind = |seen: &Layer| {
         let mut others = fabrics
@@ -280,8 +280,7 @@ fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
 }
 
 fn is_filling(design: &Design, piece: &str) -> bool {
-    let material = design.panel_of(piece).map(|p| &p.material);
-    let material = material.and_then(|m| design.materials.get(m));
+    let material = design.material_of(piece);
     material.is_some_and(|m| m.construction == Construction::Nonwoven)
 }
 

@@ -11,8 +11,7 @@ use std::sync::Arc;
 use allocative::Allocative;
 use anyhow::anyhow;
 use seamwright_core::{
-    Code, Curve, DartTip, Diagnostic, Face, Material, Operation, Step, Toward, Trim, TrimEnd,
-    ZipSide, Zipper,
+    Curve, DartTip, Face, Material, Operation, Step, Toward, Trim, TrimEnd, ZipSide, Zipper,
 };
 use starlark::any::ProvidesStaticType;
 use starlark::environment::{Methods, MethodsBuilder, MethodsStatic};
@@ -20,14 +19,16 @@ use starlark::eval::Evaluator;
 use starlark::values::{Heap, NoSerialize, StarlarkValue, Value, ValueLike, starlark_value};
 use starlark::{starlark_module, starlark_simple_value};
 
-use crate::args::edit;
+use crate::args::{edit, mistake};
+use crate::bends::Bend;
 use crate::number::{Dimension, Number};
-use crate::scope::draft;
+use crate::outline::Stretch;
+use crate::places::{FromEdge, Spot};
 
 /// Names that a panel's edges cannot have, because they already mean something on a panel,
 /// a piece, or an edge.
-pub(crate) const RESERVED_EDGE_NAMES: [&str; 8] = [
-    "name", "length", "part", "edge", "corner", "distance", "darts", "pleats",
+pub(crate) const RESERVED_EDGE_NAMES: [&str; 9] = [
+    "name", "length", "part", "at", "edge", "corner", "distance", "darts", "pleats",
 ];
 
 /// A piece that is cut from a panel.
@@ -108,7 +109,7 @@ impl EdgeRef {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PathShape {
     Known(Curve),
     /// Part of a circle, which needs the ends' positions. A positive radius bulges out of a
@@ -116,6 +117,12 @@ pub(crate) enum PathShape {
     Arc {
         radius_mm: f64,
     },
+    /// Part of a circle, by how far it rises over the straight line between its ends.
+    Bulge {
+        rise_mm: f64,
+    },
+    /// Its directions can depend on its neighbors.
+    Bend(Bend),
 }
 
 /// A property of a material, for a design to calculate with.
@@ -163,6 +170,8 @@ pub(crate) enum Item {
     Panel {
         name: String,
         shape: Arc<Shape>,
+        /// For the pieces that name no fabric of their own.
+        material: Option<String>,
     },
     Piece {
         piece: PieceRef,
@@ -170,6 +179,10 @@ pub(crate) enum Item {
         shape: Arc<Shape>,
     },
     Edge(EdgeRef),
+    /// A place on an edge.
+    Spot(Spot),
+    /// A place beside an edge.
+    FromEdge(FromEdge),
     Seam(String),
     /// A strap or cord.
     Trim {
@@ -196,6 +209,8 @@ pub(crate) enum Item {
         to: String,
         shape: PathShape,
     },
+    /// An edge of an outline that is drawn as a path.
+    Stretch(Stretch),
     /// A dart of a panel that is being made.
     Dart {
         edge: String,
@@ -214,6 +229,8 @@ pub(crate) enum Item {
     },
     Layer {
         edges: Vec<EdgeRef>,
+        /// The piece, for a layer that is one with all its edges.
+        whole: Option<ItemValue>,
         face: Option<Face>,
         ease: f64,
         allowance_mm: Option<f64>,
@@ -244,6 +261,13 @@ pub(crate) struct ItemValue(#[allocative(skip)] pub Arc<Item>);
 starlark_simple_value!(ItemValue);
 
 impl ItemValue {
+    fn edge_names(&self) -> Vec<&str> {
+        let (Item::Panel { shape, .. } | Item::Piece { shape, .. }) = &*self.0 else {
+            return Vec::new();
+        };
+        shape.edges.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
     /// The edges of a piece one after the other, counterclockwise as its panel is drawn, or the other way
     /// around. The first one is the one after those that are left out.
     pub fn around(&self, left_out: &[String], is_backward: bool) -> anyhow::Result<Vec<Self>> {
@@ -308,9 +332,9 @@ impl ItemValue {
         value.downcast_ref::<Self>().map(|v| Arc::clone(&v.0))
     }
 
-    fn edge(&self, edge: &str) -> Option<Self> {
+    pub fn edge(&self, edge: &str) -> Option<Self> {
         let (panel, piece, shape) = match &*self.0 {
-            Item::Panel { name, shape } => (name, None, shape),
+            Item::Panel { name, shape, .. } => (name, None, shape),
             Item::Piece {
                 piece,
                 panel,
@@ -353,6 +377,16 @@ impl fmt::Display for ItemValue {
                 e.piece.as_ref().map_or(&e.panel, |p| &p.name),
                 e.name
             ),
+            Item::Spot(spot) => {
+                write!(f, "a place on {}", Self::new(Item::Edge(spot.edge.clone())))
+            }
+            Item::FromEdge(place) => write!(
+                f,
+                "a place {:.1} mm from {}",
+                place.distance_mm,
+                Self::new(Item::Edge(place.spot.edge.clone()))
+            ),
+            Item::Stretch(stretch) => write!(f, "go(\"{}\")", stretch.name),
             Item::Dart { edge, .. } => write!(f, "a dart on edge \"{edge}\""),
             Item::Pleat { edge, .. } => write!(f, "a pleat on edge \"{edge}\""),
             Item::Seam(name) => write!(f, "seam \"{name}\""),
@@ -381,8 +415,10 @@ fn no_point(item: &ItemValue, shape: &Shape, name: &str) -> anyhow::Error {
 fn methods(builder: &mut MethodsBuilder) {
     /// An edge by name, for a name that is held in a variable.
     fn edge(this: &ItemValue, name: &str) -> anyhow::Result<ItemValue> {
-        this.edge(name)
-            .ok_or_else(|| anyhow!("{this} has no edge \"{name}\""))
+        this.edge(name).ok_or_else(|| {
+            let edges = this.edge_names().join(", ");
+            anyhow!("{this} has no edge \"{name}\". It has {edges}")
+        })
     }
 
     /// The angle inside the panel at one of its points. It is 180 where two edges run on smoothly.
@@ -414,6 +450,24 @@ fn methods(builder: &mut MethodsBuilder) {
         Ok(Number::new((bx - ax).hypot(by - ay), Dimension::LENGTH))
     }
 
+    /// A place on an edge, at a distance or a share of its length from its first point.
+    fn at<'v>(
+        this: &ItemValue,
+        place: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let Item::Edge(edge) = &*this.0 else {
+            return Err(anyhow!("at() works on an edge, but this is {this}"));
+        };
+        let spot = Spot::new(edge, place)?;
+        if !spot.is_on_edge() {
+            let whole = edge.length_mm();
+            let message = format!("{place} does not lie on {this}, which is {whole:.1} mm long");
+            edit(eval, |design, at| mistake(design, at, message))?;
+        }
+        Ok(ItemValue::new(Item::Spot(spot)))
+    }
+
     /// The part of an edge between two fractions of its length, from its first point.
     fn part<'v>(
         this: &ItemValue,
@@ -430,16 +484,7 @@ fn methods(builder: &mut MethodsBuilder) {
             let message = format!(
                 "a part goes from a smaller to a larger fraction of the edge, both from 0 to 1, but this one goes from {start} to {end}"
             );
-            let has_unknowns = !draft(eval).design.borrow().unknowns.is_empty();
-            if !has_unknowns {
-                return Err(anyhow!(message));
-            }
-            // A trial value of an unknown can lie outside, and the final one not.
-            edit(eval, |design, at| {
-                let mistake = Diagnostic::error(Code::BadEdgeRun, message);
-                design.mistakes.push(mistake.at(at));
-                Ok(())
-            })?;
+            edit(eval, |design, at| mistake(design, at, message))?;
         }
         Ok(ItemValue::new(Item::Edge(edge.between(start, end))))
     }
@@ -515,6 +560,9 @@ impl<'v> StarlarkValue<'v> for ItemValue {
             (Item::Edge(edge), "length") => {
                 Some(heap.alloc(Number::new(edge.length_mm(), Dimension::LENGTH)))
             }
+            (Item::Edge(edge), "middle") => {
+                Some(heap.alloc(Self::new(Item::Spot(Spot::middle(edge)))))
+            }
             _ => self.edge(attribute).map(|edge| heap.alloc(edge)),
         }
     }
@@ -526,7 +574,7 @@ impl<'v> StarlarkValue<'v> for ItemValue {
                 let names = names.chain(shape.chains.keys()).cloned();
                 names.chain(["name".to_owned()]).collect()
             }
-            Item::Edge(_) => vec!["length".to_owned()],
+            Item::Edge(_) => vec!["length".to_owned(), "middle".to_owned()],
             Item::Trim { .. } => ["name", "width", "length", "start", "end"]
                 .map(str::to_owned)
                 .to_vec(),

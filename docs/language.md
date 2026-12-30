@@ -94,18 +94,21 @@ batting = material("batting", construction = "nonwoven", usable_width = 150 * cm
 
 ### panel
 
-`panel(name, *, fabric, points, edges, marks = {}, darts = {}, pleats = {}, fold = None)`
+`panel(name, *, points, edges, fabric = None, marks = {}, darts = {}, pleats = {}, fold = None)`
 
 A flat shape. Draw it on the **sewing line**, without seam allowance, as seen from the right side of the fabric. y
 runs along the lengthwise grain.
 
+This is the long form, for a shape that is known by its points. [`outline()`](#outline) draws most shapes with less.
+
 | Argument | Meaning |
 | --- | --- |
 | `points` | Name to place `(x, y)` |
-| `edges` | Name to `line()`, `arc()`, or `curve()`. List them **counterclockwise**, each from the point where the last one ended |
+| `edges` | Name to `line()`, `arc()`, `bend()`, or `curve()`. List them **counterclockwise**, each from the point where the last one ended |
 | `marks` | Name to a place `(x, y)`, or to a list of places for a line. They are printed on the pattern |
 | `darts`, `pleats` | Name to `dart()` or `pleat()` |
 | `fold` | The name of a straight edge along y. The panel is drawn as a half, and is mirrored at this edge |
+| `fabric` | For the pieces that name none of their own |
 
 On a folded panel, names get `_r` at larger x and `_l` at smaller x: `side_r`, `tip_l`. An edge that ends at the fold
 is one edge across it, and keeps its name. A mark is doubled even where it touches the fold, so draw a line across the
@@ -117,7 +120,7 @@ flap_shape = panel(
     fabric = canvas,
     points = {"top": (0 * cm, 12 * cm), "low": (0 * cm, 0 * cm), "side": (9 * cm, 4 * cm), "corner": (9 * cm, 12 * cm)},
     edges = {
-        "round": curve("low", (5 * cm, 0 * cm), (9 * cm, 0 * cm), "side"),
+        "round": bend("low", "side", leave = "right", arrive = "up"),
         "side": line("side", "corner"),
         "hinge": line("corner", "top"),
         "center": line("top", "low"),
@@ -127,6 +130,49 @@ flap_shape = panel(
 )
 ```
 
+### outline
+
+`outline(name, path, *, fabric = None, start = (0, 0), marks = {}, darts = {}, pleats = {}, fold = None)`
+
+A panel whose edges are drawn one after the other, counterclockwise. It saves naming and placing the points, and takes the
+other arguments of `panel()`.
+
+```py
+canvas = material("canvas", construction = "woven")
+apron = outline(
+    "apron",
+    [
+        go("hem", right = 36 * cm, round = 6 * cm),
+        go("side", up = 58 * cm),
+        go("armhole", to = (14 * cm, 86 * cm), leave = "square", arrive = "up"),
+        go("top", x = 0 * cm),
+        go("center"),
+    ],
+    fold = "center",
+)
+```
+
+### go
+
+`go(name, ...)`
+
+An edge of an outline, from where the last one ended. It is straight unless something below makes it a curve. The last edge
+needs no end, and leads back to the start.
+
+| Argument | Meaning |
+| --- | --- |
+| `right`, `left`, `up`, `down` | How far it goes |
+| `x`, `y`, `to` | Where it ends: at this x, at this y, or at the place `(x, y)` |
+| `angle` | Its direction, from the right, with `by` for how far, or with an `x` or `y` to reach |
+| `leave`, `arrive`, `full`, `length` | Make it a `bend()` |
+| `bulge` | Makes it an `arc()` |
+| `round` | The radius of the corner at its end. The round edge between `hem` and `side` is `hem_side` |
+| `cut` | Cuts a square out of the corner at its end, for a box: a length, or one along each edge. The new edges are `hem_side_1` and `hem_side_2` |
+| `notch` | `(place, width, depth)` of a notch with its middle at a place on the edge, or a list of them. A negative depth is a tab. The edge `hem` becomes `hem_1`, `hem_in_1`, `hem_end_1`, `hem_out_1`, and `hem_2` |
+
+The point between `hem` and `side` is `hem_side`, for `corner()` and `distance()`. Only corners of straight edges can be
+round or cut.
+
 ### line
 
 `line(from, to)`
@@ -135,15 +181,28 @@ A straight edge between two named points.
 
 ### arc
 
-`arc(from, to, *, radius)`
+`arc(from, to, *, radius)` or `arc(from, to, *, bulge)`
 
-Part of a circle, up to a quarter of it. It bulges outward, and inward with a negative radius.
+Part of a circle, up to a quarter of it. `bulge` is how far it rises over the straight line between its ends. It goes
+outward, and inward with a negative radius or bulge.
+
+### bend
+
+`bend(from, to, *, leave = "smooth", arrive = "smooth", full = 0.4)` or with `length` in place of `full`
+
+A curve by the directions at its ends. Use it for armholes, necklines, and other free shapes.
+
+| Argument | Meaning |
+| --- | --- |
+| `leave`, `arrive` | The direction in which the curve starts and ends, along the outline: `"smooth"` runs on from the neighboring edge, `"square"` is square to it, or `"up"`, `"down"`, `"left"`, `"right"`, or an angle from the right, such as `100 * deg` |
+| `full` | How far it keeps these directions, as a share of the straight distance. 0.4 is about a circle for a quarter turn, and 0 is straight. A pair is for the two ends |
+| `length` | Makes the curve this long instead, such as `back.armhole.length`, without a `free()` |
 
 ### curve
 
 `curve(from, control_1, control_2, to)`
 
-A cubic Bezier curve. The control points are places `(x, y)`.
+A cubic Bezier curve. The control points are places `(x, y)`. `bend()` is easier to get right.
 
 ### dart
 
@@ -176,9 +235,10 @@ other end of what is taken up was.
 
 ### piece
 
-`piece(name, panel, *, mirrored = False)`
+`piece(name, panel, fabric = None, *, mirrored = False)`
 
-One cut copy of a panel. Make one for every copy, and set `mirrored` for the other half of a left and right pair.
+One cut copy of a panel. Make one for every copy, and set `mirrored` for the other half of a left and right pair. The
+shell, the lining, and the batting of one shape are pieces of one panel: `piece("lining", shape, cotton)`.
 
 ```python
 flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
@@ -189,28 +249,40 @@ flap, flap_under = piece("flap", flap_shape), piece("flap_under", flap_shape)
 | `flap.hinge`, `flap.edge("hinge")` | An edge |
 | `flap.hinge.length` | Its length |
 | `flap.hinge.part(0, 0.5)` | Its first half, counted from the edge's own first point |
+| `flap.hinge.middle`, `flap.hinge.at(2 * cm)` | Places on it, also as a share of its length. A negative one counts from its end |
 | `flap.corner("side_r")` | The angle inside the panel at a point |
 | `flap.distance("top", "snap")` | The straight distance between two points or marks |
 | `flap.darts`, `flap.pleats` | Lists of their seams, for `sew()` |
+
+### from_edge
+
+`from_edge(edge, distance)`
+
+The place at a distance from an edge, square into the piece. It lies across from the middle of the edge, or from a place on
+it: `from_edge(front.top.at(5 * cm), 2 * cm)`. `sew_on()` puts the near side of a pocket there, and `attach()` an end of a strap.
 
 ### edges
 
 `edges(piece, *, but = None, backward = False)`
 
-All edges of a piece in order. `but` leaves out one or several, and the list starts after them. `backward` lists them
-the other way around, for the layer of a seam that lies face down. It starts with the same edge, so that edge has to be symmetric. For
-other shapes, such as a star, cut the second piece with `mirrored = True`: it is turned around already, and needs no
-`backward`.
+All edges of a piece in order, for `hem()` and `finish()`, or for a seam that passes several pieces. `but` leaves out one
+or several, and the list starts after them. `backward` lists them the other way around, for the layer of a seam that lies
+face down. The list starts with the same edge then, so that edge has to be symmetric. A mirrored piece is turned around
+already, and needs no `backward`.
 
 ## Seams
 
 ### seam
 
-`seam(name, *layers, allowance, kind = "plain", opening = None, open_for = None, caught = [])`
+`seam(name, *layers, but = None, allowance, kind = "plain", opening = None, open_for = None, caught = [])`
 
-Sews two or more layers along one line. A layer is an edge, a list of edges that follow each other, or a `layer()`.
+Sews two or more layers along one line. A layer is a piece, an edge, a list of edges that follow each other, or a
+`layer()` of one of them.
 
-- List every layer **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
+- **Pieces** of one shape, or of like ones, are sewn all around, or `but` for the edges with these names on the first
+  piece: `seam("around", front, back, but = "top", allowance = sa)`. The edges that lie on each other are found, and
+  need no order
+- List every layer of edges **from the same end** of the seam: the first edges of all layers meet. A single edge needs no
   direction: the way that its layer faces decides which of its ends meets which
 - The first layer lies at the bottom with its right side up, and the others lie on it with their right side down. So
   the right edge of one piece meets the left edge of another
@@ -221,9 +293,9 @@ Sews two or more layers along one line. A layer is an edge, a list of edges that
 | --- | --- |
 | `allowance` | Fabric beside the seam |
 | `kind` | `"plain"`, `"french"`, `"flat_felled"`, `"lapped"`, or `"bound"`: raw edges with binding around them, and an allowance of 0 |
-| `opening` | The part that stays unsewn at first, to turn the work or for a zip: `(30 * pct, 70 * pct)` of the seam. Keep it between two corners |
+| `opening` | The part that stays unsewn at first, to turn the work or for a zip: the place of its middle and its width, `(front.bottom.middle, 10 * cm)`, or two places, or two shares of the seam. Keep it between two corners |
 | `open_for` | Why an opening is never closed, such as `"the cord"` |
-| `caught` | Ends of straps between the layers, each with the place of its middle: `[(handle.start, 8 * cm)]` |
+| `caught` | Ends of straps between the layers, each with the place of its middle: `[(handle.start, front.top.at(8 * cm))]`, or a length along the seam |
 
 The layers of a French seam lie as for its second row, and its allowance is for both rows. The layers of a lapped seam
 lie with their right sides up and the last one on top, sewing line on sewing line. So they overlap by both of their
@@ -239,9 +311,9 @@ inside = rectangle("inside", cotton, width, height)
 front, back = piece("front", body), piece("back", body)
 lining_front, lining_back = piece("lining_front", inside), piece("lining_back", inside)
 
-seam("flap", edges(flap, but = "hinge"), edges(flap_under, but = "hinge", backward = True), allowance = sa)
-seam("around", edges(front, but = "top"), edges(back, but = "top", backward = True), allowance = sa)
-seam("lining", edges(lining_front, but = "top"), edges(lining_back, but = "top", backward = True), allowance = sa, opening = (45 * pct, 60 * pct))
+seam("flap", flap, flap_under, but = "hinge", allowance = sa)
+seam("around", front, back, but = "top", allowance = sa)
+seam("lining", lining_front, lining_back, but = "top", allowance = sa, opening = (lining_front.bottom.middle, 12 * cm))
 ```
 
 ### layer
@@ -279,7 +351,8 @@ Folds edges over and stitches them. The fabric for the folds is added outside th
 
 Any other end of an edge that is in no seam: `"raw"`, `"serged"`, or `"bound"`.
 
-Every edge of every piece needs a seam, a hem, or a finish. All but raw ones need a `work()` step.
+Every edge of every piece needs a seam, a hem, or a finish. All but raw ones need a `work()` step. Batting and felt that
+no seam holds stay as they are cut, and need none.
 
 ```python
 pocket = piece("pocket", rectangle("pocket", canvas, 16 * cm, 14 * cm))
@@ -355,8 +428,8 @@ which is added to the instructions.
 | `turn(through)` | Turns the work right side out, through an open seam, a `zipper()`, or edges that are still open |
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes or quilts them |
-| `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is the place of its point (0, 0), as both panels are drawn, or a mark |
-| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
+| `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
+| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
 | `manual(text)` | Anything else, in your words, such as stitching along a mark. No check looks at it |
@@ -372,7 +445,7 @@ which is added to the instructions.
 steps([
     work(pocket.top),
     work(edges(pocket, but = "top")),
-    sew_on(pocket, onto = front, at = (10 * cm, 12 * cm), edges = edges(pocket, but = "top")),
+    sew_on(pocket, onto = front, at = from_edge(front.bottom, 12 * cm), edges = edges(pocket, but = "top")),
     sew("flap"),
     turn(through = flap.hinge),
     sew("top_front"),
@@ -482,15 +555,15 @@ pieces and the steps with `struct(front = front, steps = [...])`. A file that is
 `opening = (91 * pct, 99 * pct), open_for = "the cord"`. Then `work()` the hem, and `thread()` the cord. An elastic around a
 waist goes in through a gap in the hem itself: say so in the note.
 
-**Batting.** Loose batting has the finished size and raw edges with an allowance of 0. Lay it on a wrong side before the
+**Batting.** Loose batting has the finished size. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
 
 **Patchwork.** Sew the pieces of each row, `top[r][c].right` to `top[r][c + 1].left`, and then the rows, from the right
 to the left: `[p.top for p in reversed(top[r])]` to `[p.bottom for p in reversed(top[r + 1])]`. The picture and the PDF
 show the layout.
 
-**Quilt or pot holder.** Make every layer a layer of one `"bound"` seam with an allowance of 0. The backing comes first,
-right side down: `edges(back, backward = True)`.
+**Quilt or pot holder.** Make every piece a layer of one `"bound"` seam with an allowance of 0, the backing first:
+`seam("edge", back, batting, top, kind = "bound", allowance = 0 * mm)`.
 
 **Limb of a toy.** Sew two layers, turn them through the open end, and stuff them through it. Then a seam of the body
 catches the end, or `attach([arm.top, arm_under.top], to = body, at = "shoulder")` sews it on by hand.

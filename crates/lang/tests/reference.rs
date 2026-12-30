@@ -44,7 +44,9 @@ fn every_function_is_documented() {
     let modules = [
         include_str!("../src/conditions.rs"),
         include_str!("../src/math.rs"),
+        include_str!("../src/outline.rs"),
         include_str!("../src/panels.rs"),
+        include_str!("../src/places.rs"),
         include_str!("../src/scope.rs"),
         include_str!("../src/seams.rs"),
         include_str!("../src/steps.rs"),

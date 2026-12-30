@@ -324,7 +324,7 @@ fn picture(design: &Design, steps: &[Step]) -> Option<Canvas> {
             outline: outline.into_iter().map(place).collect(),
             lines: lines.into_iter().map(line).collect(),
             size: high - low,
-            fill: colors[panel.material.as_str()].clone(),
+            fill: colors[design.pieces[&name].material.as_str()].clone(),
             name: shortened(&name, NAME, PICTURE),
         })
     });

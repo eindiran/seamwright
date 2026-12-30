@@ -142,7 +142,9 @@ pub(crate) fn room_ahead(design: &Design, piece: &str, from: Point, inward: Vec2
     distances.fold(f64::INFINITY, f64::min)
 }
 
-pub(crate) fn seam_length(design: &Design, seam: &Seam) -> f64 {
+/// The length of a seam along its first layer, with the ends of zips that it crosses.
+#[must_use]
+pub fn seam_length(design: &Design, seam: &Seam) -> f64 {
     paths(design, seam).first().map_or(0.0, |p| p.length_mm)
 }
 

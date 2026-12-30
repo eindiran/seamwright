@@ -11,8 +11,8 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use seamwright_core::{
     Construction, Curve, Dart, DartPlan, DartTip, Edge, EdgeRun, EdgeShape, Face, Kind, Layer,
-    Material, Panel, Piece, PleatPlan, Point, Seam, SeamKind, Toward, WarpWeft, corner_angles,
-    insert_darts, pleat, unfold,
+    Material, Panel, Piece, PleatPlan, Point, Seam, SeamKind, Toward, Vec2, WarpWeft,
+    corner_angles, end_directions, insert_darts, pleat, unfold,
 };
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -22,7 +22,10 @@ use starlark::values::list_or_tuple::UnpackListOrTuple;
 use starlark::values::none::NoneOr;
 use starlark::values::{UnpackValue, Value};
 
-use crate::args::{Pair, edit, insert, length, one_or_many, place, point, positive, texts, wrong};
+use crate::args::{
+    Pair, edit, insert, length, material_name, one_or_many, place, point, positive, texts, wrong,
+};
+use crate::bends::{Bend, Said, Way, radius_of};
 use crate::number::{Dimension, Number};
 use crate::scope::named;
 use crate::value::{
@@ -192,6 +195,150 @@ fn dart_plan(panel: &Panel, name: String, value: Value<'_>) -> anyhow::Result<Da
     })
 }
 
+/// An edge with the points that it connects.
+pub(crate) struct DrawnEdge {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    pub shape: PathShape,
+}
+
+/// A panel as an author draws it, before its darts, pleats, and fold are worked in.
+pub(crate) struct Drawn<'v, 'a> {
+    pub material: Option<String>,
+    pub points: Vec<(String, Point)>,
+    pub edges: Vec<DrawnEdge>,
+    pub marks: Vec<(String, Value<'v>)>,
+    pub darts: Vec<(String, Value<'v>)>,
+    pub pleats: Vec<(String, Value<'v>)>,
+    pub fold: Option<&'a str>,
+}
+
+/// A place, or a list of places for a line.
+fn mark(value: Value<'_>, what: &str) -> anyhow::Result<Vec<Point>> {
+    if let Some(pair) = Pair::unpack_value(value).ok().flatten()
+        && Number::read(pair.0).is_ok()
+    {
+        return Ok(vec![point(pair, what)?]);
+    }
+    let pairs = UnpackListOrTuple::<Pair>::unpack_value(value)
+        .ok()
+        .flatten();
+    let pairs = pairs.ok_or_else(|| wrong(value, "a place (x, y), or a list of them for a line"));
+    let pairs = pairs.with_context(|| format!("in {what}"))?.items;
+    pairs.into_iter().map(|pair| point(pair, what)).collect()
+}
+
+/// The curves of all edges. A bend is drawn after its neighbors, whose directions it can take.
+fn curves(points: &BTreeMap<String, Point>, edges: &[DrawnEdge]) -> anyhow::Result<Vec<Curve>> {
+    let ends = |edge: &DrawnEdge| Some((*points.get(&edge.from)?, *points.get(&edge.to)?));
+    let known = |edge: &DrawnEdge| -> anyhow::Result<Option<Curve>> {
+        // The structure check reports a missing point.
+        let Some((from, to)) = ends(edge) else {
+            return Ok(Some(Curve::Line));
+        };
+        Ok(match edge.shape {
+            PathShape::Known(curve) => Some(curve),
+            PathShape::Arc { radius_mm } => Some(arc_curve(from, to, radius_mm)?),
+            PathShape::Bulge { rise_mm } => {
+                Some(arc_curve(from, to, radius_of(from.distance(to), rise_mm)?)?)
+            }
+            PathShape::Bend(_) => None,
+        })
+    };
+    let within = |edge: &DrawnEdge| format!("in edge \"{}\"", edge.name);
+    let mut drawn: Vec<Option<Curve>> = Vec::new();
+    for edge in edges {
+        drawn.push(known(edge).with_context(|| within(edge))?);
+    }
+    // The direction of an edge where it starts (0) or ends (1), along the outline.
+    let direction = |i: usize, end: usize| -> Option<Vec2> {
+        let edge = &edges[i];
+        if let PathShape::Bend(bend) = edge.shape {
+            let way = if end == 0 { bend.leave } else { bend.arrive };
+            return match way {
+                Way::Along(direction) => Some(direction),
+                Way::Smooth | Way::Square => None,
+            };
+        }
+        let (from, to) = ends(edge)?;
+        Some(end_directions(from, drawn[i]?, to)[end])
+    };
+    let count = edges.len();
+    let all = edges.iter().enumerate().map(|(i, edge)| {
+        let (PathShape::Bend(bend), Some((from, to))) = (edge.shape, ends(edge)) else {
+            return Ok(drawn[i].unwrap_or(Curve::Line));
+        };
+        let near = [
+            direction((i + count - 1) % count, 1),
+            direction((i + 1) % count, 0),
+        ];
+        bend.curve(from, to, near).with_context(|| within(edge))
+    });
+    all.collect()
+}
+
+impl Drawn<'_, '_> {
+    /// Adds the panel to the design.
+    pub fn into_panel(self, name: &str, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<ItemValue> {
+        let name = &named(eval, name);
+        let mut panel = Panel {
+            points: self.points.into_iter().collect(),
+            edges: BTreeMap::new(),
+            outline: Vec::new(),
+            marks: BTreeMap::new(),
+            darts: BTreeMap::new(),
+            fold_x_mm: None,
+            chains: BTreeMap::new(),
+        };
+        let curves = curves(&panel.points, &self.edges)?;
+        for (edge, curve) in self.edges.into_iter().zip(curves) {
+            let key = edge.name;
+            if RESERVED_EDGE_NAMES.contains(&key.as_str()) {
+                bail!(
+                    "an edge cannot be named \"{key}\", because that already means something on a panel"
+                );
+            }
+            if panel.edges.contains_key(&key) {
+                bail!("two edges are named \"{key}\"");
+            }
+            let edge = Edge {
+                from: edge.from,
+                to: edge.to,
+                curve,
+            };
+            panel.outline.push(key.clone());
+            panel.edges.insert(key, edge);
+        }
+        for (key, value) in self.marks {
+            let places = mark(value, &format!("mark \"{key}\""))?;
+            panel.marks.insert(key, places);
+        }
+        let plans = self.darts.into_iter();
+        let mut plans: Vec<DartPlan> = plans
+            .map(|(key, value)| dart_plan(&panel, key, value))
+            .collect::<anyhow::Result<_>>()?;
+        for (key, value) in self.pleats {
+            let plan = pleat_plan(&panel, key, value)?;
+            plans.extend(pleat(&panel, &plan, self.fold).map_err(anyhow::Error::msg)?);
+        }
+        insert_darts(&mut panel, &plans).map_err(anyhow::Error::msg)?;
+        if let Some(edge) = self.fold {
+            panel = unfold(&panel, edge).map_err(anyhow::Error::msg)?;
+        }
+        let shape = Arc::new(shape_of(&panel));
+        edit(eval, |design, at| {
+            insert(&mut design.panels, "panel", name, panel)?;
+            design.set_source(Kind::Panel, name, at);
+            Ok(ItemValue::new(Item::Panel {
+                name: name.to_owned(),
+                shape,
+                material: self.material,
+            }))
+        })
+    }
+}
+
 /// The seam between the legs of a dart. The fabric outside the legs is folded and stays, so there
 /// is no allowance.
 fn sewn_shut(piece: &str, dart: &Dart) -> Seam {
@@ -343,16 +490,43 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     fn arc<'v>(
         from: String,
         to: String,
-        #[starlark(require = named)] radius: Value<'v>,
+        #[starlark(require = named)] radius: Option<Value<'v>>,
+        #[starlark(require = named)] bulge: Option<Value<'v>>,
     ) -> anyhow::Result<ItemValue> {
-        let radius_mm = length(radius, "the radius")?;
-        let shape = PathShape::Arc { radius_mm };
+        let shape = match (radius, bulge) {
+            (Some(radius), None) => PathShape::Arc {
+                radius_mm: length(radius, "the radius")?,
+            },
+            (None, Some(bulge)) => PathShape::Bulge {
+                rise_mm: length(bulge, "the bulge")?,
+            },
+            _ => bail!("give an arc either a radius or a bulge"),
+        };
+        Ok(ItemValue::new(Item::Path { from, to, shape }))
+    }
+
+    /// A curve by the directions at its ends, and by how full or how long it is.
+    fn bend<'v>(
+        from: String,
+        to: String,
+        #[starlark(require = named)] leave: Option<Value<'v>>,
+        #[starlark(require = named)] arrive: Option<Value<'v>>,
+        #[starlark(require = named)] full: Option<Value<'v>>,
+        #[starlark(require = named)] length: Option<Value<'v>>,
+    ) -> anyhow::Result<ItemValue> {
+        let bend = Bend::read(Said {
+            leave,
+            arrive,
+            full,
+            length,
+        })?;
+        let shape = PathShape::Bend(bend);
         Ok(ItemValue::new(Item::Path { from, to, shape }))
     }
 
     fn panel<'v>(
         name: &str,
-        #[starlark(require = named)] fabric: Value<'v>,
+        #[starlark(require = named, default = NoneOr::None)] fabric: NoneOr<Value<'v>>,
         #[starlark(require = named)] points: UnpackDictEntries<String, Pair<'v>>,
         #[starlark(require = named)] edges: UnpackDictEntries<String, Value<'v>>,
         #[starlark(require = named, default = UnpackDictEntries::default())]
@@ -364,119 +538,64 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = NoneOr::None)] fold: NoneOr<&str>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
-        let name = &named(eval, name);
-        let item = ItemValue::of(fabric);
-        let Some(Item::Material { name: material, .. }) = item.as_deref() else {
-            return Err(wrong(fabric, "a material() as the fabric"));
-        };
-        let mut panel = Panel {
-            material: material.clone(),
-            points: BTreeMap::new(),
-            edges: BTreeMap::new(),
-            outline: Vec::new(),
-            marks: BTreeMap::new(),
-            darts: BTreeMap::new(),
-            fold_x_mm: None,
-            chains: BTreeMap::new(),
-        };
-        for (key, value) in points.entries {
+        let material = fabric.into_option().map(material_name).transpose()?;
+        let points = points.entries.into_iter().map(|(key, value)| {
             let at = point(value, &format!("point \"{key}\""))?;
-            panel.points.insert(key, at);
-        }
-        for (key, value) in edges.entries {
-            if RESERVED_EDGE_NAMES.contains(&key.as_str()) {
-                bail!(
-                    "an edge cannot be named \"{key}\", because that already means something on a panel"
-                );
-            }
+            Ok((key, at))
+        });
+        let edges = edges.entries.into_iter().map(|(key, value)| {
             let item = ItemValue::of(value);
             let Some(Item::Path { from, to, shape }) = item.as_deref() else {
-                return Err(wrong(value, "a line() or curve()"))
+                return Err(wrong(value, "a line(), an arc(), a curve(), or a bend()"))
                     .with_context(|| format!("in edge \"{key}\""));
             };
-            let curve = match shape {
-                PathShape::Known(curve) => *curve,
-                PathShape::Arc { radius_mm } => {
-                    match (panel.points.get(from), panel.points.get(to)) {
-                        (Some(a), Some(b)) => arc_curve(*a, *b, *radius_mm)
-                            .with_context(|| format!("in edge \"{key}\""))?,
-                        // The structure check reports the missing point.
-                        _ => Curve::Line,
-                    }
-                }
-            };
-            let edge = Edge {
+            Ok(DrawnEdge {
+                name: key,
                 from: from.clone(),
                 to: to.clone(),
-                curve,
-            };
-            panel.outline.push(key.clone());
-            panel.edges.insert(key, edge);
-        }
-        for (key, value) in marks.entries {
-            let what = format!("mark \"{key}\"");
-            // A pair of lengths is a place, and a list of pairs is a line.
-            let mark = if let Some(pair) = Pair::unpack_value(value).ok().flatten()
-                && Number::read(pair.0).is_ok()
-            {
-                vec![point(pair, &what)?]
-            } else {
-                let pairs = UnpackListOrTuple::<Pair>::unpack_value(value)
-                    .ok()
-                    .flatten();
-                let pairs = pairs
-                    .ok_or_else(|| wrong(value, "a place (x, y), or a list of them for a line"));
-                let points = pairs
-                    .with_context(|| format!("in {what}"))?
-                    .items
-                    .into_iter();
-                points
-                    .map(|pair| point(pair, &what))
-                    .collect::<anyhow::Result<_>>()?
-            };
-            panel.marks.insert(key, mark);
-        }
-        let plans = darts.entries.into_iter();
-        let mut plans: Vec<DartPlan> = plans
-            .map(|(key, value)| dart_plan(&panel, key, value))
-            .collect::<anyhow::Result<_>>()?;
-        let fold = fold.into_option();
-        for (key, value) in pleats.entries {
-            let plan = pleat_plan(&panel, key, value)?;
-            plans.extend(pleat(&panel, &plan, fold).map_err(anyhow::Error::msg)?);
-        }
-        insert_darts(&mut panel, &plans).map_err(anyhow::Error::msg)?;
-        if let Some(edge) = fold {
-            panel = unfold(&panel, edge).map_err(anyhow::Error::msg)?;
-        }
-        let shape = Arc::new(shape_of(&panel));
-        edit(eval, |design, at| {
-            insert(&mut design.panels, "panel", name, panel)?;
-            design.set_source(Kind::Panel, name, at);
-            Ok(ItemValue::new(Item::Panel {
-                name: name.to_owned(),
-                shape,
-            }))
-        })
+                shape: *shape,
+            })
+        });
+        let drawn = Drawn {
+            material,
+            points: points.collect::<anyhow::Result<_>>()?,
+            edges: edges.collect::<anyhow::Result<_>>()?,
+            marks: marks.entries,
+            darts: darts.entries,
+            pleats: pleats.entries,
+            fold: fold.into_option(),
+        };
+        drawn.into_panel(name, eval)
     }
 
     fn piece<'v>(
         name: &str,
         panel: Value<'v>,
+        #[starlark(default = NoneOr::None)] fabric: NoneOr<Value<'v>>,
         #[starlark(require = named, default = false)] mirrored: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let name = &named(eval, name);
         let item = ItemValue::of(panel);
-        let Some(Item::Panel { name: panel, shape }) = item.as_deref() else {
+        let Some(Item::Panel {
+            name: panel,
+            shape,
+            material,
+        }) = item.as_deref()
+        else {
             return Err(wrong(panel, "a panel()"));
         };
+        let own = fabric.into_option().map(material_name).transpose()?;
+        let material = own.or_else(|| material.clone()).with_context(|| {
+            format!("panel \"{panel}\" has no fabric, so the piece needs one: piece(\"{name}\", ..., canvas)")
+        })?;
         edit(eval, |design, at| {
             if design.trims.contains_key(name) {
                 bail!("there already is a strap or cord named \"{name}\"");
             }
             let piece = Piece {
                 panel: panel.clone(),
+                material,
                 mirrored,
                 finishes: BTreeMap::new(),
             };

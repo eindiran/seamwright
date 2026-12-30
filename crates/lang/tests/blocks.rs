@@ -236,7 +236,7 @@ steps([sew_on(eye, onto = face, at = {at}, edges = [eye.ne, eye.nw, eye.sw, eye.
     for (at, why) in [
         ("\"eey\"", "face has no mark \"eey\", did you mean \"eye\"?"),
         ("\"smile\"", "is a line"),
-        ("7 * cm", "a place (x, y), or the name of a mark"),
+        ("7 * cm", "or the name of a mark"),
     ] {
         let found = sewn(at).expect_err("a wrong place").message;
         assert!(found.contains(why), "{found}");
