@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use kurbo::Point;
 
 use crate::geometry::joined::{Groups, ends_of, joined_by, joints, piece_of, stretches};
-use crate::geometry::outline::{EdgeShape, distance_to, sewing_line, signed_area};
+use crate::geometry::outline::{EdgeShape, area_of, distance_to};
 use crate::geometry::path::Path;
 use crate::geometry::trim::{corners, spans};
 use crate::sewability::machine::{LIFT, THICKNESS};
@@ -191,8 +191,7 @@ impl<'a> Handling<'a, '_> {
     }
 
     pub(super) fn area(&self, piece: &str) -> f64 {
-        let panel = self.design.panel_of(piece);
-        panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
+        area_of(self.design, piece)
     }
 
     /// The area of the largest layer. Pieces of a top lie side by side, on one back, so the volume of all

@@ -7,10 +7,11 @@ use kurbo::Point;
 
 use crate::check::fit::misses_in_tube;
 use crate::geometry::joined::stretches;
+use crate::geometry::outline::area_of;
 use crate::geometry::path::{SAME_PLACE_MM, paths};
 use crate::work::Work;
-use crate::work::stack::fabric_layers;
-use crate::{Code, Design, Diagnostic, Face, Layer, Seam, SeamKind};
+use crate::work::stack::{fabric_layers, is_batting};
+use crate::{Code, Design, Diagnostic, Face, Layer, Operation, Seam, SeamKind, Target};
 
 /// Which sides of two layers lie against each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,49 @@ pub(crate) fn is_held_flat(work: &Work, piece: &str) -> bool {
             has(low) != has(high) && Meeting::of_faces(low.face, high.face) != Meeting::RightSides
         })
     })
+}
+
+/// Whether a piece and one other of its shape are all there is, sewn to each other all around, turned, and not to be stuffed.
+/// They lie on each other as a placemat does, and stitching goes through both.
+pub(crate) fn lies_double(work: &Work, piece: &str) -> bool {
+    const ALIKE: f64 = 0.03;
+    let design = work.design();
+    let Some((piece, _)) = design.pieces.get_key_value(piece) else {
+        return false;
+    };
+    let is_body =
+        |p: &&str| !design.is_strap(p) && !is_batting(design, p) && !work.patches.contains(p);
+    let body: Vec<&str> = work.joined_to(piece).into_iter().filter(is_body).collect();
+    let [one, other] = body[..] else {
+        return false;
+    };
+    let area = |piece: &str| area_of(design, piece);
+    let is_filled = design.steps.iter().any(|step| match &step.operation {
+        Operation::Stuff {
+            through: Target::Seam { seam },
+            ..
+        } => work.pieces_of(seam).contains(one),
+        Operation::Stuff {
+            through: Target::Edges { edges },
+            ..
+        } => edges.iter().any(|e| e.piece == one || e.piece == other),
+        _ => false,
+    });
+    let is_held = |piece: &str| {
+        let panel = design.panel_of(piece);
+        panel.is_some_and(|p| {
+            p.outline.iter().all(|edge| {
+                work.right_out.iter().any(|seam| {
+                    let mut runs = design.seams[*seam].layers.iter().flat_map(|l| &l.runs);
+                    runs.any(|run| run.piece == piece && run.edge == *edge)
+                })
+            })
+        })
+    };
+    !is_filled
+        && (area(one) - area(other)).abs() < ALIKE * area(one)
+        && is_held(one)
+        && is_held(other)
 }
 
 /// The two layers of a seam that joins two tubes with right sides together, by their places in it.

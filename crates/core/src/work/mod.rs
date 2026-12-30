@@ -61,6 +61,8 @@ pub(crate) struct Work<'a> {
     pub patches: BTreeSet<&'a str>,
     /// Pieces that lie on each other as one, by a stack or by fusing.
     pub layered: Vec<Vec<&'a str>>,
+    /// The same, with all that was sewn to each of them when they were laid on each other.
+    pub quilted: Vec<Vec<Vec<&'a str>>>,
     /// Two pieces with their right sides outside, since the seam between them was turned.
     pub turned: BTreeSet<[&'a str; 2]>,
     pub zipped: BTreeSet<&'a str>,
@@ -100,6 +102,7 @@ impl<'a> Work<'a> {
             late: BTreeSet::new(),
             patches: BTreeSet::new(),
             layered: Vec::new(),
+            quilted: Vec::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
             fastened: BTreeSet::new(),

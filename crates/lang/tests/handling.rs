@@ -1338,6 +1338,38 @@ steps([sew("around"), turn(through = "around"), close("around")])
     );
 }
 
+/// The wall of a low box is a ring beside a wide base, and no tube to be pulled through itself. Two straight edges with a zip
+/// between them do not curve.
+#[test]
+fn a_ring_and_a_zip_are_not_taken_for_something_else() {
+    let low = r#"
+load("@blocks/solids.star", "box")
+round = circle("round", canvas, 20 * cm)
+shell, lining = block("shell", box, canvas, round, 4 * cm), block("lining", box, canvas, round, 4 * cm, opening = 9 * cm)
+seam("rim", shell.rim, lining.rim, allowance = 1 * cm)
+steps(shell.steps + lining.steps + [sew("rim"), turn(through = lining.last), close(lining.last), insert(lining.base, into = shell.base)])
+"#;
+    let crossed = r#"
+closing = zipper("closing")
+half = rectangle("half", canvas, 20 * cm, 5 * cm)
+front, back, under_front, under_back = [piece(n, half) for n in ["front", "back", "under_front", "under_back"]]
+tab = piece("tab", rectangle("tab", canvas, 6 * cm, 10 * cm + closing.visible))
+seam("zip_front", front.top, closing.left, under_front.top)
+seam("zip_back", back.top, closing.right, under_back.top)
+seam("across", [front.right, back.left], tab.left, allowance = 1 * cm)
+raw([tab.top, tab.right, tab.bottom, front.left, front.bottom, back.right, back.bottom])
+raw(edges(under_front, but = "top") + edges(under_back, but = "top"))
+steps([sew("zip_front"), sew("zip_back"), sew("across")])
+"#;
+    for (source, step) in [(low, 6), (crossed, 3)] {
+        let (_, found) = rating(&design(&(START.to_owned() + source)), step);
+        let wrong = found
+            .iter()
+            .any(|d| d.message.contains("a tube") || d.message.contains("curve"));
+        assert!(!wrong, "{found:?}");
+    }
+}
+
 /// Batting goes around every corner with its own layer. It makes no corner of a place where a lining joins at the wrist.
 #[test]
 fn a_lining_at_the_wrist_makes_no_corner() {

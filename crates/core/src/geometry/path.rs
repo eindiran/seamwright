@@ -263,15 +263,19 @@ pub(crate) fn paths<'a>(design: &Design, seam: &'a Seam) -> Vec<Path<'a>> {
     if design.zippers.is_empty() {
         return all.into_iter().map(|p| p.finish(Vec::new())).collect();
     }
+    let between: Vec<_> = all.iter().map(|path| path.zips_between(design)).collect();
     let zips = |own: usize| {
         let mut before = 0.0;
-        let mut zips = all[own].zips_between(design);
+        let mut zips = between[own].clone();
         // Its width counts where another layer lies across it.
-        zips.retain(|(after, _, wide)| {
+        zips.retain(|(after, name, wide)| {
             let place = all[own].legs[after - 1].end + before;
             let is_end = *after == all[own].legs.len();
             let mut others = all.iter().enumerate().filter(|(i, _)| *i != own);
-            let is_counted = others.any(|(_, other)| other.goes_on_at(design, place, is_end));
+            // Between two edges, it can also lie in both of them, as in a shell and its lining.
+            let has_it = |i: usize| !is_end && between[i].iter().any(|(_, other, _)| other == name);
+            let is_counted =
+                others.any(|(i, other)| has_it(i) || other.goes_on_at(design, place, is_end));
             before += if is_counted { *wide } else { 0.0 };
             is_counted
         });

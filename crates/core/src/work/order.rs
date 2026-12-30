@@ -774,6 +774,8 @@ impl<'a> Work<'a> {
     fn stack(&mut self, pieces: &'a [String], has_note: bool) -> Vec<Diagnostic> {
         let found = stack::check(self, self.design, pieces, has_note);
         let names = || pieces.iter().map(String::as_str);
+        let whole = names().map(|piece| self.sewn_to(piece)).collect();
+        self.quilted.push(whole);
         self.layered.push(names().collect());
         self.tie(names());
         found
@@ -879,6 +881,11 @@ impl<'a> Work<'a> {
         let stuffed: Vec<&str> = self.stuffed.iter().copied().collect();
         let mut open = self.open_edges(&stuffed);
         open.retain(|e| !self.threaded.contains(&(e.piece.as_str(), e.edge.as_str())));
+        // A tape or a row of buttons closes the edges that it holds on each other.
+        let closures = self.design.closures.values();
+        let met = closures.filter_map(|closure| closure.meet.as_ref());
+        let met: Vec<&EdgeName> = met.flat_map(|meet| meet.edges.iter().flatten()).collect();
+        open.retain(|e| !met.contains(&e));
         if !open.is_empty() {
             let message = format!(
                 "the stuffing falls out of {}, which no seam closes",

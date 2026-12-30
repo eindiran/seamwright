@@ -17,7 +17,7 @@ use crate::sewability::clip::clips;
 use crate::sewability::fullness;
 use crate::sewability::points::points;
 use crate::work::Work;
-use crate::work::nest::{is_held_flat, two_tubes};
+use crate::work::nest::{is_held_flat, lies_double, two_tubes};
 use crate::work::stack::stack_layers;
 use crate::{
     Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made,
@@ -573,7 +573,8 @@ impl<'a> Words<'a> {
             .layered
             .iter()
             .any(|l| l.iter().any(|p| own.contains(p)))
-            || is_held_flat(work, piece);
+            || is_held_flat(work, piece)
+            || lies_double(work, piece);
         let steps = self.design.steps.iter();
         let mut onto = steps.filter_map(|step| match &step.operation {
             Operation::SewOn {
@@ -670,12 +671,12 @@ impl<'a> Words<'a> {
             }) => self.smock(piece, lines.len(), flat_mm, finished_mm),
             Operation::Stitch { piece, along } => self.stitch(work, piece, along),
             Operation::Stack { .. } => {
-                let layers = stack_layers(self.design, index).into_iter();
-                let named = layers.map(|l| {
-                    let with = match work.beside(l.piece).len() {
-                        0 | 1 => "",
-                        _ => " with all that is sewn to it",
-                    };
+                let layers = stack_layers(self.design, index);
+                let own: Vec<&str> = layers.iter().map(|l| l.piece).collect();
+                let named = layers.iter().map(|l| {
+                    let beside = work.beside(l.piece).into_iter();
+                    let mut others = beside.filter(|p| !own.contains(p));
+                    let with = others.next().map_or("", |_| " with all that is sewn to it");
                     format!("{}{with}{}", l.piece, l.side.map_or("", side))
                 });
                 let laid = named.collect::<Vec<_>>().join(", ");

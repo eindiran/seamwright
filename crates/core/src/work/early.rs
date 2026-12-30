@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use kurbo::Point;
 
 use crate::geometry::joined::stretches;
-use crate::geometry::outline::{EdgeShape, distance_to, outward, sewing_line, signed_area};
+use crate::geometry::outline::{EdgeShape, area_of, distance_to, outward};
 use crate::geometry::path::{edge_names, paths};
 use crate::geometry::trim::{holding as holding_zip, room_ahead};
 use crate::work::Work;
@@ -336,10 +336,7 @@ fn layer_behind<'a>(design: &Design, seam: &'a Seam, piece: &str, at: Point) -> 
     const NARROW: f64 = 0.6;
     let [up, down] = facing(design, seam)?;
     let paths = paths(design, seam);
-    let area = |piece: &str| {
-        let panel = design.panel_of(piece);
-        panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
-    };
+    let area = |piece: &str| area_of(design, piece);
     [[up, down], [down, up]]
         .into_iter()
         .find_map(|[own, other]| {

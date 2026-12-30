@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use kurbo::{Point, Rect, Vec2};
 
 use crate::geometry::flat::lay_flat;
-use crate::geometry::outline::{reach_outside, sewing_line, signed_area};
+use crate::geometry::outline::{area_of, reach_outside, sewing_line};
 use crate::work::Work;
 use crate::{
     Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam, SeamKind,
@@ -151,10 +151,7 @@ pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnos
         return None;
     }
     // A pocket does not cover all of what it lies on, which is seen beside it.
-    let area = |piece: &str| {
-        let panel = design.panel_of(piece);
-        panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
-    };
+    let area = |piece: &str| area_of(design, piece);
     if area(&seen) < COVERS * area(&hidden) {
         return None;
     }
@@ -199,16 +196,24 @@ pub fn stack_layers(design: &Design, step: usize) -> Vec<StackLayer<'_>> {
     match design.steps.get(step).map(|s| &s.operation) {
         Some(Operation::Stack { pieces }) => {
             let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
-            layers(design, &pieces, &sewn.collect())
+            let mut before = design.steps[..step].iter();
+            let is_turned = before.any(|s| matches!(s.operation, Operation::Turn { .. }));
+            layers(design, &pieces, &sewn.collect(), is_turned)
         }
         _ => Vec::new(),
     }
 }
 
-fn layers<'a>(design: &Design, pieces: &[&'a str], sewn: &BTreeSet<&str>) -> Vec<StackLayer<'a>> {
+/// `is_turned` tells that the work was turned after its seams.
+fn layers<'a>(
+    design: &Design,
+    pieces: &[&'a str],
+    sewn: &BTreeSet<&str>,
+    is_turned: bool,
+) -> Vec<StackLayer<'a>> {
     let is_loose = loose(design, pieces);
     let held: Vec<usize> = (0..pieces.len()).filter(|i| !is_loose[*i]).collect();
-    let sides = sides(design, pieces, &held, sewn);
+    let sides = sides(design, pieces, &held, sewn, is_turned);
     let nearest = |i: usize| {
         let below = held.iter().rev().find(|h| **h < i);
         below.or_else(|| held.first()).copied()
@@ -295,7 +300,13 @@ pub(super) fn is_filling(design: &Design, piece: &str) -> bool {
 }
 
 /// The sides of the pieces that are not loose, in the order of `held`.
-fn sides(design: &Design, pieces: &[&str], held: &[usize], sewn: &BTreeSet<&str>) -> Vec<Face> {
+fn sides(
+    design: &Design,
+    pieces: &[&str],
+    held: &[usize],
+    sewn: &BTreeSet<&str>,
+    is_turned: bool,
+) -> Vec<Face> {
     let other = |face: Face| match face {
         Face::Up => Face::Down,
         Face::Down => Face::Up,
@@ -323,6 +334,22 @@ fn sides(design: &Design, pieces: &[&str], held: &[usize], sewn: &BTreeSet<&str>
             None => Face::Up,
         };
         return at.iter().map(side).collect();
+    }
+    // Two layers that were sewn right sides together and turned have their right sides outside.
+    if let [below, above] = held[..] {
+        let is_facing = |seam: &&Seam| {
+            let layers = fabric_layers(design, seam);
+            layers.windows(2).any(|pair| {
+                let has = |k: usize, piece: &str| pair[k].1.runs.iter().any(|r| r.piece == piece);
+                let (one, other) = (pieces[below], pieces[above]);
+                [pair[0].1.face, pair[1].1.face] == [Face::Up, Face::Down]
+                    && ((has(0, one) && has(1, other)) || (has(0, other) && has(1, one)))
+            })
+        };
+        let mut seams = sewn.iter().filter_map(|name| design.seams.get(*name));
+        if is_turned && seams.any(|seam| is_facing(&seam)) {
+            return vec![Face::Down, Face::Up];
+        }
     }
     // The wrong side goes toward the batting.
     let is_loose = |i: usize| i < pieces.len() && !held.contains(&i);
@@ -359,7 +386,8 @@ pub(crate) fn check(
     has_note: bool,
 ) -> Vec<Diagnostic> {
     let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
-    let layers = layers(design, &pieces, &work.sewn);
+    let is_turned = !work.right_out.is_empty();
+    let layers = layers(design, &pieces, &work.sewn, is_turned);
     let mut found = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         let Some((host, _)) = layer.on else { continue };

@@ -150,24 +150,25 @@ steps({steps})
     assert_eq!(found(noted), []);
 }
 
-/// Quilting a closed cushion is not possible, and a tube is hard to reach into.
+/// Two layers that are turned are stitched through from outside, as a placemat is, and not once they are stuffed. A tube is
+/// hard to reach into.
 #[test]
 fn stitching_needs_flat_work() {
-    let made = design(
-        r#"
+    let closed = |filled: &str| {
+        let made = design(&format!(
+            r#"
 square = rectangle("square", canvas, 40 * cm, 40 * cm)
 a, b = piece("a", square), piece("b", square)
 around = seam("around", a, b, allowance = 1 * cm, opening = (a.bottom.middle, 15 * cm))
-steps([sew(around), turn(through = around), close(around), stitch(a, parallel(8 * cm))])
-"#,
-    );
-    let found = findings(&made);
-    assert!(
-        found
-            .iter()
-            .any(|d| d.code == Code::CannotSew && d.message.contains("closed form")),
-        "{found:?}"
-    );
+steps([sew(around), turn(through = around), {filled}close(around), stitch(a, parallel(8 * cm))])
+"#
+        ));
+        findings(&made)
+    };
+    assert_eq!(closed(""), []);
+    let found = closed("stuff(around, \"wool\"), ");
+    let is_told = |d: &Diagnostic| d.code == Code::CannotSew && d.message.contains("is stuffed");
+    assert!(found.iter().any(is_told), "{found:?}");
 }
 
 const POUCH: &str = r#"

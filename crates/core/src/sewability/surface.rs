@@ -3,13 +3,31 @@
 //!
 //! The ways go straight across each piece, and from piece to piece at places along the seams.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use kurbo::{Point, Vec2};
+use kurbo::{Affine, Point, Vec2};
 
 use crate::geometry::outline::{EdgeShape, distance_to, outward};
 use crate::geometry::path::{Leg, Path, paths};
 use crate::{Design, EdgeName, Seam};
+
+/// The quilted top that a piece belongs to. It is one piece of fabric with what it is quilted to.
+#[derive(Default)]
+pub(crate) struct Quilted<'a> {
+    /// The piece that the top goes by, as it is drawn.
+    pub name: &'a str,
+    /// The pieces of the top, each with its motion to where it lies beside that one.
+    pub top: BTreeMap<&'a str, Affine>,
+    /// The layers below it.
+    pub below: BTreeSet<&'a str>,
+}
+
+impl<'a> Quilted<'a> {
+    fn whole(&self, piece: &'a str) -> (&'a str, Affine) {
+        let motion = self.top.get(piece);
+        motion.map_or((piece, Affine::IDENTITY), |motion| (self.name, *motion))
+    }
+}
 
 struct Node<'a> {
     piece: &'a str,
@@ -49,6 +67,7 @@ impl<'a> Surface<'a> {
         sewn: impl Iterator<Item = &'a str>,
         is_open: impl Fn(&str) -> bool,
         near: (&str, &[Point]),
+        quilted: &Quilted<'a>,
     ) -> Self {
         const STEP_MM: f64 = 25.0;
         let mut nodes: Vec<Node> = Vec::new();
@@ -75,12 +94,22 @@ impl<'a> Surface<'a> {
                     continue;
                 }
                 place += 1;
-                for leg in paths.iter().filter_map(|p| p.leg_at(at)) {
+                let legs = paths.iter().filter_map(|p| p.leg_at(at));
+                let is_in = |leg: &&Leg| !quilted.below.contains(leg.run.piece.as_str());
+                let legs: Vec<&Leg> = legs.filter(is_in).collect();
+                // A seam within a quilted top is no edge of it.
+                let is_inside = |leg: &&Leg| quilted.top.contains_key(leg.run.piece.as_str());
+                if legs.iter().all(is_inside) {
+                    continue;
+                }
+                for leg in legs {
                     let (point, along) = leg.shape.at(leg.on_edge(at));
+                    let (piece, motion) = quilted.whole(&leg.run.piece);
+                    let out = motion * (point + outward(along)) - motion * point;
                     nodes.push(Node {
-                        piece: &leg.run.piece,
-                        at: point,
-                        out: outward(along),
+                        piece,
+                        at: motion * point,
+                        out,
                         seam: name,
                         place,
                     });
@@ -311,6 +340,18 @@ impl<'a> Opening<'a> {
             around_mm: 2.0 * gap,
             is_gap: true,
         })
+    }
+
+    /// With the places of a quilted top where that is drawn.
+    pub fn on(mut self, quilted: &Quilted<'a>) -> Self {
+        for (piece, line) in &mut self.lines {
+            let (whole, motion) = quilted.whole(piece);
+            *piece = whole;
+            for place in line {
+                *place = motion * *place;
+            }
+        }
+        self
     }
 
     /// Straight across a piece that lies at the opening.
