@@ -10,6 +10,7 @@ mod gap;
 mod hem;
 mod machine;
 mod passage;
+pub(crate) mod points;
 mod room;
 pub(crate) mod spread;
 mod surface;

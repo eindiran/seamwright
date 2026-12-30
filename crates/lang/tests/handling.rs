@@ -1295,6 +1295,75 @@ steps([sew("wall")])
     assert!(!told.contains("allowance of strip"), "{told}");
 }
 
+/// What is told where the work is turned.
+fn turned(source: &str) -> Vec<String> {
+    let done = instructions(&design(&(START.to_owned() + source)));
+    let turns = done.into_iter().map(|step| step.text);
+    turns
+        .filter(|text| text.contains("right side out through"))
+        .collect()
+}
+
+/// Corners that point outward are cut off before the work is turned: those of the shell and of the lining, and not
+/// where a side seam ends at the rim.
+#[test]
+fn outer_corners_are_cut_off_before_turning() {
+    let bag = r#"
+front, back, lining_front, lining_back = [
+    piece(n, rectangle(n, canvas, 24 * cm, 16 * cm)) for n in ["front", "back", "lining_front", "lining_back"]
+]
+seam("shell", front, back, but = "top", allowance = 1 * cm)
+seam("inner", lining_front, lining_back, but = "top", allowance = 1 * cm, opening = (lining_front.bottom.middle, 10 * cm))
+seam("rim", rim_of(front.top), rim_of(lining_front.top), allowance = 1 * cm)
+steps([sew("shell"), sew("inner"), sew("rim"), turn(through = "inner"), close("inner")])
+"#;
+    assert_eq!(
+        turned(bag),
+        [
+            "Cut the allowances off at a slant at the 4 outer corners, 3 mm from the stitching. Turn the work right side out through B (inner)."
+        ]
+    );
+    let inches = bag.replace("* cm", "* inch");
+    assert!(turned(&inches)[0].contains(", 1/8 in from the stitching"));
+
+    // A round pad has no corner.
+    let round = r#"
+a, b = [piece(n, circle(n, canvas, 30 * cm)) for n in ["a", "b"]]
+seam("around", a, b, allowance = 1 * cm, opening = (0 * pct, 25 * pct))
+steps([sew("around"), turn(through = "around"), close("around")])
+"#;
+    assert_eq!(
+        turned(round),
+        ["Turn the work right side out through A (around)."]
+    );
+}
+
+/// Batting goes around every corner with its own layer. It makes no corner of a place where a lining joins at the wrist.
+#[test]
+fn a_lining_at_the_wrist_makes_no_corner() {
+    let mitt = r#"
+wool = material("wool", construction = "nonwoven", usable_width = 140 * cm, thickness = 3 * mm)
+def layer_of(name, fabric):
+    return piece(name, rectangle(name, fabric, 17 * cm, 30 * cm))
+palm, back, in_palm, in_back = [layer_of(n, canvas) for n in ["palm", "back", "in_palm", "in_back"]]
+pad_palm, pad_back = layer_of("pad_palm", wool), layer_of("pad_back", wool)
+up = lambda edge: layer(edge, face = "up")
+seam("wrist_palm", up(pad_palm.bottom), up(palm.bottom), in_palm.bottom, allowance = 1 * cm)
+seam("wrist_back", up(pad_back.bottom), up(back.bottom), in_back.bottom, allowance = 1 * cm)
+seam("around", up(pad_palm), up(palm), back, pad_back, but = "bottom", allowance = 1 * cm)
+seam("lining", in_palm, in_back, but = "bottom", allowance = 1 * cm, opening = (in_palm.top.middle, 10 * cm))
+steps([
+    stack([pad_palm, palm]), stack([pad_back, back]), sew("wrist_palm"), sew("wrist_back"),
+    sew("around"), sew("lining"), turn(through = "lining"), close("lining"), insert(in_palm, into = palm),
+])
+"#;
+    assert!(
+        turned(mitt)[0].contains("at the 4 outer corners"),
+        "{:?}",
+        turned(mitt)
+    );
+}
+
 /// A layer of `more` times the length on a band of rib, which stretches by 80 percent across its grain.
 fn on_a_band(more: &str) -> String {
     let source = format!(

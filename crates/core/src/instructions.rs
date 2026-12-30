@@ -15,6 +15,7 @@ use crate::geometry::trim::{caught_allowance, holding, strap_on_line, zip_length
 use crate::pattern::{Cut, Pattern, few, patches, patterns, seam_letters};
 use crate::sewability::clip::clips;
 use crate::sewability::fullness;
+use crate::sewability::points::points;
 use crate::work::Work;
 use crate::work::nest::{is_held_flat, two_tubes};
 use crate::work::stack::stack_layers;
@@ -545,6 +546,23 @@ impl<'a> Words<'a> {
         )
     }
 
+    /// Before the work is turned, what would lie in a lump in its corners is cut off.
+    fn turn(&self, work: &Work, through: &Target) -> String {
+        let place = self.target(through);
+        let left = match self.design.units {
+            Units::Millimeters => "3 mm",
+            Units::Inches => "1/8 in",
+        };
+        let corners = match points(self.design, &work.turned_through(through)) {
+            0 => return format!("turn the work right side out through {place}"),
+            1 => "the outer corner".to_owned(),
+            count => format!("the {count} outer corners"),
+        };
+        format!(
+            "cut the allowances off at a slant at {corners}, {left} from the stitching. Turn the work right side out through {place}"
+        )
+    }
+
     /// Lines of stitching, through what lies there by now.
     fn stitch(&self, work: &Work, piece: &str, along: &[Stitching]) -> String {
         let own = work.joined_to(piece);
@@ -629,12 +647,7 @@ impl<'a> Words<'a> {
                 zip.unwrap_or_default() + &self.sew(work, seam)
             }
             Operation::Close { seam } => format!("sew the opening of {} shut", self.seam(seam)),
-            Operation::Turn { through } => {
-                format!(
-                    "turn the work right side out through {}",
-                    self.target(through)
-                )
-            }
+            Operation::Turn { through } => self.turn(work, through),
             Operation::Finish { edges } => self.finish(edges),
             Operation::Press { target } => format!("press {}", self.target(target)),
             Operation::Topstitch { target } => format!("topstitch {}", self.target(target)),

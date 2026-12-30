@@ -1,6 +1,7 @@
 # A five-pointed star in long fur, 40 cm across.
 # expect: ok
 # expect: says "Clip the allowance at the inner corners."
+# expect: says "Cut the allowances off at a slant at the 5 outer corners, 3 mm from the stitching. Turn the work right side out"
 design("fur star")
 fur = material("long fur", construction = "knit", usable_width = 150 * cm, thickness = 12 * mm, stretch = (5 * pct, 15 * pct), one_way = True, color = "#efe6d2", assumed = "faux fur with a 20 mm pile")
 sa = 1 * cm

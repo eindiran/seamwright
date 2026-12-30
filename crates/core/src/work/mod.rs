@@ -120,6 +120,16 @@ impl<'a> Work<'a> {
         }
     }
 
+    /// The seams whose right sides come out when the work is turned, unless they were out before.
+    pub fn turned_through(&self, through: &'a Target) -> Vec<&'a str> {
+        let Ok(way) = self.way_in(through, "turned") else {
+            return Vec::new();
+        };
+        let (_, seams) = self.whole_form(way.piece);
+        let inside = seams.intersection(&self.inside_out).copied();
+        inside.filter(|s| !self.turned_back.contains(s)).collect()
+    }
+
     /// The piece that a strap of fabric is made of.
     pub(super) fn strip_of(&self, trim: &'a str) -> Option<&'a str> {
         self.design.is_strap(trim).then_some(trim)
