@@ -356,6 +356,14 @@ impl ItemValue {
         value.downcast_ref::<Self>().map(|v| Arc::clone(&v.0))
     }
 
+    /// As [`Self::edge`], and tells which edges there are instead.
+    pub fn known_edge(&self, name: &str) -> anyhow::Result<Self> {
+        self.edge(name).ok_or_else(|| {
+            let edges = self.edge_names().join(", ");
+            anyhow!("{self} has no edge \"{name}\". It has {edges}")
+        })
+    }
+
     pub fn edge(&self, edge: &str) -> Option<Self> {
         let (panel, piece, shape) = match &*self.0 {
             Item::Panel { name, shape, .. } => (name, None, shape),
@@ -448,10 +456,7 @@ fn no_point(item: &ItemValue, shape: &Shape, name: &str) -> anyhow::Error {
 fn methods(builder: &mut MethodsBuilder) {
     /// An edge by name, for a name that is held in a variable.
     fn edge(this: &ItemValue, name: &str) -> anyhow::Result<ItemValue> {
-        this.edge(name).ok_or_else(|| {
-            let edges = this.edge_names().join(", ");
-            anyhow!("{this} has no edge \"{name}\". It has {edges}")
-        })
+        this.known_edge(name)
     }
 
     /// The angle inside the panel at one of its points. It is 180 where two edges run on smoothly.

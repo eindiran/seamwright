@@ -60,6 +60,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         names: Pair<'v>,
         start: Value<'v>,
         end: Value<'v>,
+        #[starlark(require = named, default = "cut")] cut: &str,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Vec<ItemValue>> {
         let name = |value: Value<'v>| {
@@ -82,7 +83,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             let design = draft(eval).design.borrow();
             let panel = design.panels.get(&a.0).context("there is no such panel")?;
             let places = [(a.1.as_str(), a.2), (b.1.as_str(), b.2)];
-            split(panel, places).map_err(|why| anyhow::anyhow!("panel \"{}\": {why}", a.0))?
+            split(panel, places, cut).map_err(|why| anyhow::anyhow!("panel \"{}\": {why}", a.0))?
         };
         let material = draft(eval).fabrics.borrow().get(&a.0).cloned();
         let parts = names.iter().zip(parts);
@@ -104,14 +105,29 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             return Err(wrong(panel, "a panel()"));
         };
         let by_mm = length(by, "the distance")?;
-        let fixed = but.map(|value| edges_of(value)).transpose()?;
-        let fixed = match fixed {
-            Some((owner, _)) if owner != *from => {
-                bail!("but has an edge of panel \"{owner}\", and not of \"{from}\"")
+        let fixed = but.into_iter().flat_map(one_or_many);
+        let fixed = fixed.map(|value| {
+            // An edge by its name, as everywhere else.
+            let edge = value.unpack_str().map(|name| {
+                let panel = ItemValue::of(panel).map(ItemValue);
+                panel.context("offset() needs a panel")?.known_edge(name)
+            });
+            let (owner, edges) = match edge {
+                Some(edge) => {
+                    let edge = edge?.as_edge().context("an edge without a panel")?;
+                    let names = edge.parts.into_iter().map(|part| part.edge);
+                    (edge.panel, names.collect())
+                }
+                None => edges_of(value)?,
+            };
+            if owner != *from {
+                bail!("but has an edge of panel \"{owner}\", and not of \"{from}\"");
             }
-            Some((_, edges)) => edges,
-            None => Vec::new(),
-        };
+            Ok(edges)
+        });
+        let fixed = fixed
+            .collect::<anyhow::Result<Vec<Vec<String>>>>()?
+            .concat();
         made_from(name, from, eval, |panel| offset(panel, by_mm, &fixed))
     }
 

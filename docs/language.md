@@ -178,14 +178,15 @@ round or cut.
 `offset(name, panel, by, *, but = None)`
 
 The same shape with its outline moved outward, or inward with a negative length, such as a lining that is a little smaller.
-The names stay. `but` has edges that stay where they are. Darts are drawn after it, on a panel without any.
+The names stay. `but` has edges that stay where they are, by their names. Darts are drawn after it, on a panel without any.
 
 ### split
 
-`split((name, name), start, end)`
+`split((name, name), start, end, *, cut = "cut")`
 
 Cuts a panel in two along the line between two places on its edges, for a yoke or a panel in two colors. The first name is for
-the part above the line, or at the left of an upright one. Both parts get the new edge `cut`:
+the part above the line, or at the left of an upright one. Both parts get the new edge `cut`. A part that is cut again
+needs another name for the next one, such as `cut = "waist"`:
 
 ```py
 load("@blocks/shapes.star", "rectangle")
@@ -208,7 +209,8 @@ of the parts of their neighbors, and the new one is `inner`.
 
 A shape that is wider by a length along one edge, and as wide as before along the one across from it: a flared skirt, or a
 sleeve with a gathered cap. A pair of lengths is for both edges. The edges beside them keep their lengths, and the middle its
-grain. The two are single edges, or lists in the order of the outline.
+grain. The two are single edges, or lists in the order of the outline. It opens to three quarters of a circle at
+most: make a full one of several panels.
 
 ### line
 

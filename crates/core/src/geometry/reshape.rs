@@ -333,30 +333,31 @@ pub fn offset(panel: &Panel, by_mm: f64, fixed: &[String]) -> Result<Panel, Stri
     Ok(new)
 }
 
-/// The name of the new edge of both parts of a panel that is cut in two.
-const CUT: &str = "cut";
-
 /// A place on an outline: the edge by its number, and the parameter of its curve. A corner is the start of an edge.
 #[derive(Clone, Copy)]
 struct Spot {
     edge: usize,
     t: f64,
-    /// The name of the point there, when it is no corner.
-    name: &'static str,
+    /// Whether it is the second one, which tells the names of two points that are no corners.
+    is_end: bool,
 }
 
 /// Cuts a panel along a straight line between two places, each an edge and a fraction of its length. The new edge of both
-/// parts is named `cut`. The first part is the one above the line, or at the left of an upright one.
+/// parts gets the name `cut`. The first part is the one above the line, or at the left of an upright one.
 ///
 /// # Errors
 ///
 /// Says why the panel cannot be cut there.
-pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], String> {
+pub fn split(panel: &Panel, places: [(&str, f64); 2], cut: &str) -> Result<[Panel; 2], String> {
+    /// A line that leans by less than this, across and along, is upright.
+    const UPRIGHT: f64 = 0.01;
     let edges = drawn(panel)?;
-    if edges.iter().any(|e| e.name == CUT) {
-        return Err("it already has an edge named \"cut\"".to_owned());
+    if edges.iter().any(|e| e.name == cut) {
+        return Err(format!(
+            "it already has an edge named \"{cut}\". Give the new one another name: cut = \"{cut}_2\""
+        ));
     }
-    let spot = |(edge, at): (&str, f64), name| {
+    let spot = |(edge, at): (&str, f64), is_end| {
         let i = edges.iter().position(|e| e.name == edge);
         let i = i.ok_or_else(|| format!("it has no edge \"{edge}\""))?;
         let length = edges[i].curve.arclen(ACCURACY);
@@ -365,10 +366,11 @@ pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], Stri
             mm if mm < SAME_MM => (i, 0.0),
             _ => (i, edges[i].at(at)),
         };
-        Ok::<_, String>(Spot { edge, t, name })
+        Ok::<_, String>(Spot { edge, t, is_end })
     };
-    let (a, b) = (spot(places[0], "cut_start")?, spot(places[1], "cut_end")?);
-    let mut parts = [between(panel, &edges, a, b)?, between(panel, &edges, b, a)?];
+    let (a, b) = (spot(places[0], false)?, spot(places[1], true)?);
+    let part = |from, to| between(panel, &edges, [from, to], cut);
+    let mut parts = [part(a, b)?, part(b, a)?];
     for (name, mark) in &panel.marks {
         let is_in = |part: &&mut Panel| mark.iter().all(|p| holds(&sewing_line(part), *p));
         let part = parts.iter_mut().find(is_in);
@@ -389,7 +391,7 @@ pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], Stri
     }
     // The first part lies at the left of the way back from the second place to the first one.
     let back = from - to;
-    let is_upright = back.y.abs() > back.x.abs();
+    let is_upright = back.x.abs() < UPRIGHT * back.hypot();
     let is_first = if is_upright {
         back.y > 0.0
     } else {
@@ -402,7 +404,12 @@ pub fn split(panel: &Panel, places: [(&str, f64); 2]) -> Result<[Panel; 2], Stri
 }
 
 /// The part of a panel along its outline from one place to another one, closed by a straight line.
-fn between(panel: &Panel, edges: &[Drawn], from: Spot, to: Spot) -> Result<Panel, String> {
+fn between(
+    panel: &Panel,
+    edges: &[Drawn],
+    [from, to]: [Spot; 2],
+    cut: &str,
+) -> Result<Panel, String> {
     let count = edges.len();
     let steps = (to.edge + count - from.edge) % count;
     if steps == 0 || (steps == 1 && from.t == 0.0 && to.t == 0.0) {
@@ -414,7 +421,8 @@ fn between(panel: &Panel, edges: &[Drawn], from: Spot, to: Spot) -> Result<Panel
     let names = starts(panel);
     let point = |spot: Spot| match spot.t {
         0.0 => names[spot.edge].clone(),
-        _ => spot.name.to_owned(),
+        _ if spot.is_end => format!("{cut}_end"),
+        _ => format!("{cut}_start"),
     };
     let (mut out, mut points) = (Vec::new(), Vec::new());
     for k in 0..=steps {
@@ -431,7 +439,7 @@ fn between(panel: &Panel, edges: &[Drawn], from: Spot, to: Spot) -> Result<Panel
         }
     }
     let [start, end] = [from, to].map(|spot| edges[spot.edge].curve.eval(spot.t));
-    out.push(Drawn::line(CUT, end, start));
+    out.push(Drawn::line(cut, end, start));
     points.push(point(to));
     let mut part = panel_of(&out, &points);
     part.chains = chains(panel, &out);
@@ -684,16 +692,18 @@ impl Cuts {
             }
             edges[run[0]].curve.p0
         };
+        // Beyond a cut is where the first run goes on to. All of them open the same way, square to the one in the middle.
+        let across = at(other, 0.5) - at(wide, 0.5);
+        let way = Vec2::new(across.y, -across.x) / across.hypot();
         let (mut motions, mut turns) = (vec![Affine::IDENTITY], vec![0.0]);
         for k in 0..count {
             let share = (f64::from(k) + 0.5) / f64::from(count);
             let (a, b) = (at(wide, share), at(other, 1.0 - share));
-            let across = b - a;
-            // Beyond a cut is where the first run goes on to.
-            let way = Vec2::new(across.y, -across.x) / across.hypot();
             let [open_a, open_b] = open_mm.map(|by| by / f64::from(count));
-            let turn = (open_a - open_b) / across.hypot();
-            let one = Affine::rotate_about(turn, b).then_translate(way * open_b);
+            let turn = (open_a - open_b) / a.distance(b);
+            // Half of the turn comes before what it opens at both ends, and half of it after that.
+            let along = Affine::rotate(turn / 2.0) * (way * open_b).to_point();
+            let one = Affine::rotate_about(turn, b).then_translate(along.to_vec2());
             motions.push(motions[motions.len() - 1] * one);
             turns.push(turns[turns.len() - 1] + turn);
         }
