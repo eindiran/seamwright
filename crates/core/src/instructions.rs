@@ -16,7 +16,7 @@ use crate::pattern::{Cut, Pattern, few, patches, patterns, seam_letters};
 use crate::sewability::clip::clips;
 use crate::sewability::fullness;
 use crate::work::Work;
-use crate::work::nest::two_tubes;
+use crate::work::nest::{is_held_flat, two_tubes};
 use crate::work::stack::stack_layers;
 use crate::{
     Attached, BoughtKind, Construction, Dart, Design, EdgeName, EdgeRun, Face, Finish, Layer, Made,
@@ -551,7 +551,8 @@ impl<'a> Words<'a> {
         let is_layered = work
             .layered
             .iter()
-            .any(|l| l.iter().any(|p| own.contains(p)));
+            .any(|l| l.iter().any(|p| own.contains(p)))
+            || is_held_flat(work, piece);
         let steps = self.design.steps.iter();
         let mut onto = steps.filter_map(|step| match &step.operation {
             Operation::SewOn {

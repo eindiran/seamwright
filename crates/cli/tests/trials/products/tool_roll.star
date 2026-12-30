@@ -3,6 +3,7 @@
 # expect: ok
 # expect: says "tool roll: 0 errors, 0 warnings, 2 of 2 requirements met"
 # expect: says "lapped over each other by 3/4 in, 3/8 in allowance"
+# expect: says "Stitch through all layers at large along the lines "large divider 1" and "large divider 2", and back and forth at the ends."
 
 load("@blocks/shapes.star", "rectangle")
 
@@ -27,6 +28,7 @@ def strip(name, widths):
 
 # Seen from the inside, the right half of the outer side lies at the left.
 small, large = strip("small", tools[0]), strip("large", tools[1])
+strips = [(small, tools[0]), (large, tools[1])]
 
 middle = seam("middle", left.right, right.left, allowance = lap / 2, kind = "lapped")
 low = pocket_height / (height + flap)
@@ -43,7 +45,8 @@ steps([
     sew(edge_small),
     sew(edge_large),
     manual("Stitch the two inner ends of the pockets down, 1/8 inch from their edges"),
-    manual("Stitch along the dividers on the pockets, and set a rivet at the top of each"),
+    [stitch(strip, ["%s divider %d" % (strip.name, i + 1) for i in range(len(widths) - 1)]) for strip, widths in strips],
+    [attach("rivet", to = strip, at = (sum(widths[:i + 1]), pocket_height - 0.25 * inch)) for strip, widths in strips for i in range(len(widths) - 1)],
     attach(tie.start, to = right, at = "tie"),
 ])
 

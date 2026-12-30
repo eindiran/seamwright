@@ -38,6 +38,22 @@ impl Meeting {
     }
 }
 
+/// Whether a seam holds a piece flat against another one, such as a pocket at its edges. Right sides that are together
+/// come apart when the seam is opened.
+pub(crate) fn is_held_flat(work: &Work, piece: &str) -> bool {
+    let design = work.design();
+    let seams = work.sewn.iter().map(|name| &design.seams[*name]);
+    let mut seams = seams.filter(|s| matches!(s.kind, SeamKind::Plain | SeamKind::Bound));
+    let has = |layer: &Layer| layer.runs.iter().any(|run| run.piece == piece);
+    seams.any(|seam| {
+        let layers = fabric_layers(design, seam);
+        layers.windows(2).any(|pair| {
+            let [low, high] = [pair[0].1, pair[1].1];
+            has(low) != has(high) && Meeting::of_faces(low.face, high.face) != Meeting::RightSides
+        })
+    })
+}
+
 /// The two layers of a seam that joins two tubes with right sides together, by their places in it.
 pub(crate) fn two_tubes(work: &Work, seam: &Seam) -> Option<[usize; 2]> {
     let layers = fabric_layers(work.design(), seam);
