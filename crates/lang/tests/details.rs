@@ -4,8 +4,8 @@ mod common;
 
 use common::evaluate;
 use seamwright_core::{
-    Code, Design, Diagnostic, Severity, check, cut_list, instructions, layouts, patterns, plan,
-    worked_lines,
+    Code, Design, Diagnostic, Point, Severity, check, cut_list, instructions, layouts, patterns,
+    plan, worked_lines,
 };
 
 const START: &str = r#"load("@blocks/shapes.star", "rectangle")
@@ -509,4 +509,41 @@ steps([{steps}])
     let planned = plan(&forgotten).unwrap();
     assert_eq!(planned.steps[0].written(&forgotten), "smock(skirt, ...)");
     assert_eq!(planned.findings, []);
+}
+
+/// A pocket lies on the front as wide as it is with its pleats folded, also when it is turned over.
+#[test]
+fn a_pleated_pocket_is_placed_folded() {
+    for (at, mirrored, low) in [
+        ("(10 * cm, 5 * cm)", "False", 100.0),
+        ("(10 * cm, 5 * cm)", "True", 100.0),
+        ("from_edge(front.bottom, 5 * cm)", "False", 100.0),
+    ] {
+        let made = design(&format!(
+            r#"
+front = piece("front", rectangle("front", canvas, 30 * cm, 30 * cm))
+folds = {{
+    "one": pleat("bottom", at = 2 * cm, depth = 2 * cm, toward = "left", to = "top"),
+    "two": pleat("bottom", at = 16 * cm, depth = 2 * cm, toward = "right", to = "top"),
+}}
+shape = outline("pocket", [go("bottom", right = 18 * cm), go("right", up = 15 * cm), go("top", x = 0 * cm), go("left")], fabric = canvas, pleats = folds)
+pocket = piece("pocket", shape, mirrored = {mirrored})
+others = edges(pocket, but = "top")
+hem(pocket.top, depth = 2 * cm)
+hem(others, depth = 1 * cm, folds = 1)
+hem(edges(front), depth = 1 * cm)
+steps([work(pocket.top), sew(pocket.pleats), work(others), sew_on(pocket, onto = front, at = {at}, edges = others), work(edges(front))])
+"#
+        ));
+        assert_eq!(findings(&made), []);
+        let all = patterns(&made);
+        let mut marks = all.iter().flat_map(|pattern| &pattern.marks);
+        let (_, line) = marks.find(|(name, _)| name == "pocket").expect("its place");
+        let ends = |of: fn(&Point) -> f64| {
+            let all = line.iter().map(of);
+            all.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+        };
+        assert_eq!(ends(|p| p.x), (low, low + 100.0), "{at}: {line:?}");
+        assert_eq!(ends(|p| p.y), (50.0, 200.0), "{at}: {line:?}");
+    }
 }

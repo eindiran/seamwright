@@ -8,7 +8,7 @@ use crate::check::structure::structure;
 use crate::geometry::cutline::{Cover, cut_line, edge_covers};
 use crate::geometry::fastened;
 use crate::geometry::measured::{cut_corners, cut_out, notched};
-use crate::geometry::mouth::{Mouth, other_end, pleats};
+use crate::geometry::mouth::{Mouth, folded, line_past_folds, other_end, pleats};
 use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, sewing_line,
 };
@@ -400,8 +400,15 @@ pub(crate) fn laid_on(
 ) -> impl Fn(Point) -> Point {
     let is_mirrored = |name: &str| design.pieces.get(name).is_some_and(|p| p.mirrored);
     let is_turned = is_mirrored(piece) != is_mirrored(onto);
-    let (low, high) = bounds(&design.panel_of(piece).map_or_default(sewing_line));
+    let panel = design.panel_of(piece);
+    let fold = panel.map(folded);
+    let line = panel.map_or_default(line_past_folds).into_iter();
+    let line: Vec<Point> = line
+        .map(|p| fold.as_ref().map_or(p, |fold| fold(p)))
+        .collect();
+    let (low, high) = bounds(&line);
     move |p| {
+        let p = fold.as_ref().map_or(p, |fold| fold(p));
         let x = if is_turned { low.x + high.x - p.x } else { p.x };
         Point::new(at.x + x, at.y + p.y)
     }
@@ -416,10 +423,11 @@ pub(crate) fn patches(design: &Design, onto: &str) -> Vec<(String, Vec<Point>)> 
             at,
             ..
         } if other == onto => {
-            let line = sewing_line(design.panel_of(piece)?);
             let place = laid_on(design, piece, onto, *at);
-            let line = line.iter().chain(line.first()).map(|p| place(*p));
-            Some((piece.clone(), line.collect()))
+            let line = line_past_folds(design.panel_of(piece)?);
+            let mut line: Vec<Point> = line.iter().chain(line.first()).map(|p| place(*p)).collect();
+            line.dedup_by(|a, b| a.distance(*b) < 1e-6);
+            Some((piece.clone(), line))
         }
         _ => None,
     };

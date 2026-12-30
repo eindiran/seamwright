@@ -486,8 +486,11 @@ impl<'a> Words<'a> {
 
     fn attach(&self, operation: &Operation, what: &Attached, piece: &str, mark: &str) -> String {
         match what {
-            Attached::Trim { trim, .. } if strap_on_line(self.design, operation).is_some() => {
-                format!("stitch {trim} onto {piece} along \"{mark}\", close to both edges")
+            Attached::Trim { trim, end } if strap_on_line(self.design, operation).is_some() => {
+                let part = end.map_or(trim.clone(), |end| {
+                    format!("{trim} from its {} on", end.edge())
+                });
+                format!("stitch {part} onto {piece} along \"{mark}\", close to both edges")
             }
             Attached::Trim { trim, end: None } => {
                 format!("stitch {trim} onto {piece} at \"{mark}\", close to its edges")

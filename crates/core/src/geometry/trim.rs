@@ -8,7 +8,8 @@ use crate::geometry::outline::{EdgeShape, crossing, outward, sewing_line};
 use crate::geometry::path::paths;
 use crate::{Attached, Caught, Design, EdgeName, Operation, Seam};
 
-/// The strap that an operation stitches down along a mark that is a line, such as hook and loop tape.
+/// The strap that an operation stitches down along a mark that is a line: all of it, such as hook and loop tape, or one end
+/// of a webbing that goes on as a handle.
 #[must_use]
 pub(crate) fn strap_on_line<'a>(design: &Design, operation: &'a Operation) -> Option<&'a str> {
     let Operation::Attach { what, piece, mark } = operation else {
@@ -16,7 +17,7 @@ pub(crate) fn strap_on_line<'a>(design: &Design, operation: &'a Operation) -> Op
     };
     let line = design.panel_of(piece)?.marks.get(mark)?;
     match what {
-        Attached::Trim { trim, end: None } if line.len() > 1 => Some(trim),
+        Attached::Trim { trim, .. } if line.len() > 1 => Some(trim),
         _ => None,
     }
 }

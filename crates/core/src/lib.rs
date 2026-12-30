@@ -17,6 +17,7 @@ pub use design::*;
 pub use diagnostic::{Code, Diagnostic, Severity, SourceSpan};
 pub use geometry::draft::{DartPlan, DartTip, PleatPlan, Toward, insert_darts, pleat, unfold};
 pub use geometry::flat::{Layout, layouts};
+pub use geometry::mouth::folded;
 pub use geometry::outline::{EdgeShape, corner_angles, curve_length, end_directions, signed_area};
 pub use geometry::path::place_on_seam;
 pub use geometry::reshape::{facing, offset, split, spread};

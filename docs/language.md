@@ -419,7 +419,7 @@ hem(edges(pocket, but = "top"), depth = 1 * cm, folds = 1)
 
 ### strap
 
-`strap(name, *, fabric or bought, width, length, fold = "in_four", ends = "open", allowance = 1 * cm)`
+`strap(name, *, fabric or bought, width, length, fold = "in_four", ends = "open", allowance = 1 * cm, held_by = None)`
 
 A strap, belt, or tie, with its finished size. The strip to cut follows from it, and so does the piece with its name.
 
@@ -430,6 +430,7 @@ A strap, belt, or tie, with its finished size. The strip to cut follows from it,
 | `fold` | `"in_four"`: four layers, stitched along both sides. `"tube"`: two layers, sewn and turned. `"none"`: one layer as it is cut, for leather, where it is the default, and felt |
 | `ends` | Of a strap of fabric: `"open"` for an end that disappears in a seam, or `"closed"` for one that shows or is sewn on. A pair for the start and the end |
 | `allowance` | Of a tube |
+| `held_by` | What holds a strap that is not sewn on, such as `"the two rings"` |
 
 `handle.start` and `handle.end` are its ends. They are caught in a seam, or sewn on with `attach()`.
 
@@ -503,7 +504,7 @@ which is added to the instructions.
 | `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes them |
 | `stitch(piece, along)` | Stitches through a piece and all that it lies on: along a mark that is a line, such as the divider of a pocket, or in rows for quilting, as `parallel(8 * cm, 45 * deg)` makes them. A list has several |
 | `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
-| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. A text is hardware that is set there, such as `"rivet"`. A `closure()` needs no `to` and `at`. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
+| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. A text is hardware that is set there, such as `"rivet"`. A `closure()` needs no `to` and `at`. A strap goes along a mark that is a line, which is the middle of the strap: all of it, or an end of a webbing that leaves the piece as a handle at the last place of the line. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
 | `manual(text)` | Anything else, in your words. No check looks at it |

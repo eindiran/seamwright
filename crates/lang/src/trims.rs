@@ -182,6 +182,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] fold: Option<&str>,
         #[starlark(require = named)] ends: Option<Value<'v>>,
         #[starlark(require = named)] allowance: Option<Value<'v>>,
+        #[starlark(require = named)] held_by: Option<String>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
         let made = match (fabric, bought) {
@@ -206,6 +207,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             made,
             width_mm: positive(width, "the width")?,
             length_mm: positive(length, "the length")?,
+            held_by,
         };
         add(eval, name, fabric.map(material_name).transpose()?, trim)
     }
@@ -221,6 +223,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             made: self::bought(bought, BoughtKind::Cord),
             width_mm: positive(diameter, "the diameter")?,
             length_mm: positive(length, "the length")?,
+            held_by: None,
         };
         add(eval, name, None, trim)
     }
@@ -237,6 +240,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             made: self::bought(bought, BoughtKind::Elastic),
             width_mm: positive(width, "the width")?,
             length_mm: positive(length, "the length")?,
+            held_by: None,
         };
         add(eval, name, None, trim)
     }

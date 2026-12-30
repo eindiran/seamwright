@@ -247,6 +247,39 @@ pub(crate) fn pleat_move(panel: &Panel, dart: &Dart) -> Option<Vec2> {
     Some(ends[1 - over] - ends[over])
 }
 
+/// Where the places of a panel are once its pleats are folded that go right across it, as on a pocket. The origin stays.
+pub fn folded(panel: &Panel) -> impl Fn(Point) -> Point + use<> {
+    let across = panel.darts.iter().filter(|(name, dart)| {
+        let partner = dart.pleat.as_ref().and_then(|p| p.partner.as_ref());
+        partner.is_some_and(|partner| *name < partner)
+    });
+    // The way along the edge, and what is taken up of it.
+    let taken: Vec<(Vec2, f64, f64)> = across
+        .filter_map(|(_, dart)| {
+            let [a, b] = Mouth::new(panel, dart)?.ends;
+            let way = (b - a) / a.distance(b).max(1e-9);
+            Some((way, a.to_vec2().dot(way), b.to_vec2().dot(way)))
+        })
+        .collect();
+    move |place| {
+        let moved = taken.iter().map(|(way, from, to)| {
+            let passed = |at: f64| (at - from).clamp(0.0, to - from);
+            *way * (passed(place.to_vec2().dot(*way)) - passed(0.0))
+        });
+        place - moved.fold(Vec2::ZERO, |sum, by| sum + by)
+    }
+}
+
+/// The outline of a panel without the edges inside the pleats that go right across it.
+pub(crate) fn line_past_folds(panel: &Panel) -> Vec<Point> {
+    let is_across = |dart: &&Dart| dart.pleat.as_ref().is_some_and(|p| p.partner.is_some());
+    let inside = panel.darts.values().filter(is_across);
+    let inside: Vec<&String> = inside.flat_map(|dart| &dart.legs).collect();
+    let edges = panel.outline.iter().filter(|name| !inside.contains(name));
+    let shapes = edges.filter_map(|name| EdgeShape::new(panel, panel.edges.get(name)?));
+    shapes.flat_map(|shape| shape.points).collect()
+}
+
 /// The two lines of a pleat. The fabric is folded along the first one, and the fold is laid onto
 /// the second one.
 #[derive(Debug, Clone, PartialEq)]

@@ -260,11 +260,16 @@ fn ends_held(design: &Design, name: &str, trim: &Trim) -> Vec<Diagnostic> {
     };
     let ends = [TrimEnd::Start, TrimEnd::End];
     let is_used = ends.into_iter().any(is_held) || is_threaded(design, name);
-    if matches!(trim.made, Made::Bought { .. }) && !is_used && !design.steps.is_empty() {
-        let message = format!("\"{name}\" is bought, but nothing holds it");
+    // An open end of a strap of fabric has to go somewhere, and is told as an edge without a finish.
+    let (is_done, made) = match &trim.made {
+        Made::Bought { .. } => (true, "bought"),
+        Made::Fabric { closed, .. } => (trim.is_cut_strip() || *closed == [true; 2], "made"),
+    };
+    if is_done && !is_used && trim.held_by.is_none() && !design.steps.is_empty() {
+        let message = format!("\"{name}\" is {made}, but nothing holds it");
         found.push(
             Diagnostic::warning(Code::TrimPlace, message)
-                .with_help("catch it in a seam, or add attach() or thread() for it"),
+                .with_help("catch it in a seam, or add attach() or thread() for it. One that is not sewn on takes a reason, such as held_by = \"the two rings\""),
         );
     }
     for end in ends {
@@ -357,10 +362,9 @@ fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
             };
             let is_it =
                 matches!(what, Attached::Trim { trim, end: Some(e) } if trim == name && *e == end);
-            let [place] = design.panel_of(piece)?.marks.get(mark)?[..] else {
-                return None;
-            };
-            is_it.then(|| (piece.clone(), place))
+            // Along a line, it leaves the piece at the last place.
+            let place = design.panel_of(piece)?.marks.get(mark)?.last()?;
+            is_it.then(|| (piece.clone(), *place))
         });
         on_pieces
             .chain(attached)
@@ -383,19 +387,36 @@ fn too_short(design: &Design, name: &str, trim: &Trim) -> Option<Diagnostic> {
         })
     });
     let apart = along.fold(apart, f64::min);
+    // What lies along a line does not reach any farther.
+    let along_lines = design.steps.iter().filter_map(|step| {
+        let Operation::Attach { piece, mark, what } = &step.operation else {
+            return None;
+        };
+        let is_end = matches!(what, Attached::Trim { trim, end: Some(_) } if trim == name);
+        let line = design.panel_of(piece)?.marks.get(mark).filter(|_| is_end)?;
+        Some(line.windows(2).map(|p| p[0].distance(p[1])).sum::<f64>())
+    });
+    let on_lines: f64 = along_lines.sum();
     // An elastic that is stitched on at marks is meant to pull, as far as it stretches.
     let reach = match trim.made {
         Made::Bought {
             kind: BoughtKind::Elastic,
             ..
         } if all.is_empty() => trim.length_mm / TIGHTEST,
-        _ => trim.length_mm,
+        _ => trim.length_mm - on_lines,
     };
     (reach + 1.0 < apart).then(|| {
-        let message = format!(
-            "\"{name}\" is {:.0} mm long, but its ends are {apart:.0} mm apart on \"{piece}\", so it pulls the piece together",
-            trim.length_mm
-        );
+        let message = if on_lines > 0.0 {
+            format!(
+                "\"{name}\" is {:.0} mm long, but {on_lines:.0} mm of it lie along lines on \"{piece}\", and it leaves them {apart:.0} mm apart",
+                trim.length_mm
+            )
+        } else {
+            format!(
+                "\"{name}\" is {:.0} mm long, but its ends are {apart:.0} mm apart on \"{piece}\", so it pulls the piece together",
+                trim.length_mm
+            )
+        };
         Diagnostic::warning(Code::TrimPlace, message)
     })
 }
@@ -590,7 +611,8 @@ fn patches_outside(design: &Design) -> Vec<Diagnostic> {
                     found.push(hangs_over(trim, piece, by, &help));
                 }
                 let long: f64 = line.windows(2).map(|p| p[0].distance(p[1])).sum();
-                if (tape.length_mm - long).abs() > TAPE_MM {
+                let is_whole = matches!(what, Attached::Trim { end: None, .. });
+                if is_whole && (tape.length_mm - long).abs() > TAPE_MM {
                     let message = format!(
                         "\"{trim}\" is {:.0} mm long, and the mark \"{mark}\" of \"{piece}\", along which it is sewn, {long:.0} mm",
                         tape.length_mm
