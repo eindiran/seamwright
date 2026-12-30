@@ -538,6 +538,10 @@ folder below, or from the built-in files:
 | --- | --- | --- |
 | `@blocks/shapes.star` | `rectangle(name, fabric, width, height, marks = {})` | A panel with the edges `bottom`, `right`, `top`, `left` |
 | | `circle(name, fabric, radius)` | A panel with the edges `ne`, `nw`, `sw`, `se` |
+| `@blocks/copies.star` | `pair(name, shape, fabric = None)` | A left and a right piece. The right one is cut turned over |
+| | `row(name, pieces, right = "right", left = "left", allowance = 1 * cm, kind = "plain")` | Sews pieces side by side: the edge `right` of each to the edge `left` of the next. Returns `seams`, `steps` |
+| | `ring(...)`, as `row()`, and `opening = None` | Sews the last piece to the first one as well, such as the sides of a bag or the gores of a hat. The opening is in the last seam |
+| | `grid(name, rows, allowance = 0.25 * inch)` | Sews rectangles to rows, and the rows to each other. The lowest row comes first |
 | `@blocks/bag.star` | `bag(fabric, width, height, depth, opening = None, allowance = 1 * cm)` | One layer of a bag with a flat base. Returns `front`, `back`, `base`, `steps` |
 | | `line_with(shell, lining, caught_front = [], caught_back = [], allowance = 1 * cm)` | Joins two bags at the top. Returns all steps |
 | `@blocks/pocket.star` | `patch_pocket(fabric, onto, at, width, height, mouth = 2 * cm, turn_in = 1 * cm)` | A hemmed pocket. Returns `pocket`, `steps` |
@@ -571,9 +575,8 @@ waist goes in through a gap in the hem itself: say so in the note.
 **Batting.** Loose batting has the finished size. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
 
-**Patchwork.** Sew the pieces of each row, `top[r][c].right` to `top[r][c + 1].left`, and then the rows, from the right
-to the left: `[p.top for p in reversed(top[r])]` to `[p.bottom for p in reversed(top[r + 1])]`. The picture and the PDF
-show the layout.
+**Patchwork.** `grid("top", rows)` sews it. The edge all around is `rim_of(rows[0][0].bottom)`. The picture and the PDF show
+the layout.
 
 **Quilt or pot holder.** Make every piece a layer of one `"bound"` seam with an allowance of 0, the backing first:
 `seam("edge", back, batting, top, kind = "bound", allowance = 0 * mm)`.

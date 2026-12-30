@@ -353,3 +353,58 @@ fn findings_in_blocks_point_at_the_line_that_made_them() {
         files.collect::<Vec<_>>()
     );
 }
+
+/// The findings of a design that uses blocks, apart from notes.
+fn mistakes(source: &str) -> Vec<String> {
+    let design = in_folder(source, &[]).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+    let found = check(&design).into_iter();
+    let found = found.filter(|d| d.severity != Severity::Note);
+    found.map(|d| d.message).collect()
+}
+
+const CLOTH: &str = r#"
+load("@blocks/shapes.star", "circle", "rectangle")
+design("made of blocks")
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm, thickness = 0.5 * mm)
+"#;
+
+#[test]
+fn copies_are_sewn_in_rows_rings_and_grids() {
+    let parasol = r#"load("@blocks/copies.star", "ring")
+gore = outline("gore", [go("hem", right = 20 * cm), go("side", to = (0 * cm, 50 * cm)), go("center")], fabric = canvas, fold = "center")
+gores = [piece("gore_%d" % i, gore) for i in range(6)]
+canopy = ring("rib", gores, "side_r", "side_l")
+rim = rim_of(gores[0].hem)
+hem(rim, depth = 1 * cm)
+require("around", rim.length, equals = 240 * cm)
+steps(canopy.steps + [work(rim), turn(through = rim)])
+"#;
+    assert_eq!(mistakes(&(CLOTH.to_owned() + parasol)), [""; 0]);
+    let quilt = r#"load("@blocks/copies.star", "grid")
+square = rectangle("square", canvas, 3 * inch, 3 * inch)
+rows = [[piece("s%d%d" % (r, c), square) for c in range(4)] for r in range(3)]
+top = grid("top", rows)
+around = rim_of(rows[0][0].bottom)
+finish(around, "raw", allowance = 0.25 * inch)
+require("around", around.length, equals = 42 * inch)
+require("seams", len(top.seams), equals = 11)
+steps(top.steps)
+"#;
+    assert_eq!(mistakes(&(CLOTH.to_owned() + quilt)), [""; 0]);
+    let sleeves = r#"load("@blocks/copies.star", "pair", "ring")
+shape = outline("sleeve", [go("cuff", right = 24 * cm), go("seam_a", to = (30 * cm, 40 * cm)), go("cap", to = (2 * cm, 44 * cm), leave = "up", arrive = "down"), go("seam_b")], fabric = canvas)
+left, right = pair("sleeve", shape)
+order = []
+for side in [left, right]:
+    closed = ring(side.name, [side], "seam_a", "seam_b")
+    order += closed.steps
+"#;
+    let made = in_folder(&(CLOTH.to_owned() + sleeves), &[]).expect("a pair of sleeves");
+    let mirrored = made
+        .pieces
+        .iter()
+        .map(|(name, p)| (name.as_str(), p.mirrored));
+    let wanted = [("left_sleeve", false), ("right_sleeve", true)];
+    assert_eq!(mirrored.collect::<Vec<_>>(), wanted);
+    assert_eq!(made.seams.len(), 2);
+}
