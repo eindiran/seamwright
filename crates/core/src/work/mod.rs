@@ -1,5 +1,6 @@
 //! The work after some of its steps: what is joined, turned, and still open.
 
+mod early;
 pub(crate) mod form;
 pub(crate) mod nest;
 pub(crate) mod order;

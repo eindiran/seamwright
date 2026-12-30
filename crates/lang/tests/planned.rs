@@ -120,6 +120,38 @@ fn a_quilt_is_stitched_before_it_is_bound() {
     assert_eq!(was, [2, 1, 3, 4, 5, 6].map(Some), "{:?}", found.findings);
 }
 
+/// The parts that hang on a design are turned before a seam holds their open edge, and a buttonhole goes through both layers
+/// of its flap.
+#[test]
+fn parts_are_turned_before_they_are_held() {
+    let bag = design(
+        &(POUCH.replace(
+            "seam(\"rim\", rim_of(front.top), rim_of(lining_front.top), allowance = 1 * cm)\n",
+            "",
+        ) + r#"
+shape = outline("flap", [go("tip", right = 24 * cm), go("side", up = 10 * cm), go("hinge", left = 24 * cm), go("left")], fabric = canvas)
+flap, under = piece("flap", shape), piece("under", shape, mirrored = True)
+seam("around_flap", flap, under, but = "hinge", allowance = 1 * cm)
+seam("rim_front", front.top, lining_front.top, allowance = 1 * cm)
+seam("rim_back", back.top, layer(flap.hinge, face = "down"), layer(under.hinge, face = "up"), lining_back.top, allowance = 1 * cm)
+button = closure("button", "button", (flap, (12 * cm, 2 * cm)), (front, (12 * cm, 8 * cm)))
+steps([divide, sew_pocket])
+"#),
+    );
+    let found = plan(&bag).unwrap();
+    let written: Vec<String> = found.steps.iter().map(|s| s.written(&bag)).collect();
+    assert_eq!(found.findings, [], "{}", written.join("\n"));
+    let place = |step: &str| written.iter().position(|w| w == step).expect(step);
+    let all = [
+        "sew(\"around_flap\")",
+        "turn(through = flap.hinge)",
+        "sew(\"rim_back\")",
+        "turn(through = \"inner\")",
+    ];
+    assert!(all.map(place).is_sorted(), "{}", written.join("\n"));
+    assert!(place("attach(button.one)") > place("sew(\"around_flap\")"));
+}
+
 #[test]
 fn a_design_that_does_not_fit_is_not_planned() {
     let long = POUCH.replace("pocket.top, depth = 1 * cm", "front.left, depth = 1 * cm");

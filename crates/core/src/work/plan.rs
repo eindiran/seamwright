@@ -6,7 +6,7 @@ use crate::geometry::mouth::pleat_name;
 use crate::geometry::path::edge_names;
 use crate::work::Work;
 use crate::work::rim::rim;
-use crate::work::search::{ordered, trouble};
+use crate::work::search::{ordered, touched, trouble};
 use crate::{
     Attached, Code, Design, Diagnostic, EdgeName, Finish, Operation, Severity, Smocking, Step,
     Target,
@@ -70,7 +70,7 @@ pub fn plan(design: &Design) -> Result<Proposal, String> {
     // Work that ends inside out, or is filled like that, lacks a turn.
     let lacks_turn = |proposal: &Proposal| {
         let mut found = proposal.findings.iter();
-        found.any(|d| matches!(d.code, Code::NoWayToTurn | Code::Stuffing))
+        found.any(is_unturned)
     };
     for _ in 0..3 {
         if !lacks_turn(&best) {
@@ -80,9 +80,19 @@ pub fn plan(design: &Design) -> Result<Proposal, String> {
             let mut more = all.clone();
             let turns = ways.into_iter().map(|through| Operation::Turn { through });
             more.extend(turns.map(new));
-            (ordered(design, more.clone()), more)
+            more
         });
-        let found = ways.min_by(|a, b| trouble(&a.0.findings).total_cmp(&trouble(&b.0.findings)));
+        let ways: Vec<Vec<Proposed>> = ways.collect();
+        // Each search is long, and none needs another one.
+        let found: Vec<(Proposal, Vec<Proposed>)> = std::thread::scope(|scope| {
+            let run = |more: Vec<Proposed>| scope.spawn(|| (ordered(design, more.clone()), more));
+            let running: Vec<_> = ways.into_iter().map(run).collect();
+            let done = running.into_iter().filter_map(|search| search.join().ok());
+            done.collect()
+        });
+        let found = found
+            .into_iter()
+            .min_by(|a, b| trouble(&a.0.findings).total_cmp(&trouble(&b.0.findings)));
         match found {
             Some((proposal, more)) if trouble(&proposal.findings) < trouble(&best.findings) => {
                 (best, all) = (proposal, more);
@@ -94,6 +104,16 @@ pub fn plan(design: &Design) -> Result<Proposal, String> {
     done.steps = best.steps.iter().map(|one| one.step.clone()).collect();
     best.findings = crate::check(&done);
     Ok(best)
+}
+
+/// Whether a finding can come from work that no step turns. The sides of what is put together in the wrong order can be
+/// wrong for the same reason.
+fn is_unturned(found: &Diagnostic) -> bool {
+    match found.code {
+        Code::NoWayToTurn | Code::Stuffing => true,
+        Code::StepOrder => found.severity == Severity::Error,
+        _ => false,
+    }
 }
 
 /// What the design needs and has no step for.
@@ -126,10 +146,11 @@ fn missing(design: &Design) -> Vec<Operation> {
                 closure: name.clone(),
                 half: Some(half),
             }),
-            _ => out.push(Operation::Set {
+            // One half can need its second layer, or its hem, before it is set.
+            _ => out.extend([0, 1].map(|half| Operation::Set {
                 closure: name.clone(),
-                half: None,
-            }),
+                half: Some(half),
+            })),
         }
     }
     let smocked = design.smocked.iter().cloned().map(Operation::Smock);
@@ -195,44 +216,102 @@ fn unworked(design: &Design) -> Vec<Vec<EdgeName>> {
     out
 }
 
-/// Where work that ends inside out could be turned: through its gaps, and through its rims. With several parts, such as a
-/// pair of gloves, a way for each of them together comes first.
+/// Where work that ends inside out could be turned: through its gaps, its rims, and the edges that a later seam holds, as a
+/// flap is before it is sewn on. With several parts, such as a pair of gloves, a way for each of them together comes
+/// first.
 fn ways_out(design: &Design, proposal: &Proposal) -> Vec<Vec<Target>> {
     /// Each one takes a search of its own.
-    const MOST: usize = 5;
+    const MOST: usize = 8;
     let mut done = design.clone();
     done.steps = proposal.steps.iter().map(|one| one.step.clone()).collect();
     let mut work = Work::new(&done);
+    let mut parts: Vec<(BTreeSet<String>, Vec<Target>)> = Vec::new();
+    let mut add = |work: &Work, touched: &BTreeSet<String>| {
+        for part in inside_out(work) {
+            let is_near = touched.is_empty() || !part.is_disjoint(touched);
+            if is_near && parts.iter().all(|(known, _)| *known != part) {
+                let ways = ways_out_of(design, work, &part);
+                parts.push((part, ways));
+            }
+        }
+    };
     for step in &done.steps {
-        work.apply(step);
+        let before = work.clone();
+        let found = work.apply(step);
+        // Something is not turned that this step holds, shuts, or fills.
+        if found.iter().any(is_unturned) {
+            add(&before, &touched(design, &step.operation));
+        }
     }
-    let inside_out = work.inside_out.iter().flat_map(|seam| work.pieces_of(seam));
-    let pieces: BTreeSet<&str> = inside_out.flat_map(|piece| work.joined_to(piece)).collect();
+    add(&work, &BTreeSet::new());
+    // Parts that do not hold each other can all be turned.
+    let mut each: Vec<Target> = Vec::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    for (part, ways) in &parts {
+        if part.is_disjoint(&taken) {
+            taken.extend(part.iter().cloned());
+            each.extend(ways.first().cloned());
+        }
+    }
+    let longest = parts.iter().map(|(_, ways)| ways.len()).max().unwrap_or(0);
+    let in_turns = (0..longest).flat_map(|k| parts.iter().filter_map(move |(_, ways)| ways.get(k)));
+    let single = in_turns.map(|way| vec![way.clone()]).take(MOST);
+    let together = Some(each).filter(|ways| ways.len() > 1);
+    together.into_iter().chain(single).collect()
+}
+
+/// Pieces that hang together with their right sides inside, apart from other such work.
+fn inside_out(work: &Work) -> Vec<BTreeSet<String>> {
+    let mut parts: Vec<BTreeSet<String>> = Vec::new();
+    for seam in &work.inside_out {
+        let pieces = work.pieces_of(seam).into_iter();
+        let mut part: BTreeSet<String> = pieces.map(str::to_owned).collect();
+        parts.retain(|other| {
+            let is_apart = other.is_disjoint(&part);
+            if !is_apart {
+                part.extend(other.iter().cloned());
+            }
+            is_apart
+        });
+        parts.push(part);
+    }
+    parts
+}
+
+/// The ways out of one part, the likely ones first.
+fn ways_out_of(design: &Design, work: &Work, part: &BTreeSet<String>) -> Vec<Target> {
     let gaps = design.seams.iter().filter(|(name, seam)| {
-        let is_own = || work.pieces_of(name).iter().any(|p| pieces.contains(p));
+        let is_own = || work.pieces_of(name).iter().any(|p| part.contains(*p));
         seam.opening.is_some() && seam.open_for.is_none() && is_own()
     });
     let mut out: Vec<Target> = gaps
         .map(|(name, _)| Target::Seam { seam: name.clone() })
         .collect();
-    let mut seen: BTreeSet<EdgeName> = BTreeSet::new();
-    let own = design
-        .pieces
-        .iter()
-        .filter(|(name, _)| pieces.contains(name.as_str()));
-    for edge in own.flat_map(|(name, piece)| {
-        let edges = piece.finishes.keys();
-        edges.map(|edge| EdgeName {
-            piece: name.clone(),
+    // Edges of the part that none of its own seams hold. A seam that turns none of its sides out comes after the turn.
+    let edges = part.iter().flat_map(|piece| {
+        let outline = design.panel_of(piece).into_iter().flat_map(|p| &p.outline);
+        outline.map(|edge| EdgeName {
+            piece: piece.clone(),
             edge: edge.clone(),
         })
-    }) {
+    });
+    let is_held = |edge: &EdgeName| {
+        let own = work
+            .inside_out
+            .iter()
+            .filter(|seam| work.pieces_of(seam).iter().all(|p| part.contains(*p)));
+        own.into_iter().any(|seam| {
+            let mut runs = design.seams[*seam].layers.iter().flat_map(|l| &l.runs);
+            runs.any(|run| (&run.piece, &run.edge) == (&edge.piece, &edge.edge))
+        })
+    };
+    let mut seen: BTreeSet<EdgeName> = BTreeSet::new();
+    for edge in edges.filter(|edge| !is_held(edge)) {
         if seen.contains(&edge) {
             continue;
         }
-        let around = rim(design, &edge).unwrap_or_default();
+        let around = rim(design, &edge).unwrap_or_default().into_iter();
         let mut edges: Vec<EdgeName> = around
-            .into_iter()
             .map(|run| EdgeName {
                 piece: run.piece,
                 edge: run.edge,
@@ -240,29 +319,13 @@ fn ways_out(design: &Design, proposal: &Proposal) -> Vec<Vec<Target>> {
             .collect();
         edges.dedup();
         if edges.is_empty() {
-            // The rim cannot be followed where backs overlap, and the work is turned between them.
+            // Where backs overlap, or a later seam holds the edge, there is no rim to follow.
             edges.push(edge);
         }
         seen.extend(edges.iter().cloned());
         out.push(Target::Edges { edges });
     }
-    let part = |target: &Target| {
-        let piece = match target {
-            Target::Seam { seam } => work.pieces_of(seam).first().copied(),
-            Target::Edges { edges } => edges.first().map(|e| e.piece.as_str()),
-            _ => None,
-        };
-        piece.and_then(|piece| work.group.get(piece))
-    };
-    let mut parts = BTreeSet::new();
-    let of_each: Vec<Target> = out
-        .iter()
-        .filter(|way| parts.insert(part(way)))
-        .cloned()
-        .collect();
-    let single = out.into_iter().map(|way| vec![way]).take(MOST);
-    let both = Some(of_each).filter(|ways| ways.len() > 1);
-    both.into_iter().chain(single).collect()
+    out
 }
 
 impl Proposed {

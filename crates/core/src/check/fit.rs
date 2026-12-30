@@ -335,7 +335,8 @@ pub(crate) fn turn(from: Vec2, to: Vec2) -> f64 {
 /// Two seams between the same pieces, one of which lays the second piece the other way up.
 ///
 /// Pieces can wrap around each other, so only a turn by more than a right angle counts. It is
-/// right along a strip, which goes straight on around a corner, and at an inset corner.
+/// right along a strip, which goes straight on around a corner, and at an inset corner. A fan, such as the brim of a hat,
+/// has every direction, so the parts of the two seams that agree best count.
 fn turned_around(
     design: &Design,
     all: &[Stretch],
@@ -345,7 +346,8 @@ fn turned_around(
     /// A piece that turns by less is a strip.
     const STRIP_DEG: f64 = 30.0;
     let sides = sides(design, all);
-    let mut found = Vec::new();
+    // For two pieces and two seams, the least turn of all their parts. `None` once a part needs none.
+    let mut least: BTreeMap<([&str; 2], [&str; 2]), Option<f64>> = BTreeMap::new();
     for (i, a) in sides.iter().enumerate() {
         for b in &sides[i + 1..] {
             let is_comparable = a.pieces == b.pieces
@@ -369,26 +371,28 @@ fn turned_around(
                 Vec2::from_angle(turns[0].to_radians()),
             );
             let is_strip = turns.iter().any(|t| t.abs() < STRIP_DEG);
-            if touches
-                || is_strip
-                || between.abs() < TWISTED_DEG
-                || !reported.insert(a.pieces.map(str::to_owned))
-            {
-                continue;
-            }
-            let [first, second] = a.pieces;
-            let message = format!(
-                "\"{first}\" and \"{second}\" cannot lie on each other at both seam \"{}\" and seam \"{}\": from one to the other, \"{second}\" is turned around by {:.0} degrees",
-                a.seam,
-                b.seam,
-                between.abs()
-            );
-            found.push(
-                Diagnostic::warning(Code::CornersApart, message)
-                    .with_help("check which edges these seams join. Right sides together, a right edge meets the left edge of the other piece, as in seam(\"side\", front.side_r, back.side_l)")
-                    .at(design.source(Kind::Seam, b.seam)),
-            );
+            let is_right = touches || is_strip || between.abs() < TWISTED_DEG;
+            let key = (a.pieces, [a.seam.min(b.seam), a.seam.max(b.seam)]);
+            let known = least.entry(key).or_insert(Some(f64::INFINITY));
+            *known = known
+                .filter(|_| !is_right)
+                .map(|turn| turn.min(between.abs()));
         }
+    }
+    let mut found = Vec::new();
+    for ((pieces, [one, other]), turn) in least {
+        let Some(turn) = turn.filter(|_| reported.insert(pieces.map(str::to_owned))) else {
+            continue;
+        };
+        let [first, second] = pieces;
+        let message = format!(
+            "\"{first}\" and \"{second}\" cannot lie on each other at both seam \"{one}\" and seam \"{other}\": from one to the other, \"{second}\" is turned around by {turn:.0} degrees"
+        );
+        found.push(
+            Diagnostic::warning(Code::CornersApart, message)
+                .with_help("check which edges these seams join. Right sides together, a right edge meets the left edge of the other piece, as in seam(\"side\", front.side_r, back.side_l)")
+                .at(design.source(Kind::Seam, other)),
+        );
     }
     found
 }

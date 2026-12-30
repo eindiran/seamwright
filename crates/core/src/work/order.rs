@@ -17,7 +17,7 @@ use crate::work::stack::fabric_layers;
 use crate::work::{Work, stack};
 use crate::{
     Attached, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Kind, Layer, Operation, Seam,
-    SeamKind, Smocking, Step, Stitching, Target,
+    SeamKind, Smocking, Step, Target,
 };
 
 const TURNED_BACK: &str = "it was right side out, and the last turn() brought its right sides back inside: take that one out";
@@ -115,14 +115,14 @@ pub(crate) fn check(design: &Design, joins_fit: bool) -> Vec<Diagnostic> {
         let at = design.source(Kind::Step, &i.to_string());
         let mut here = rate(&work, &outlines, i);
         here.extend(work.apply(step));
-        here.extend(work.stitched_too_early(i));
+        here.extend(work.comes_too_early(i));
         found.extend(here.into_iter().map(|d| d.at(at.clone())));
     }
     found.extend(work.leftovers());
     found
 }
 
-fn out_of_order(message: String) -> Diagnostic {
+pub(super) fn out_of_order(message: String) -> Diagnostic {
     Diagnostic::error(Code::StepOrder, message)
 }
 
@@ -250,43 +250,6 @@ impl<'a> Work<'a> {
         ]
     }
 
-    /// Stitching that is to hold a pocket down, or a quilt together, comes when that lies in its place.
-    pub(super) fn stitched_too_early(&self, index: usize) -> Option<Diagnostic> {
-        let step = &self.design.steps[index];
-        let Operation::Stitch { piece, along } = &step.operation else {
-            return None;
-        };
-        if step.note.is_some() {
-            return None;
-        }
-        let is_rows = along.iter().any(|a| matches!(a, Stitching::Rows { .. }));
-        let own = self.joined_to(piece);
-        let later = self.design.steps[index + 1..].iter();
-        let mut later = later.zip(index + 2..).filter_map(|(step, number)| {
-            let what = match &step.operation {
-                Operation::SewOn {
-                    piece: patch, onto, ..
-                } if patch == piece => {
-                    format!("sews it onto \"{onto}\"")
-                }
-                Operation::Stack { pieces }
-                    if is_rows && pieces.iter().any(|p| own.contains(&p.as_str())) =>
-                {
-                    "lays it on other layers".to_owned()
-                }
-                _ => return None,
-            };
-            Some((number, what))
-        });
-        let (number, what) = later.next()?;
-        let message = format!(
-            "\"{piece}\" is stitched before step {number} {what}, so the stitching goes through \"{piece}\" alone"
-        );
-        Some(Diagnostic::warning(Code::StepOrder, message).with_help(
-            "stitch() after that step. If it is meant for this layer alone, say so in the note",
-        ))
-    }
-
     fn sew(&mut self, name: &'a str) -> Vec<Diagnostic> {
         if self.sewn.contains(name) {
             return vec![out_of_order(format!(
@@ -296,6 +259,8 @@ impl<'a> Work<'a> {
         let seam = &self.design.seams[name];
         let mut found = Vec::new();
         found.extend(self.crosses_too_early(name, seam));
+        found.extend(self.zip_is_loose(name, seam));
+        found.extend(self.lies_wrong_already(name, seam));
         found.extend(self.lies_inside_out(name, seam));
         found.extend(check_seam(self, name, seam));
         found.extend(check_outlines(self, name, seam));
@@ -330,7 +295,11 @@ impl<'a> Work<'a> {
             self.late.insert(name);
         }
         found.extend(self.sealed(name));
-        found.extend(self.caught_inside_out(name));
+        let caught = self.caught_inside_out(name);
+        if caught.is_empty() {
+            found.extend(self.is_not_turned(name, seam));
+        }
+        found.extend(caught);
         found
     }
 

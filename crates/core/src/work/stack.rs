@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use kurbo::{Point, Rect, Vec2};
 
 use crate::geometry::flat::lay_flat;
-use crate::geometry::outline::{reach_outside, sewing_line};
+use crate::geometry::outline::{reach_outside, sewing_line, signed_area};
 use crate::work::Work;
 use crate::{
     Code, Construction, Design, Diagnostic, Face, Finish, Layer, Operation, Seam, SeamKind,
@@ -102,6 +102,8 @@ pub(crate) fn all_one_way(design: &Design, name: &str, seam: &Seam) -> Option<Di
 /// A fabric that ends up behind a layer of the same fabric, with another one outside, such as fleece that was
 /// meant to pad a mat.
 pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    /// A share of the area. A layer that is meant to cover another one can be cut a little smaller.
+    const COVERS: f64 = 0.9;
     if seam.is_edge_bound() || seam.kind.is_within_piece() || seam.zip.is_some() {
         return None;
     }
@@ -146,6 +148,14 @@ pub(crate) fn hidden(design: &Design, name: &str, seam: &Seam) -> Option<Diagnos
         .iter()
         .all(|edge| held.contains(edge.as_str()))
     {
+        return None;
+    }
+    // A pocket does not cover all of what it lies on, which is seen beside it.
+    let area = |piece: &str| {
+        let panel = design.panel_of(piece);
+        panel.map_or(0.0, |p| signed_area(&sewing_line(p)).abs())
+    };
+    if area(&seen) < COVERS * area(&hidden) {
         return None;
     }
     let message = format!(
@@ -279,7 +289,7 @@ fn loose(design: &Design, pieces: &[&str]) -> Vec<bool> {
     pieces.iter().map(|p| is_filling(design, p)).collect()
 }
 
-fn is_filling(design: &Design, piece: &str) -> bool {
+pub(super) fn is_filling(design: &Design, piece: &str) -> bool {
     let material = design.material_of(piece);
     material.is_some_and(|m| m.construction == Construction::Nonwoven)
 }
