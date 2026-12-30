@@ -549,7 +549,7 @@ fn has_way_in(design: &Design, through: &[EdgeName]) -> bool {
 }
 
 /// The two long edges of a tape whose middle lies on a line.
-fn tape_edges(line: &[Point], width_mm: f64) -> Vec<Point> {
+pub(super) fn tape_edges(line: &[Point], width_mm: f64) -> Vec<Point> {
     let sides = line.windows(2).filter(|pair| pair[0] != pair[1]);
     let corners = sides.flat_map(|pair| {
         let along = (pair[1] - pair[0]).normalize();

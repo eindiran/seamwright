@@ -257,12 +257,10 @@ impl Work<'_> {
                         pairs.map(|pair| [pair[0].0, pair[1].0].map(|i| pieces(there, i)));
                     pairs
                         .find_map(|[low, high]| {
+                            // A cuff is folded onto itself.
                             let both = |one: &BTreeSet<String>, two: &BTreeSet<String>| {
-                                {
-                                    // A cuff is folded onto itself.
-                                    let both = [shared(&own[0], one)?, shared(&own[1], two)?];
-                                    Some(both).filter(|[a, b]| a != b)
-                                }
+                                let both = [shared(&own[0], one)?, shared(&own[1], two)?];
+                                Some(both).filter(|[a, b]| a != b)
                             };
                             both(&low, &high).or_else(|| both(&high, &low))
                         })

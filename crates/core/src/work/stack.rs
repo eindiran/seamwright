@@ -494,3 +494,34 @@ fn allowance(design: &Design, piece: &str) -> f64 {
     let here = seams.filter(|l| l.runs.iter().any(|r| r.piece == piece));
     here.map(|l| l.allowance_mm).fold(0.0, f64::max)
 }
+
+/// Reports a seam that lists layers in another order than they lie in since they were basted or quilted.
+pub(super) fn against_stack(work: &Work, name: &str, seam: &Seam) -> Option<Diagnostic> {
+    if seam.kind.is_within_piece() || seam.kind == SeamKind::Lapped {
+        return None;
+    }
+    let stack = work.layered.iter().filter(|stack| stack.len() > 2);
+    let (stack, places) = stack.into_iter().find_map(|stack| {
+        // A patchwork is in the stack by one of its patches.
+        let place = |piece: &&str| {
+            let whole = work.sewn_to(piece);
+            let mut layers = seam.layers.iter();
+            layers.position(|l| l.runs.iter().any(|run| whole.contains(&run.piece.as_str())))
+        };
+        let places: Option<Vec<usize>> = stack.iter().map(place).collect();
+        let places = places?;
+        let is_kept = places.is_sorted() || places.is_sorted_by(|a, b| a >= b);
+        (!is_kept).then_some((stack, places))
+    })?;
+    let mut listed: Vec<(usize, &str)> = places.into_iter().zip(stack.iter().copied()).collect();
+    listed.sort_unstable();
+    let listed: Vec<&str> = listed.into_iter().map(|(_, piece)| piece).collect();
+    let message = format!(
+        "seam \"{name}\" lists its layers in the order {}, but they lie on each other as {} since the stack",
+        listed.join(", "),
+        stack.join(", ")
+    );
+    Some(Diagnostic::warning(Code::Stacking, message).with_help(
+        "list the layers of the seam in the order of the stack, or the other way around",
+    ))
+}

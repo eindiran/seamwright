@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use kurbo::Point;
+
 use crate::check::fit::misses_in_tube;
+use crate::geometry::joined::stretches;
 use crate::geometry::path::{SAME_PLACE_MM, paths};
 use crate::work::Work;
 use crate::work::stack::fabric_layers;
@@ -86,7 +89,12 @@ pub(crate) fn check_outlines(work: &Work, name: &str, seam: &Seam) -> Option<Dia
 }
 
 /// The same for a lining that is pushed into its shell, for the seams that join the two already.
-pub(crate) fn check_pushed(work: &Work, piece: &str, into: &str) -> Vec<Diagnostic> {
+pub(crate) fn check_pushed(
+    work: &Work,
+    piece: &str,
+    into: &str,
+    is_noted: bool,
+) -> Vec<Diagnostic> {
     if !work.joined_to(piece).contains(&into) {
         return Vec::new();
     }
@@ -101,7 +109,141 @@ pub(crate) fn check_pushed(work: &Work, piece: &str, into: &str) -> Vec<Diagnost
         let at = [place(&outer)?, place(&inner)?];
         turned_around(work.design(), name, seam, at)
     });
-    seams.collect()
+    let found: Vec<Diagnostic> = seams.collect();
+    if found.is_empty() && !is_noted {
+        return of_other_depth(work, piece, into).into_iter().collect();
+    }
+    found
+}
+
+/// Reports a lining that is much deeper or less deep than its shell, from the seams that join the two.
+fn of_other_depth(work: &Work, lining: &str, shell: &str) -> Option<Diagnostic> {
+    /// A lining is often a little smaller than its shell.
+    const LOOSE_MM: f64 = 20.0;
+    const LOOSE: f64 = 0.1;
+    if !work.joins_fit {
+        return None;
+    }
+    // Each piece belongs to the one that it is fewer seams away from.
+    let [near, far] = [lining, shell].map(|piece| seams_away(work, piece));
+    let away = |from: &BTreeMap<&str, usize>, p: &str| from.get(p).copied().unwrap_or(usize::MAX);
+    let all: Vec<&str> = near.keys().copied().collect();
+    let (inner, outer): (Vec<&str>, Vec<&str>) = all
+        .into_iter()
+        .partition(|p| away(&near, p) < away(&far, p));
+    let own = depth(work, &inner, &outer);
+    let other = depth(work, &outer, &inner);
+    let (own, other) = (own?, other?);
+    let more = own - other;
+    if more.abs() < LOOSE_MM.max(LOOSE * other) {
+        return None;
+    }
+    let what = if more < 0.0 {
+        "it does not reach down, and pulls the shell together"
+    } else {
+        "it bunches up inside"
+    };
+    let message = format!(
+        "the lining with \"{lining}\" is {own:.0} mm deep from the seam that joins it to \"{shell}\", and the shell {other:.0} mm: {what}"
+    );
+    Some(Diagnostic::warning(Code::CornersApart, message).with_help(
+        "make both of one depth, or the lining up to a centimeter less. If it is meant like this, say so in the note",
+    ))
+}
+
+/// The pieces that a piece is joined to, each with how many times the way there goes from one piece over a seam to the one
+/// that lies on it.
+fn seams_away<'a>(work: &Work<'a>, piece: &str) -> BTreeMap<&'a str, usize> {
+    let design = work.design();
+    let stretches = work
+        .sewn
+        .iter()
+        .flat_map(|name| stretches(design, name, &design.seams[*name]));
+    let met: Vec<Vec<&str>> = stretches
+        .map(|s| s.middle.iter().map(|p| p.piece).collect())
+        .collect();
+    let start = design
+        .pieces
+        .get_key_value(piece)
+        .map(|(name, _)| name.as_str());
+    let mut next: Vec<&str> = start.into_iter().collect();
+    let mut found: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut count = 0;
+    while !next.is_empty() {
+        for piece in &next {
+            found.entry(piece).or_insert(count);
+        }
+        let near = met
+            .iter()
+            .filter(|pieces| next.iter().any(|p| pieces.contains(p)));
+        let near = near.flatten().filter(|p| !found.contains_key(*p));
+        next = near.copied().collect();
+        count += 1;
+    }
+    found
+}
+
+/// How far a part of the work goes over its fabric, from the seams that join it to another part. It goes by places on its
+/// seams.
+fn depth(work: &Work, part: &[&str], other: &[&str]) -> Option<f64> {
+    /// How close the places on a seam are, and how many it has at most.
+    const STEP_MM: f64 = 40.0;
+    const MOST: f64 = 32.0;
+    let design = work.design();
+    let first = design.pieces.get_key_value(*part.first()?)?.0;
+    let flaps = work.flaps(&work.joined_to(first));
+    let mut places: Vec<(&str, Point)> = Vec::new();
+    // Places that a seam brings together have one number.
+    let mut met: Vec<usize> = Vec::new();
+    let mut away: Vec<f64> = Vec::new();
+    for name in &work.sewn {
+        let seam = &design.seams[*name];
+        let has = |among: &[&str]| {
+            let mut runs = seam.layers.iter().flat_map(|l| &l.runs);
+            runs.any(|run| among.contains(&run.piece.as_str()))
+        };
+        let is_joining = has(part) && has(other);
+        let paths = paths(design, seam);
+        let long = paths.first().map_or(0.0, |path| path.length_mm);
+        let parts = (long / STEP_MM).ceil().clamp(1.0, MOST);
+        let shares = std::iter::successors(Some(0.0), |k| Some(k + 1.0));
+        for share in shares.take_while(|k| *k <= parts).map(|k| k / parts) {
+            let number = places.len();
+            for leg in paths.iter().filter_map(|path| path.leg_at(share)) {
+                let piece = leg.run.piece.as_str();
+                if part.contains(&piece) && !flaps.contains(piece) {
+                    places.push((piece, leg.shape.at(leg.on_edge(share)).0));
+                    away.push(if is_joining { 0.0 } else { f64::INFINITY });
+                    met.push(number);
+                }
+            }
+        }
+    }
+    if !away.contains(&0.0) {
+        return None;
+    }
+    // The shortest ways over the pieces, which are straight on each one.
+    let mut is_done = vec![false; places.len()];
+    loop {
+        let open = (0..places.len()).filter(|i| !is_done[*i] && away[*i].is_finite());
+        let Some(here) = open.min_by(|a, b| away[*a].total_cmp(&away[*b])) else {
+            break;
+        };
+        is_done[here] = true;
+        for there in 0..places.len() {
+            let way = if met[here] == met[there] {
+                0.0
+            } else if places[here].0 == places[there].0 {
+                places[here].1.distance(places[there].1)
+            } else {
+                continue;
+            };
+            away[there] = away[there].min(away[here] + way);
+        }
+    }
+    away.into_iter()
+        .filter(|mm| mm.is_finite())
+        .reduce(f64::max)
 }
 
 fn turned_around(design: &Design, name: &str, seam: &Seam, at: [usize; 2]) -> Option<Diagnostic> {

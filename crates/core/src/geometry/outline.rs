@@ -455,6 +455,16 @@ pub(crate) fn reach_outside(panel: &Panel, points: &[Point]) -> f64 {
     points.iter().map(over).fold(0.0, f64::max)
 }
 
+/// Whether a place lies inside a polygon.
+pub(crate) fn contains(polygon: &[Point], place: Point) -> bool {
+    let next = polygon.iter().cycle().skip(1);
+    let is_passed = |(a, b): &(&Point, &Point)| {
+        (a.y > place.y) != (b.y > place.y)
+            && place.x < a.x + (place.y - a.y) / (b.y - a.y) * (b.x - a.x)
+    };
+    polygon.iter().zip(next).filter(is_passed).count() % 2 == 1
+}
+
 pub(crate) fn bounds(points: &[Point]) -> (Point, Point) {
     let mut low = Point::new(f64::INFINITY, f64::INFINITY);
     let mut high = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);

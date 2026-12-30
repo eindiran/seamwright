@@ -150,7 +150,7 @@ impl<'a> Work<'a> {
                 piece, onto, edges, ..
             } => self.sew_on(piece, onto, edges),
             Operation::Insert { piece, into } => {
-                let found = check_pushed(self, piece, into);
+                let found = check_pushed(self, piece, into, step.note.is_some());
                 let met = meeting(self, piece, into);
                 // A lining stays with its right side in, where it is seen. A shell that it is sewn to does not.
                 let inner = self.joined_to(piece);
@@ -265,6 +265,7 @@ impl<'a> Work<'a> {
         found.extend(check_seam(self, name, seam));
         found.extend(check_outlines(self, name, seam));
         found.extend(stack::check_seam(self.design, name, seam));
+        found.extend(stack::against_stack(self, name, seam));
         found.extend(stack::all_one_way(self.design, name, seam));
         found.extend(stack::hidden(self.design, name, seam));
         // A stuffed limb that is caught between two layers is held at its flat end.
