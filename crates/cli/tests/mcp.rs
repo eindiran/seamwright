@@ -88,7 +88,15 @@ fn every_tool_says_what_it_takes() {
     let answer = client.ask("tools/list", &json!({}));
     let tools = answer["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["check_design", "export_design", "render_design"]);
+    assert_eq!(
+        names,
+        [
+            "check_design",
+            "export_design",
+            "plan_steps",
+            "render_design"
+        ]
+    );
     let skill = include_str!("../../../skills/seamwright/SKILL.md");
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
@@ -156,6 +164,8 @@ fn an_agent_mends_a_design_and_hands_it_over() {
     assert!(!to.exists());
 
     std::fs::write(&sack, right).unwrap();
+    let (said, is_error) = client.told("plan_steps", &json!({"file": sack}));
+    assert!(!is_error && said.contains("order of steps"), "{said}");
     let (said, _) = client.told("check_design", &json!({"file": sack}));
     assert!(said.contains("stuff sack L: 0 errors"), "{said}");
     let large = picture(&client.call("render_design", &json!({"file": sack, "size": "L"})));

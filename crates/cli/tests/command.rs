@@ -361,6 +361,21 @@ fn the_exit_code_says_how_it_went() {
     }
 }
 
+/// The proposal says where each step was.
+#[test]
+fn an_order_of_steps_is_proposed() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/trials/cases/turned_before_the_sides.star"
+    );
+    let out = seamwright(&["plan", file]);
+    let said = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    let turn = said.lines().find(|line| line.contains("turn(through = "));
+    let is_right = |line: &str| line.starts_with("   5. ") && line.ends_with("# step 2");
+    assert!(turn.is_some_and(is_right), "{said}");
+}
+
 #[test]
 fn a_size_can_be_asked_for() {
     let folder = tempfile::tempdir().expect("a directory");

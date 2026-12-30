@@ -3,7 +3,9 @@
 pub(crate) mod form;
 pub(crate) mod nest;
 pub(crate) mod order;
+pub(crate) mod plan;
 pub(crate) mod rim;
+mod search;
 pub(crate) mod stack;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +29,7 @@ pub(crate) struct WayIn<'a> {
     pub place: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Work<'a> {
     pub design: &'a Design,
     pub sewn: BTreeSet<&'a str>,
@@ -58,6 +61,8 @@ pub(crate) struct Work<'a> {
     /// Two pieces with their right sides outside, since the seam between them was turned.
     pub turned: BTreeSet<[&'a str; 2]>,
     pub zipped: BTreeSet<&'a str>,
+    /// The halves of closures that are set.
+    pub fastened: BTreeSet<(&'a str, usize)>,
     /// Pieces of work that was stuffed.
     pub stuffed: BTreeSet<&'a str>,
     /// Edges with a cord through their hem.
@@ -92,6 +97,7 @@ impl<'a> Work<'a> {
             layered: Vec::new(),
             turned: BTreeSet::new(),
             zipped: BTreeSet::new(),
+            fastened: BTreeSet::new(),
             stuffed: BTreeSet::new(),
             threaded: BTreeSet::new(),
             joins_fit: true,

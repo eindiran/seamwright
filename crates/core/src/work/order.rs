@@ -11,12 +11,12 @@ use crate::geometry::path::{
 use crate::sewability::spread::Outlines;
 use crate::sewability::{rate, rate_straps};
 use crate::work::form::Form;
-use crate::work::nest::{check_outlines, check_pushed, check_seam, meeting};
+use crate::work::nest::{check_outlines, check_pushed, check_seam, meeting, two_parts};
 use crate::work::stack::fabric_layers;
 use crate::work::{Work, stack};
 use crate::{
     Attached, Code, Design, Diagnostic, EdgeName, EdgeRun, Face, Kind, Layer, Operation, Seam,
-    SeamKind, Step, Target,
+    SeamKind, Step, Stitching, Target,
 };
 
 const TURNED_BACK: &str = "it was right side out, and the last turn() brought its right sides back inside: take that one out";
@@ -102,10 +102,9 @@ fn are_pleated_alike(paths: &[Path], here: &EdgeRun, there: &EdgeRun) -> bool {
 pub(crate) fn check(design: &Design, joins_fit: bool) -> Vec<Diagnostic> {
     if design.steps.is_empty() {
         let message = "the design has no steps, so the order of work is not checked";
-        return vec![
-            Diagnostic::warning(Code::StepOrder, message)
-                .with_help("list the work with steps([sew(...), ...])"),
-        ];
+        return vec![Diagnostic::warning(Code::StepOrder, message).with_help(
+            "list the work with steps([sew(...), ...]). `seamwright plan` proposes an order",
+        )];
     }
     let mut work = Work::new(design);
     work.joins_fit = joins_fit;
@@ -115,6 +114,7 @@ pub(crate) fn check(design: &Design, joins_fit: bool) -> Vec<Diagnostic> {
         let at = design.source(Kind::Step, &i.to_string());
         let mut here = rate(&work, &outlines, i);
         here.extend(work.apply(step));
+        here.extend(work.stitched_too_early(i));
         found.extend(here.into_iter().map(|d| d.at(at.clone())));
     }
     found.extend(work.leftovers());
@@ -151,10 +151,15 @@ impl<'a> Work<'a> {
             Operation::Insert { piece, into } => {
                 let found = check_pushed(self, piece, into);
                 let met = meeting(self, piece, into);
-                // A lining stays with its right side in, where it is seen.
+                // A lining stays with its right side in, where it is seen. A shell that it is sewn to does not.
                 let inner = self.joined_to(piece);
+                let [_, outer] = two_parts(self, piece, into);
                 let seams: Vec<&str> = self.inside_out.iter().copied().collect();
-                let of_inner = |s: &&str| self.pieces_of(s).iter().any(|p| inner.contains(p));
+                let of_inner = |s: &&str| {
+                    let pieces = self.pieces_of(s);
+                    pieces.iter().any(|p| inner.contains(p))
+                        && !pieces.iter().any(|p| outer.contains(p))
+                };
                 for seam in seams.into_iter().filter(of_inner).collect::<Vec<_>>() {
                     self.inside_out.remove(seam);
                 }
@@ -191,13 +196,64 @@ impl<'a> Work<'a> {
                     Vec::new()
                 }
                 Attached::Form { piece: form, edges } => self.sew_form_on(form, edges, piece),
+                Attached::Hardware { .. } => Vec::new(),
             },
             Operation::Thread { trim, through } => self.thread(trim, through),
             Operation::Stuff {
                 through, size_mm, ..
             } => self.stuff(through, size_mm.is_some()),
-            Operation::Manual => Vec::new(),
+            Operation::Set { closure, half } => {
+                let halves = half.map_or(vec![0, 1], |half| vec![half]);
+                let again = halves
+                    .into_iter()
+                    .filter(|half| !self.fastened.insert((closure, *half)));
+                let again = again.map(|half| {
+                    let piece = &self.design.closures[closure].halves[half].piece;
+                    out_of_order(format!(
+                        "the half of \"{closure}\" on \"{piece}\" is set a second time"
+                    ))
+                });
+                again.collect()
+            }
+            Operation::Stitch { .. } | Operation::Smock { .. } | Operation::Manual => Vec::new(),
         }
+    }
+
+    /// Stitching that is to hold a pocket down, or a quilt together, comes when that lies in its place.
+    pub(super) fn stitched_too_early(&self, index: usize) -> Option<Diagnostic> {
+        let step = &self.design.steps[index];
+        let Operation::Stitch { piece, along } = &step.operation else {
+            return None;
+        };
+        if step.note.is_some() {
+            return None;
+        }
+        let is_rows = along.iter().any(|a| matches!(a, Stitching::Rows { .. }));
+        let own = self.joined_to(piece);
+        let later = self.design.steps[index + 1..].iter();
+        let mut later = later.zip(index + 2..).filter_map(|(step, number)| {
+            let what = match &step.operation {
+                Operation::SewOn {
+                    piece: patch, onto, ..
+                } if patch == piece => {
+                    format!("sews it onto \"{onto}\"")
+                }
+                Operation::Stack { pieces }
+                    if is_rows && pieces.iter().any(|p| own.contains(&p.as_str())) =>
+                {
+                    "lays it on other layers".to_owned()
+                }
+                _ => return None,
+            };
+            Some((number, what))
+        });
+        let (number, what) = later.next()?;
+        let message = format!(
+            "\"{piece}\" is stitched before step {number} {what}, so the stitching goes through \"{piece}\" alone"
+        );
+        Some(Diagnostic::warning(Code::StepOrder, message).with_help(
+            "stitch() after that step. If it is meant for this layer alone, say so in the note",
+        ))
     }
 
     fn sew(&mut self, name: &'a str) -> Vec<Diagnostic> {
@@ -854,6 +910,24 @@ impl<'a> Work<'a> {
                 found.push(
                     Diagnostic::warning(Code::StepOrder, message)
                         .with_help("add close(), or insert_zip() for a zip. For an opening that stays, give the seam a reason, such as open_for = \"the cord\"")
+                        .at(at),
+                );
+            }
+        }
+        for (name, closure) in &self.design.closures {
+            let left = (0..2).filter(|half| !self.fastened.contains(&(name.as_str(), *half)));
+            let left: Vec<&str> = left
+                .map(|half| closure.halves[half].piece.as_str())
+                .collect();
+            if !left.is_empty() {
+                let message = format!("no step sets \"{name}\" on {}", left.join(" and "));
+                let help = format!(
+                    "add attach({name}) while both pieces can be reached, or attach({name}.one) and attach({name}.other) at two times"
+                );
+                let at = self.design.source(Kind::Closure, name);
+                found.push(
+                    Diagnostic::warning(Code::StepOrder, message)
+                        .with_help(help)
                         .at(at),
                 );
             }

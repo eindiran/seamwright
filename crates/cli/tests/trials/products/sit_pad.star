@@ -2,6 +2,7 @@
 # expect: ok
 # expect: says "2 of 2 requirements met"
 # expect: says "and bind the edge with 1454 mm of binding"
+# expect: says "Quilt through all layers at front in rows 50 mm apart, rising to the right at 45 degrees, from the middle outward."
 
 design("sit pad")
 
@@ -82,7 +83,8 @@ seam(
 )
 
 steps([
-    stack([back, soft_a, soft_b, front], note = "quilt in lines 5 cm apart, from the middle outward"),
+    stack([back, soft_a, soft_b, front]),
+    stitch(front, parallel(5 * cm, 45 * deg)),
     sew("edge"),
     manual("Fold the free end of each tie under twice and stitch it"),
 ])

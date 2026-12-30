@@ -6,12 +6,14 @@ use kurbo::{Point, Vec2};
 
 use crate::check::structure::structure;
 use crate::geometry::cutline::{Cover, cut_line, edge_covers};
+use crate::geometry::fastened;
 use crate::geometry::measured::{cut_corners, cut_out, notched};
 use crate::geometry::mouth::{Mouth, other_end, pleats};
 use crate::geometry::outline::{
     EdgeShape, SMOOTH_DEG, bounds, corner_angles, distance_to, outward, sewing_line,
 };
 use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, lines_between, paths};
+use crate::geometry::stitched;
 use crate::geometry::trim::{catching, spans, straps_on};
 use crate::{Construction, Dart, Design, Edge, Finish, Operation, Panel, Piece, Seam, Step};
 
@@ -432,6 +434,11 @@ fn openings(design: &Design, piece: &str) -> Vec<Vec<Point>> {
     own.map(|(_, line)| line).collect()
 }
 
+fn is_smocked(design: &Design, piece: &str) -> bool {
+    let mut steps = design.steps.iter();
+    steps.any(|step| matches!(&step.operation, Operation::Smock { piece: on, .. } if on == piece))
+}
+
 /// What is drawn inside a piece.
 fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>)> {
     let named = panel
@@ -446,11 +453,36 @@ fn marks(design: &Design, piece: &str, panel: &Panel) -> Vec<(String, Vec<Point>
         lines.map(|(name, line)| (name.to_owned(), line.to_vec()))
     });
     let straps = straps_on(design, piece);
+    // Marks are drawn as such, and rows over a patchwork in the picture of its layout.
+    let rows = (0..design.steps.len()).flat_map(|i| {
+        let lines = stitched::of_step(design, i);
+        let is_alone = lines.iter().all(|(on, _)| *on == piece);
+        lines.into_iter().filter(move |_| is_alone)
+    });
+    let is_mark = |line: &[Point]| panel.marks.values().any(|mark| mark[..] == *line);
+    let rows = rows.filter(|(_, line)| !is_mark(line)).enumerate();
+    let rows = rows.map(|(i, (_, line))| {
+        let name = if i == 0 { "quilting" } else { "" };
+        (name.to_owned(), line)
+    });
+    let smocked = design.steps.iter().flat_map(|step| match &step.operation {
+        Operation::Smock {
+            piece: on, lines, ..
+        } if on == piece => &lines[..],
+        _ => &[],
+    });
+    let smocked = smocked.enumerate().map(|(i, line)| {
+        let name = if i == 0 { "smocking" } else { "" };
+        (name.to_owned(), line.clone())
+    });
     named
+        .chain(smocked)
         .chain(patches(design, piece))
         .chain(folds)
         .chain(darts.map(|line| (String::new(), line)))
         .chain(straps)
+        .chain(rows)
+        .chain(fastened::on_piece(design, piece))
         .collect()
 }
 
@@ -613,6 +645,8 @@ fn by_measure(design: &Design, pattern: &Pattern) -> Option<String> {
         let is_dart = |d: &Dart| d.pleat.is_none();
         panel.is_some_and(|p| !p.marks.is_empty() || p.darts.values().any(is_dart))
             || !patches(design, piece).is_empty()
+            || !fastened::on_piece(design, piece).is_empty()
+            || is_smocked(design, piece)
     });
     if is_marked {
         return None;
@@ -689,11 +723,10 @@ impl Told {
     /// A text that is not for all `count` pieces says for which.
     fn text(&self, count: usize) -> String {
         let texts = self.0.iter().map(|(text, on)| {
-            if on.len() >= count {
+            if on.len() >= count || text.is_empty() {
                 text.clone()
             } else {
-                let on = format!("{text} ({})", few(on, 3, ", "));
-                on.trim_start().to_owned()
+                format!("{text} ({})", few(on, 3, ", "))
             }
         });
         texts.collect::<Vec<_>>().join(" / ")

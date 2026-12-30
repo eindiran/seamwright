@@ -462,6 +462,24 @@ seam("zip_front", front.top, closure.left, lining_front.top)
 seam("zip_back", back.top, closure.right, lining_back.top)
 ```
 
+### closure
+
+`closure(name, what, one, other, *, meet = None, apart = None, lap = None, size = None)`
+
+Two halves on two pieces that hold the finished work closed, such as a snap, a button, or a hook and loop tape. `what` is what
+to buy, in words.
+
+| Argument | Meaning |
+| --- | --- |
+| `one`, `other` | Where each half goes: `from_edge(front.top, 5 * cm)`, or the piece with a mark or a place, `(front, "snap")`. The piece on top comes first, with the buttonhole or the hook side |
+| `meet` | An edge of each piece that lie on each other when the work is closed, such as `(flap_lining.hinge, front.top)`. With it, a warning tells when the halves miss each other |
+| `apart` | How far these edges stay apart, with the right sides facing each other: the depth of a bag that a flap goes over |
+| `lap` | For two right sides that point up, how far the first piece lies over the second one, such as the fronts of a coat |
+| `size` | Of a tape or a patch, along the edges and across them |
+
+The halves are printed on their patterns. `attach(snap)` sets both, and `attach(snap.one)` and `attach(snap.other)` one each,
+for a half that disappears under a lining.
+
 ## Steps
 
 ### steps
@@ -480,12 +498,13 @@ which is added to the instructions.
 | `press(on)`, `topstitch(on)` | Presses, or stitches along, a seam or edges |
 | `turn(through)` | Turns the work right side out, through an open seam, a `zipper()`, or edges that are still open |
 | `insert(piece, *, into)` | Puts finished work into other work, by one piece of each: a lining into its shell |
-| `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes or quilts them |
+| `stack(pieces)` | Lays pieces on each other, the lowest first, and bastes them |
+| `stitch(piece, along)` | Stitches through a piece and all that it lies on: along a mark that is a line, such as the divider of a pocket, or in rows for quilting, as `parallel(8 * cm, 45 * deg)` makes them. A list has several |
 | `sew_on(piece, *, onto, at, edges)` | Stitches a finished piece flat onto another one. `at` is `from_edge(front.top, 5 * cm)`, or the place of its point (0, 0), as both panels are drawn, or a mark |
-| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
+| `attach(what, *, to, at)` | Stitches a strap or one end of it onto a mark, or an end to a place, which gets a mark. A text is hardware that is set there, such as `"rivet"`. A `closure()` needs no `to` and `at`. All of a strap goes along a mark that is a line, which is the middle of the strap. A stuffed limb is sewn on by hand |
 | `thread(what, *, through)` | Pulls a cord or an elastic through hems |
 | `stuff(through, what, *, size = None)` | Fills the work with what `what` names. A pad that keeps its form has a `size` `(width, height)` |
-| `manual(text)` | Anything else, in your words, such as stitching along a mark. No check looks at it |
+| `manual(text)` | Anything else, in your words. No check looks at it |
 
 - Straps are made before the first step
 - Sew what is flat first: hems, pockets, and topstitching before the seams that close a tube around them
@@ -493,6 +512,8 @@ which is added to the instructions.
 - Work that goes around a hole, such as a ring or a lined vest, is turned before its last seam closes the way around
 - The work ends right side out, and as one thing or as a pair, such as two mitts
 - Padding that is not `"nonwoven"`, such as fleece, is the last layer of a seam that is turned
+- `seamwright plan FILE` proposes an order for the steps that are there, and adds those that are missing: seams, hems, turns,
+  and closings. It writes pieces by their names, and changes no file
 
 ```python
 steps([
@@ -508,8 +529,36 @@ steps([
     turn(through = "lining"),
     close("lining"),
     insert(lining_front, into = front),
-    manual("Set the snap at its mark"),
+    attach("rivet", to = front, at = from_edge(front.right.at(-3 * cm), 2 * cm)),
 ])
+```
+
+### smock
+
+`smock(piece, grid, count, *, at = None, lines = None, repeat = None)`
+
+A step that draws points of a flat piece together, a few at a time, so that it gets smaller and stands up in folds. The lines
+are printed on the pattern.
+
+| Argument | Meaning |
+| --- | --- |
+| `grid` | The size of a square of the grid |
+| `count` | How often the pattern repeats, across and up |
+| `at` | The lower left corner of the smocked part. Without it, the part lies in the middle of the piece |
+| `lines`, `repeat` | A pattern of your own: lists of places on the grid that are drawn together, and how many squares it takes until it repeats, such as `lines = [[(0, 0), (1, 1)], [(1, 2), (0, 3)]], repeat = (2, 4)`. Without them it is a honeycomb, which gets half as wide |
+
+`flat_width` and `flat_height` are the size of the part before, and `width` and `height` the largest one that it can have
+after. Draw the piece as large as it is before, and give its layer in a seam the difference as `ease`:
+
+```py
+cotton = material("cotton", construction = "woven", usable_width = 140 * cm)
+yoke = piece("yoke", outline("yoke", [go("low", right = 30 * cm), go("a", up = 12 * cm), go("high", x = 0 * cm), go("b")], fabric = cotton))
+skirt = piece("skirt", outline("skirt", [go("hem", right = 58 * cm), go("a", up = 60 * cm), go("high", x = 0 * cm), go("b")], fabric = cotton))
+folds = smock(skirt, 2 * cm, (14, 3), at = (1 * cm, 47 * cm))
+taken_up = folds.flat_width - folds.width
+seam("waist", yoke.low, layer(skirt.high, ease = taken_up / yoke.low.length), allowance = 1 * cm)
+hem([yoke.a, yoke.b, yoke.high, skirt.a, skirt.b, skirt.hem], depth = 1 * cm)
+steps([folds, sew("waist"), work([yoke.a, yoke.b, yoke.high, skirt.a, skirt.b, skirt.hem])])
 ```
 
 ## Conditions
@@ -639,6 +688,10 @@ waist goes in through a gap in the hem itself: say so in the note.
 
 **Batting.** Loose batting has the finished size. Lay it on a wrong side before the
 work is closed: `stack([pad, front])`. Batting that a seam holds is its first or last layer.
+
+**Quilting.** `stack([backing, batting, top])`, and then `stitch(top, parallel(10 * cm, 45 * deg))` before the edge is bound.
+The rows go over all that is sewn to `top`, one of them through its middle, and are printed on the pattern or the layout. Two
+angles in a list make diamonds. In the seams of a patchwork, it is `topstitch(seam)`.
 
 **Patchwork.** `grid("top", rows)` sews it. The edge all around is `rim_of(rows[0][0].bottom)`. The picture and the PDF show
 the layout.

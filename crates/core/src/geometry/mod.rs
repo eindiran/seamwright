@@ -2,6 +2,7 @@
 
 pub(crate) mod cutline;
 pub(crate) mod draft;
+pub(crate) mod fastened;
 pub(crate) mod flat;
 pub(crate) mod joined;
 pub(crate) mod measured;
@@ -10,4 +11,6 @@ pub(crate) mod outline;
 pub(crate) mod path;
 pub(crate) mod reshape;
 pub(crate) mod ring;
+pub(crate) mod smocked;
+pub(crate) mod stitched;
 pub(crate) mod trim;

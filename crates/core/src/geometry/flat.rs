@@ -10,6 +10,7 @@ use kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::geometry::joined::{Place, stretches};
 use crate::geometry::outline::{bounds, reach_outside, sewing_line};
+use crate::geometry::stitched;
 use crate::{Design, Operation, Seam};
 
 /// Edges that miss each other by more do not lie flat.
@@ -122,9 +123,14 @@ fn onto(from: &[Point; 3], to: &[Point; 3]) -> Affine {
     Affine::translate(shift) * turn
 }
 
-/// A picture of pieces that lie beside each other, such as a patchwork: each piece with its outline, y up, as seen
-/// from the right side.
-pub type Layout = Vec<(String, Vec<Point>)>;
+/// A picture of pieces that lie beside each other, such as a patchwork, y up, as seen from the right side.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    /// Each piece with its outline.
+    pub pieces: Vec<(String, Vec<Point>)>,
+    /// The stitching that goes over them.
+    pub stitching: Vec<Vec<Point>>,
+}
 
 /// The patchworks of a design: parts of at least nine pieces that lie flat.
 #[must_use]
@@ -132,11 +138,19 @@ pub fn layouts(design: &Design) -> Vec<Layout> {
     const LEAST: usize = 9;
     let parts = lay_flat(design, |_| true);
     let large = parts.iter().filter(|part| part.0.len() >= LEAST);
+    let stitched = || (0..design.steps.len()).flat_map(|i| stitched::of_step(design, i));
     let named = |part: &Flat| {
         let lines = part.outlines(design).into_iter();
-        lines
-            .map(|(piece, line)| (piece.to_owned(), line))
-            .collect()
+        let on_part = stitched().filter_map(|(piece, line)| {
+            let motion = *part.0.get(piece)?;
+            Some(line.into_iter().map(|p| motion * p).collect())
+        });
+        Layout {
+            pieces: lines
+                .map(|(piece, line)| (piece.to_owned(), line))
+                .collect(),
+            stitching: on_part.collect(),
+        }
     };
     large.map(named).collect()
 }

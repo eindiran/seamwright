@@ -1,6 +1,6 @@
 //! Whether the parts of a design refer to each other rightly. The other checks rely on it.
 
-use crate::{Attached, Code, Design, Diagnostic, Kind, Operation, Panel, Seam, Target};
+use crate::{Attached, Code, Design, Diagnostic, Kind, Operation, Panel, Seam, Stitching, Target};
 
 /// The names in the design file that are closest to a misspelled one. Only the part after a piece counts.
 #[must_use]
@@ -163,6 +163,26 @@ fn unknown_name(design: &Design, operation: &Operation) -> Option<Diagnostic> {
             let known: Vec<String> = marks.keys().map(|m| format!("{piece}.{m}")).collect();
             let is_known = marks.contains_key(mark);
             return (!is_known).then(|| unknown("mark", &format!("{piece}.{mark}"), &known));
+        }
+        Operation::Stitch { piece, along } => {
+            let marks = &design.panel_of(piece)?.marks;
+            return along.iter().find_map(|along| {
+                let Stitching::Mark(mark) = along else {
+                    return None;
+                };
+                let known: Vec<String> = marks.keys().map(|m| format!("{piece}.{m}")).collect();
+                match marks.get(mark).map(Vec::len) {
+                    None => Some(unknown("mark", &format!("{piece}.{mark}"), &known)),
+                    Some(0 | 1) => {
+                        let message = format!(
+                            "the mark \"{mark}\" of \"{piece}\" is a place, and stitching goes along a line"
+                        );
+                        let line = "mark a line: marks = {\"divider\": [(9 * cm, 0 * cm), (9 * cm, 16 * cm)]}";
+                        Some(Diagnostic::error(Code::StepOrder, message).with_help(line))
+                    }
+                    Some(_) => None,
+                }
+            });
         }
         _ => return None,
     };

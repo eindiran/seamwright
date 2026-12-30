@@ -36,7 +36,7 @@ flowchart LR
 | `design` | Materials, panels, pieces, seams, trims, steps, conditions |
 | `geometry` | Outlines, darts and folds, cut lines, the layers of a seam as paths, the places that seams join |
 | `check` | What can be said without sewing: structure, lengths, corners that meet, straps, fabric width |
-| `work` | The steps played through on a record of what is sewn, turned, stuffed, and still open. The order checks are in `order.rs` |
+| `work` | The steps played through on a record of what is sewn, turned, stuffed, and still open. The order checks are in `order.rs`, and `search.rs` plays through many orders to propose one |
 | `sewability` | How well each step can be sewn on a home machine, in the state that the work has before it: thickness, room at the machine, and gaps to turn through |
 | `solve` | The values of `free()` |
 

@@ -20,7 +20,7 @@ use crate::report::Report;
 const INSTRUCTIONS: &str = "\
 Parametric CAD for sewing. A design is a program in the seamwright language, which the seamwright skill \
 describes. Write the file with your own tools. After every change, call check_design and fix the first error. \
-Then look at the picture of render_design. export_design writes the patterns. Every path is absolute. \
+plan_steps proposes an order for the steps. Then look at the picture of render_design. export_design writes the patterns. Every path is absolute. \
 Tell the user what the design assumes, and that nobody has sewn it yet.";
 
 /// Designs nest their calls, and the main thread of a program has as much.
@@ -85,6 +85,18 @@ impl Server {
         work(move || {
             let report = Report::new(&open(&request.file, request.size.as_ref())?);
             Ok(vec![ContentBlock::text(report.to_string())])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Propose an order for the steps of a design file, with as few errors, warnings, and hard steps as possible, and with the steps that it lacks: seams, hems, turns, and closings. It changes no file: write the steps that you accept yourself.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn plan_steps(&self, Parameters(request): Parameters<DesignRequest>) -> CallToolResult {
+        work(move || {
+            let told = open(&request.file, request.size.as_ref())?.plan()?;
+            Ok(vec![ContentBlock::text(told)])
         })
         .await
     }

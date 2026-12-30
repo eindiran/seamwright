@@ -1,11 +1,12 @@
 //! The steps of the work.
 #![expect(
+    clippy::too_many_arguments,
     clippy::unnecessary_wraps,
-    reason = "starlark_module needs fallible functions"
+    reason = "starlark_module needs fallible functions, and authors pass long lists by name"
 )]
 
 use anyhow::{anyhow, bail};
-use seamwright_core::{Attached, Design, Kind, Operation, Point, Target, nearest};
+use seamwright_core::{Attached, Design, Kind, Operation, Point, Step, Stitching, Target, nearest};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
@@ -14,14 +15,20 @@ use starlark::values::none::{NoneOr, NoneType};
 use starlark::values::{UnpackValue, Value};
 
 use crate::args::{
-    Pair, edges_or_target, edit, one_or_many, piece_name, point, seam_name, trim_name, way_in,
-    whole_edges, wrong,
+    Pair, edges_or_target, edit, one_or_many, piece_name, point, positive, seam_name, trim_name,
+    way_in, whole_edges, wrong,
 };
+use crate::number::{Dimension, Number};
 use crate::scope::draft;
+use crate::smocking::Pattern;
 use crate::value::{Item, ItemValue};
 
 /// A place on the panel of a piece: a point, or the name of a mark.
-fn place_on(at: Value<'_>, piece: &str, eval: &Evaluator<'_, '_, '_>) -> anyhow::Result<Point> {
+pub(crate) fn place_on(
+    at: Value<'_>,
+    piece: &str,
+    eval: &Evaluator<'_, '_, '_>,
+) -> anyhow::Result<Point> {
     if let Some(mark) = at.unpack_str() {
         return marked(&draft(eval).design.borrow(), piece, mark);
     }
@@ -75,6 +82,7 @@ fn marked_for(
             )
         }
         Attached::Form { piece, .. } => piece.clone(),
+        Attached::Hardware { what } => what.clone(),
     };
     let place = match ItemValue::of(at).as_deref() {
         Some(Item::FromEdge(place)) => place.point(&draft(eval).design.borrow(), piece)?,
@@ -86,16 +94,27 @@ fn marked_for(
         let marks = &mut panel
             .ok_or_else(|| anyhow!("there is no piece \"{piece}\""))?
             .marks;
-        match marks.get(&name).map(Vec::as_slice) {
-            Some([known]) if known.distance(place) < 1e-6 => {}
-            Some(_) => bail!("there already is a mark \"{name}\" at another place"),
-            None => {
-                marks.insert(name.clone(), vec![place]);
-            }
+        let is_here = |name: &String| {
+            let mark = marks.get(name).map(Vec::as_slice);
+            matches!(mark, Some([known]) if known.distance(place) < 1e-6)
+        };
+        if matches!(what, Attached::Hardware { .. }) {
+            // There can be several rivets.
+            let numbered = (2..).map(|i| format!("{name} {i}"));
+            let mut names = std::iter::once(name.clone()).chain(numbered);
+            let free = names.find(|name| is_here(name) || !marks.contains_key(name));
+            let name = free.unwrap_or(name);
+            marks.insert(name.clone(), vec![place]);
+            return Ok(name);
         }
-        Ok(())
-    })?;
-    Ok(name)
+        if !is_here(&name) {
+            if marks.contains_key(&name) {
+                bail!("there already is a mark \"{name}\" at another place");
+            }
+            marks.insert(name.clone(), vec![place]);
+        }
+        Ok(name)
+    })
 }
 
 #[starlark_module]
@@ -108,7 +127,7 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
         // `sew()` of several seams is a list in the list.
         for value in list.items.into_iter().flat_map(one_or_many) {
             let item = ItemValue::of(value);
-            let Some(Item::Step(step)) = item.as_deref() else {
+            let Some(Item::Step(step) | Item::Smocked { step, .. }) = item.as_deref() else {
                 return Err(wrong(value, "a step, such as sew(\"base\")"));
             };
             edit(eval, |design, at| {
@@ -281,11 +300,22 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
     /// Stitches a strap, one end of it, or the end of a limb onto a mark of a piece.
     fn attach<'v>(
         what: Value<'v>,
-        #[starlark(require = named)] to: Value<'v>,
-        #[starlark(require = named)] at: Value<'v>,
+        #[starlark(require = named)] to: Option<Value<'v>>,
+        #[starlark(require = named)] at: Option<Value<'v>>,
         #[starlark(require = named)] note: Option<String>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<ItemValue> {
+        if let Some(Item::Closure { name, half }) = ItemValue::of(what).as_deref() {
+            if to.is_some() || at.is_some() {
+                bail!("a closure() knows where its halves go, so leave out to and at");
+            }
+            let closure = name.clone();
+            let half = *half;
+            return Ok(ItemValue::step(Operation::Set { closure, half }, note));
+        }
+        let (Some(to), Some(at)) = (to, at) else {
+            bail!("say where it goes: to = front, at = from_edge(front.top, 5 * cm)");
+        };
         let attached = match ItemValue::of(what).as_deref() {
             Some(Item::Trim { name, .. }) => Attached::Trim {
                 trim: name.clone(),
@@ -298,6 +328,9 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             Some(Item::Piece { .. }) => Attached::Form {
                 piece: piece_name(what)?,
                 edges: Vec::new(),
+            },
+            None if what.unpack_str().is_some() => Attached::Hardware {
+                what: what.unpack_str().unwrap_or_default().to_owned(),
             },
             _ => {
                 let end = whole_edges(what).ok().filter(|e| !e.is_empty());
@@ -324,6 +357,122 @@ pub(crate) fn functions(builder: &mut GlobalsBuilder) {
             mark,
         };
         Ok(ItemValue::step(operation, note))
+    }
+
+    /// Stitches along lines of a piece, through all that lies there.
+    fn stitch<'v>(
+        piece: Value<'v>,
+        along: Value<'v>,
+        #[starlark(require = named)] note: Option<String>,
+    ) -> anyhow::Result<ItemValue> {
+        let one = |value: Value<'v>| {
+            if let Some(name) = value.unpack_str() {
+                return Ok(Stitching::Mark(name.to_owned()));
+            }
+            match ItemValue::of(value).as_deref() {
+                Some(Item::Rows(rows)) => Ok(rows.clone()),
+                _ => Err(wrong(
+                    value,
+                    "the name of a mark that is a line, or parallel(4 * cm)",
+                )),
+            }
+        };
+        let along = one_or_many(along).into_iter().map(one);
+        let along: Vec<Stitching> = along.collect::<anyhow::Result<_>>()?;
+        if along.is_empty() {
+            bail!("stitch() needs a line to go along");
+        }
+        let piece = piece_name(piece)?;
+        Ok(ItemValue::step(Operation::Stitch { piece, along }, note))
+    }
+
+    /// Rows of stitching over the whole work, for quilting.
+    fn parallel<'v>(
+        apart: Value<'v>,
+        #[starlark(default = NoneOr::None)] angle: NoneOr<Value<'v>>,
+    ) -> anyhow::Result<ItemValue> {
+        let angle = angle.into_option();
+        let angle = angle.map(|a| Number::expect(a, Dimension::ANGLE, "the angle of the rows"));
+        Ok(ItemValue::new(Item::Rows(Stitching::Rows {
+            apart_mm: positive(apart, "how far the rows are apart")?,
+            angle_deg: angle.transpose()?.unwrap_or(0.0),
+        })))
+    }
+
+    /// Draws points of a piece together, in a pattern of lines that repeats. Without `lines`, it is a honeycomb.
+    fn smock<'v>(
+        piece: Value<'v>,
+        grid: Value<'v>,
+        count: Pair<'v>,
+        #[starlark(require = named)] at: Option<Pair<'v>>,
+        #[starlark(require = named)] lines: Option<UnpackListOrTuple<Value<'v>>>,
+        #[starlark(require = named)] repeat: Option<Pair<'v>>,
+        #[starlark(require = named)] note: Option<String>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<ItemValue> {
+        let grid_mm = positive(grid, "the grid")?;
+        let whole = |value: Value<'v>, what: &str| match value.unpack_i32() {
+            Some(count @ 1..=200) => Ok(count),
+            _ => Err(wrong(
+                value,
+                &format!("{what}: a whole number from 1 to 200"),
+            )),
+        };
+        let pair = |pair: Pair<'v>, what: &str| {
+            Ok::<_, anyhow::Error>([whole(pair.0, what)?, whole(pair.1, what)?])
+        };
+        let count = pair(count, "how often the pattern repeats across and up")?;
+        let pattern = match (lines, repeat) {
+            (None, None) => Pattern::honeycomb(),
+            (Some(lines), Some(repeat)) => Pattern::new(
+                lines.items,
+                pair(repeat, "how many squares of the grid the pattern takes")?,
+            )?,
+            _ => bail!(
+                "lines and repeat go together: the lines of one repeat of the pattern, and how many squares of the grid that takes"
+            ),
+        };
+        let piece = piece_name(piece)?;
+        let at = at
+            .map(|at| point(at, "the place of the smocking"))
+            .transpose()?;
+        let made = pattern.on(grid_mm, count);
+        let lines = edit(eval, |design, _| {
+            let panel = design
+                .panel_of(&piece)
+                .ok_or_else(|| anyhow!("there is no piece \"{piece}\""))?;
+            let corner = at.unwrap_or_else(|| {
+                // In the middle of the piece.
+                let [wide, high] = made.flat_mm;
+                let x = panel.points.values().map(|p| p.x);
+                let y = panel.points.values().map(|p| p.y);
+                let middle = |all: Vec<f64>| {
+                    let ends = [f64::min, f64::max]
+                        .map(|pick| all.iter().copied().reduce(pick).unwrap_or(0.0));
+                    f64::midpoint(ends[0], ends[1])
+                };
+                Point::new(
+                    middle(x.collect()) - wide / 2.0,
+                    middle(y.collect()) - high / 2.0,
+                )
+            });
+            let lines = made.lines.into_iter();
+            Ok(lines
+                .map(|line| line.into_iter().map(|p| corner + p.to_vec2()).collect())
+                .collect())
+        })?;
+        let (flat_mm, finished_mm) = (made.flat_mm, made.finished_mm);
+        let operation = Operation::Smock {
+            piece,
+            lines,
+            flat_mm,
+            finished_mm,
+        };
+        Ok(ItemValue::new(Item::Smocked {
+            step: Step { operation, note },
+            flat_mm,
+            finished_mm,
+        }))
     }
 
     /// Pulls a cord or a tape through hems.

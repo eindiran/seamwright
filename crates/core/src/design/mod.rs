@@ -3,6 +3,7 @@
 //! Lengths are in millimeters, and +y of a panel runs along the lengthwise grain. Items refer to each other
 //! by name.
 
+mod closure;
 mod material;
 mod operation;
 mod panel;
@@ -15,8 +16,9 @@ use std::collections::BTreeMap;
 
 use crate::{Diagnostic, SourceSpan};
 
+pub use closure::{Closure, Half, Lying, Meet};
 pub use material::{Construction, Material, WarpWeft};
-pub use operation::{Attached, EdgeName, Operation, Step, Target};
+pub use operation::{Attached, EdgeName, Operation, Step, Stitching, Target};
 pub use panel::{Curve, Dart, Edge, Finish, Panel, Piece, Pleat};
 pub use requirement::{LimitHit, Quantity, Relation, Requirement, Solution, Unit, Unknown};
 pub use seam::{EdgeRun, Face, Layer, Seam, SeamKind};
@@ -32,6 +34,7 @@ pub enum Kind {
     Seam,
     Trim,
     Zipper,
+    Closure,
     Requirement,
     Preference,
     Unknown,
@@ -53,6 +56,7 @@ pub struct Design {
     pub seams: BTreeMap<String, Seam>,
     pub trims: BTreeMap<String, Trim>,
     pub zippers: BTreeMap<String, Zipper>,
+    pub closures: BTreeMap<String, Closure>,
     pub steps: Vec<Step>,
     pub requirements: Vec<Requirement>,
     /// Met as closely as the requirements allow.

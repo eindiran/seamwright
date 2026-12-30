@@ -6,6 +6,7 @@
 
 mod args;
 mod bends;
+mod closures;
 mod conditions;
 mod draft;
 mod lay;
@@ -20,6 +21,7 @@ mod reshape;
 mod rims;
 mod scope;
 mod seams;
+mod smocking;
 mod steps;
 mod trims;
 mod value;
@@ -74,6 +76,7 @@ fn globals() -> Globals {
         .with(rims::functions)
         .with(seams::functions)
         .with(trims::functions)
+        .with(closures::functions)
         .with(steps::functions)
         .with(conditions::functions)
         .with(scope::functions)

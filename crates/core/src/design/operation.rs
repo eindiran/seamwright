@@ -35,6 +35,18 @@ pub enum Attached {
     /// A form such as a stuffed limb, by one of its pieces. The edges are its open end, which this
     /// closes. A form that is closed has none.
     Form { piece: String, edges: Vec<EdgeName> },
+    /// Something bought that is set in one place, such as a rivet, in words.
+    Hardware { what: String },
+}
+
+/// Where a piece is stitched.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stitching {
+    /// A mark of the piece that is a line.
+    Mark(String),
+    /// Parallel rows over the piece and all that lies flat with it. The angle is counted from the right, as the piece
+    /// is drawn.
+    Rows { apart_mm: f64, angle_deg: f64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +87,25 @@ pub enum Operation {
         /// Where the origin of the piece's panel lies on the other panel.
         at: Point,
         edges: Vec<EdgeName>,
+    },
+    /// Put on a closure, or one of its halves by its number.
+    Set {
+        closure: String,
+        half: Option<usize>,
+    },
+    /// Stitch along lines, through a piece and all that it lies on.
+    Stitch {
+        piece: String,
+        along: Vec<Stitching>,
+    },
+    /// Draw the points of each line together, by hand.
+    Smock {
+        piece: String,
+        /// On the panel of the piece.
+        lines: Vec<Vec<Point>>,
+        /// Across and up, before and after.
+        flat_mm: [f64; 2],
+        finished_mm: [f64; 2],
     },
     /// Lay pieces on each other, from the bottom, and baste or quilt them together.
     Stack {

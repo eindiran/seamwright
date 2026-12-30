@@ -1,10 +1,11 @@
 //! A design file, compiled and checked in each of its sizes, and what is written from it.
 
 use std::collections::BTreeSet;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, ensure};
-use seamwright_core::{Design, Diagnostic, Severity, Vec2, check, layouts, parts, patterns};
+use anyhow::{Context, bail, ensure};
+use seamwright_core::{Design, Diagnostic, Severity, Vec2, check, layouts, parts, patterns, plan};
 use seamwright_lang::{Run, compile};
 
 use crate::booklet::{booklet, for_shop};
@@ -83,6 +84,54 @@ impl Project {
             versions.retain(|v| sizes.iter().any(|size| is_it(v, size)));
         }
         Ok(Self { versions })
+    }
+
+    /// An order of steps for the first of its sizes, in words.
+    pub fn plan(&self) -> anyhow::Result<String> {
+        let version = self.versions.first().context("there is no design")?;
+        let Some(design) = &version.design else {
+            let why = version.findings.first().map_or("", |d| &d.message);
+            bail!("the file stops with an error: {why}");
+        };
+        let found = plan(design).map_err(anyhow::Error::msg)?;
+        let count = |findings: &[Diagnostic]| {
+            let of = |severity| findings.iter().filter(|d| d.severity == severity).count();
+            let [errors, warnings, notes] =
+                [Severity::Error, Severity::Warning, Severity::Note].map(of);
+            format!("{errors} errors, {warnings} warnings, {notes} notes")
+        };
+        let mut out = String::new();
+        if found
+            .steps
+            .iter()
+            .zip(1..)
+            .all(|(step, now)| step.was == Some(now))
+        {
+            writeln!(
+                out,
+                "No better order of steps was found: {}.",
+                count(&found.findings)
+            )?;
+            return Ok(out);
+        }
+        writeln!(
+            out,
+            "A proposed order of steps: {}. As the design is: {}.",
+            count(&found.findings),
+            count(&check(design))
+        )?;
+        let lines = found.steps.iter().map(|step| step.written(design));
+        for ((line, step), number) in lines.zip(&found.steps).zip(1..) {
+            let was = step
+                .was
+                .map_or("new".to_owned(), |was| format!("step {was}"));
+            writeln!(out, "{number:>4}. {line:<50}  # {was}")?;
+        }
+        let is_left = |d: &&Diagnostic| d.severity != Severity::Note;
+        for one in found.findings.iter().filter(is_left) {
+            writeln!(out, "Still {}: {}", one.code, one.message)?;
+        }
+        Ok(out)
     }
 
     pub fn is_ok(&self) -> bool {

@@ -22,6 +22,7 @@ use kurbo::Point;
 use crate::geometry::joined::Groups;
 use crate::geometry::outline::{EdgeShape, SMOOTH_DEG, corner_angles, outward};
 use crate::geometry::path::{Leg, Path, SAME_PLACE_MM, edge_names, paths};
+use crate::geometry::stitched;
 use crate::geometry::trim::{chains, corners, finished_length_mm};
 use crate::pattern::laid_on;
 use crate::sewability::hem::stretch_along;
@@ -32,7 +33,7 @@ use crate::sewability::thickness::{Stack, thickness};
 use crate::work::Work;
 use crate::{
     Attached, Code, Construction, Design, Diagnostic, EdgeName, EdgeRun, Face, Finish, Kind, Layer,
-    Made, Operation, Seam, SeamKind, StripFold, Target,
+    Made, Operation, Seam, SeamKind, Stitching, StripFold, Target,
 };
 
 /// How well a step can be sewn.
@@ -47,6 +48,22 @@ pub(crate) enum Ease {
 
 /// What is not natural about a step, in the state that the work has before it.
 pub(crate) fn rate(work: &Work, outlines: &Outlines, index: usize) -> Vec<Diagnostic> {
+    let handling = Handling {
+        design: work.design(),
+        work,
+        outlines,
+    };
+    let mut found = rate_quickly(work, outlines, index);
+    if let Operation::Turn { through } = &work.design().steps[index].operation {
+        let way = work.way_in(through, "reached").ok();
+        let behind = way.and_then(|way| handling.narrow_place(way.piece));
+        found.extend(behind.map(|behind| tell(&format!("step {}", index + 1), behind)));
+    }
+    found
+}
+
+/// As [`rate`], without looking for narrow places behind an opening, which takes long and hardly depends on the order.
+pub(crate) fn rate_quickly(work: &Work, outlines: &Outlines, index: usize) -> Vec<Diagnostic> {
     let design = work.design();
     let step = &design.steps[index];
     let handling = Handling {
@@ -176,11 +193,7 @@ impl<'a> Handling<'a, '_> {
                 found
             }
             Operation::Close { seam } => self.close(seam).into_iter().collect(),
-            Operation::Turn { through } => {
-                let way = self.work.way_in(through, "reached").ok();
-                let behind = way.and_then(|way| self.narrow_place(way.piece));
-                self.turn(through).into_iter().chain(behind).collect()
-            }
+            Operation::Turn { through } => self.turn(through).into_iter().collect(),
             Operation::Stuff {
                 through,
                 size_mm: Some(size),
@@ -202,6 +215,23 @@ impl<'a> Handling<'a, '_> {
                 found
             }
             Operation::Attach { what, piece, mark } => self.attach(what, piece, mark),
+            Operation::Stitch { piece, along } => self.stitch(piece, along),
+            Operation::Smock { piece, lines, .. } => {
+                // Worked by hand, so only a form that is closed is in the way.
+                let what = format!("the smocking on \"{piece}\"");
+                let lines = lines.iter().map(|line| (piece.as_str(), line.as_slice()));
+                let mut found = self.on_flat_work(&what, lines);
+                found.retain(|(ease, ..)| *ease == Ease::Impossible);
+                found
+            }
+            Operation::Set { closure, half } => {
+                let closure = &self.design.closures[closure];
+                let halves = closure.halves.iter().enumerate();
+                let set = halves.filter(|(i, _)| half.is_none_or(|half| half == *i));
+                let hard =
+                    set.filter_map(|(_, half)| self.set(&closure.what, &half.piece, half.at));
+                hard.take(1).collect()
+            }
             Operation::Zip { seam, .. } => self.zip(seam),
             _ => Vec::new(),
         }
@@ -666,8 +696,93 @@ impl<'a> Handling<'a, '_> {
         }
     }
 
+    /// The worst place of some lines that are worked where the work should lie flat.
+    fn on_flat_work<'l>(
+        &self,
+        what: &str,
+        lines: impl Iterator<Item = (&'l str, &'l [Point])>,
+    ) -> Vec<Found> {
+        let before = |seam: Option<&str>| {
+            seam.map(|s| format!("do it before seam \"{s}\", while the work lies flat"))
+        };
+        let of_line = |(on, line): (&str, &[Point])| match self.inside(on, line) {
+            Inside::Flat => self.roll(what, on, self.beside_line(on, line)),
+            Inside::Closed(seam) => {
+                let reason = format!("{what} goes through a closed form with no opening");
+                Some((Ease::Impossible, reason, before(seam)))
+            }
+            Inside::Tube(tube) => {
+                let (ease, reason) = self.reach_into(on, tube.around_mm, tube.depth_mm);
+                let instead = before(self.last_sewn(&tube.seams));
+                (ease != Ease::Natural)
+                    .then(|| (ease, format!("{what} is inside {reason}"), instead))
+            }
+        };
+        let mut found: Vec<Found> = lines.filter_map(of_line).collect();
+        found.sort_by_key(|(ease, ..)| *ease != Ease::Impossible);
+        found.truncate(1);
+        found
+    }
+
+    /// Lines of stitching through a piece and what lies under it.
+    fn stitch(&self, piece: &'a str, along: &[Stitching]) -> Vec<Found> {
+        let what = format!("the stitching on \"{piece}\"");
+        if self.work.stuffed.contains(piece) {
+            let reason = format!("{what} goes through work that is stuffed");
+            let instead = "stitch it before the work is stuffed, or by hand";
+            return vec![(Ease::Impossible, reason, Some(instead.to_owned()))];
+        }
+        let is_sewn = |seam: &str| self.work.sewn.contains(seam);
+        let lines = |along| stitched::lines(self.design, piece, along, is_sewn);
+        let lines: Vec<(&str, Vec<Point>)> = along.iter().flat_map(lines).collect();
+        let lines = lines.iter().map(|(on, line)| (*on, line.as_slice()));
+        let mut found = self.on_flat_work(&what, lines);
+        found.extend(thickness(
+            self.pressed_through(piece),
+            &what,
+            "use thinner batting or fewer layers, or tie the layers together by hand every 10 cm",
+        ));
+        found
+    }
+
+    /// What is pressed or riveted through a piece needs a tool on both of its sides.
+    fn set(&self, what: &str, piece: &str, at: Point) -> Option<Found> {
+        let is_sewn_on = ["button", "loop", "hook and eye"];
+        if is_sewn_on
+            .iter()
+            .any(|word| what.to_lowercase().contains(word))
+        {
+            return None;
+        }
+        // A lined bag is reached through its mouth, with the lining between the tool and the shell.
+        let is_lined = self
+            .work
+            .nested
+            .iter()
+            .any(|(both, _)| both.iter().flatten().any(|p| *p == piece));
+        let Inside::Closed(seam) = self.inside(piece, &[at]) else {
+            return None;
+        };
+        if is_lined {
+            return None;
+        }
+        let reason = format!(
+            "the {what} on \"{piece}\" is set from both sides, and the work is closed all around"
+        );
+        let instead = seam.map(|seam| format!("set it before seam \"{seam}\""));
+        Some((Ease::Impossible, reason, instead))
+    }
+
     /// The end of a strap, or something else, at a marked place.
     fn attach(&self, what: &Attached, piece: &str, mark: &str) -> Vec<Found> {
+        if let Attached::Hardware { what } = what {
+            let mark = self.design.panel_of(piece).and_then(|p| p.marks.get(mark));
+            let place = mark.and_then(|mark| mark.first());
+            return place
+                .and_then(|at| self.set(what, piece, *at))
+                .into_iter()
+                .collect();
+        }
         // A form is sewn on by hand.
         let Attached::Trim { trim: name, end } = what else {
             return Vec::new();
