@@ -38,9 +38,6 @@ def half(name, dip, darts, fold = None):
     side = hip_quarter - side_shaping
     top = length + rise
     hip_line = length - hip_depth
-    # The side seam leans in at the waist. The waist starts square to it.
-    lean = side_shaping / hip_depth
-    reach = side / 3
     return panel(
         name,
         fabric = twill,
@@ -54,13 +51,9 @@ def half(name, dip, darts, fold = None):
         edges = {
             "hem": line("hem_center", "hem_side"),
             "side_lower": line("hem_side", "hip_side"),
-            "side_upper": curve(
-                "hip_side",
-                (hip_quarter, hip_line + hip_depth / 3),
-                (side + lean * hip_depth / 3, top - hip_depth / 3),
-                "waist_side",
-            ),
-            "waist": curve("waist_side", (side - reach, top - reach * lean), (reach, length - dip), "waist_center"),
+            # The side seam leans in at the waist, and the waist starts square to it.
+            "side_upper": bend("hip_side", "waist_side", arrive = 90 * deg + atan2(side_shaping, hip_depth)),
+            "waist": bend("waist_side", "waist_center", leave = "square", arrive = "left"),
             "center": line("waist_center", "hem_center"),
         },
         darts = darts,
@@ -76,21 +69,10 @@ back_shape = half("back", 1 * cm, {
     "dart_side": dart("waist", at = 33 * pct, width = back_width, depth = 11 * cm),
     "dart_center": dart("waist", at = 67 * pct, width = back_width, depth = 13 * cm),
 })
-band_shape = panel(
+band_shape = outline(
     "waistband",
+    [go("start", right = 2 * band_height), go("skirt", up = waist + waist_ease + overlap), go("finish", x = 0 * mm), go("inside")],
     fabric = twill,
-    points = {
-        "a": (0 * mm, 0 * mm),
-        "b": (2 * band_height, 0 * mm),
-        "c": (2 * band_height, waist + waist_ease + overlap),
-        "d": (0 * mm, waist + waist_ease + overlap),
-    },
-    edges = {
-        "start": line("a", "b"),
-        "skirt": line("b", "c"),
-        "finish": line("c", "d"),
-        "inside": line("d", "a"),
-    },
     marks = {"fold": [(band_height, 0 * mm), (band_height, waist + waist_ease + overlap)]},
 )
 
@@ -111,6 +93,15 @@ seam("waist", band.skirt.part(0, sewn), [right.waist, front.waist, left.waist], 
 hem([front.hem, right.hem, left.hem], depth = 2 * cm)
 finish([band.skirt, band.start, band.finish, band.inside], "raw", allowance = 10 * mm)
 
+button = closure(
+    "button",
+    "button, 15 mm",
+    from_edge(band.finish.at(25 * pct), overlap / 2),
+    from_edge(band.start.at(75 * pct), overlap / 2),
+    meet = (band.finish, band.start),
+    lap = overlap,
+)
+
 steps(
     [sew(dart) for dart in front.darts + right.darts + left.darts] +
     [
@@ -122,7 +113,7 @@ steps(
         turn(through = front.hem),
         manual("Fold the waistband along its line with right sides together, sew both ends shut, and turn it"),
         manual("Fold the inner edge of the waistband under, and stitch it down along the waist"),
-        manual("Sew a hook or a button and buttonhole to the 3 cm overlap"),
+        attach(button),
         work([front.hem, right.hem, left.hem]),
     ],
 )

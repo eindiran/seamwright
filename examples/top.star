@@ -26,45 +26,35 @@ neck = 10 * cm                       # center to the neck end of the shoulder
 drop = 4 * cm                        # slope of the shoulder
 armhole = chest / 8 + 9 * cm         # height of the armhole
 
-# A step from the shoulder line into the panel, square to the seam, so that the neckline and the
-# armhole run on smoothly from front to back.
-slope = hypot(tip - neck, drop)
-def below_shoulder(x, y, reach, side):
-    return (side * (x - reach * drop / slope), y - reach * (tip - neck) / slope)
-
+# Curves that start and end square to the seams run on smoothly from front to back. A larger
+# `scoop` cuts the armhole deeper into the panel, for the arm that moves forward.
 def body(name, neck_depth, scoop):
     shoulder = length - drop
-    under = shoulder - armhole
-    bend = 0.55 * armhole
-    reach = neck_depth / 0.75 * slope / (tip - neck)
     return panel(
         name,
         fabric = linen,
         points = {
-            "hem_l": (-half, 0 * mm),
-            "hem_r": (half, 0 * mm),
-            "under_r": (half, under),
-            "tip_r": (tip, shoulder),
-            "neck_r": (neck, length),
-            "neck_l": (-neck, length),
-            "tip_l": (-tip, shoulder),
-            "under_l": (-half, under),
+            "hem_center": (0 * mm, 0 * mm),
+            "hem": (half, 0 * mm),
+            "under": (half, shoulder - armhole),
+            "tip": (tip, shoulder),
+            "neck": (neck, length),
+            "neck_center": (0 * mm, length - neck_depth),
         },
         edges = {
-            "hem": line("hem_l", "hem_r"),
-            "side_r": line("hem_r", "under_r"),
-            "armhole_r": curve("under_r", (tip - scoop, under), below_shoulder(tip, shoulder, bend, 1), "tip_r"),
-            "shoulder_r": line("tip_r", "neck_r"),
-            "neck": curve("neck_r", below_shoulder(neck, length, reach, 1), below_shoulder(neck, length, reach, -1), "neck_l"),
-            "shoulder_l": line("neck_l", "tip_l"),
-            "armhole_l": curve("tip_l", below_shoulder(tip, shoulder, bend, -1), (-(tip - scoop), under), "under_l"),
-            "side_l": line("under_l", "hem_l"),
+            "hem": line("hem_center", "hem"),
+            "side": line("hem", "under"),
+            "armhole": bend("under", "tip", leave = "square", arrive = "square", full = (scoop, 0.5)),
+            "shoulder": line("tip", "neck"),
+            "neck": bend("neck", "neck_center", leave = "square", arrive = "left"),
+            "center": line("neck_center", "hem_center"),
         },
+        fold = "center",
     )
 
 neck_depth = free("front neck depth", start = 10 * cm, between = (6 * cm, 20 * cm))
-front = piece("front", body("front", neck_depth, 2 * cm))
-back = piece("back", body("back", 3 * cm, 0 * cm))
+front = piece("front", body("front", neck_depth, scoop = 0.42))
+back = piece("back", body("back", 3 * cm, scoop = 0.34))
 require("the head fits through", total_length([front.neck, back.neck]), at_least = head)
 prefer("a neckline that is not deep", neck_depth, equals = 10 * cm)
 
@@ -78,9 +68,6 @@ def sleeve_shape():
     arm = (bicep + sleeve_ease) / 2
     cuff = arm - 1.5 * cm
     under = 12 * cm
-    # The cap leaves the underarm square to the seam there, like the armhole does.
-    rise = (arm - cuff) / under
-    step = 0.45 * arm
     return panel(
         "sleeve",
         fabric = linen,
@@ -94,8 +81,8 @@ def sleeve_shape():
         edges = {
             "cuff": line("cuff_back", "cuff_front"),
             "under_front": line("cuff_front", "arm_front"),
-            "cap_front": curve("arm_front", (arm - step, under + step * rise), (peak + 0.5 * arm, under + cap), "peak"),
-            "cap_back": curve("peak", (peak - 0.5 * arm, under + cap), (-arm + step, under + step * rise), "arm_back"),
+            "cap_front": bend("arm_front", "peak", leave = "square", arrive = "left"),
+            "cap_back": bend("peak", "arm_back", leave = "left", arrive = "square"),
             "under_back": line("arm_back", "cuff_back"),
         },
     )

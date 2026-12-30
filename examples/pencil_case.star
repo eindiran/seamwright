@@ -35,19 +35,8 @@ lining_front, lining_back = piece("lining_front", inside), piece("lining_back", 
 
 seam("zip_front", front.top, closure.left, lining_front.top)
 seam("zip_back", back.top, closure.right, lining_back.top)
-seam(
-    "around",
-    [front.left, front.bottom, front.right],
-    [back.right, back.bottom, back.left],
-    allowance = 10 * mm,
-)
-seam(
-    "lining",
-    [lining_front.left, lining_front.bottom, lining_front.right],
-    [lining_back.right, lining_back.bottom, lining_back.left],
-    allowance = 10 * mm,
-    opening = (36 * pct, 64 * pct),
-)
+seam("around", front, back, but = "top", allowance = 10 * mm)
+seam("lining", lining_front, lining_back, but = "top", allowance = 10 * mm, opening = (lining_front.bottom.middle, 10 * cm))
 
 steps([
     sew("zip_front"),
