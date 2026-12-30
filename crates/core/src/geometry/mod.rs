@@ -8,5 +8,6 @@ pub(crate) mod measured;
 pub(crate) mod mouth;
 pub(crate) mod outline;
 pub(crate) mod path;
+pub(crate) mod reshape;
 pub(crate) mod ring;
 pub(crate) mod trim;

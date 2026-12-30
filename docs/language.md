@@ -173,6 +173,43 @@ needs no end, and leads back to the start.
 The point between `hem` and `side` is `hem_side`, for `corner()` and `distance()`. Only corners of straight edges can be
 round or cut.
 
+### offset
+
+`offset(name, panel, by, *, but = None)`
+
+The same shape with its outline moved outward, or inward with a negative length, such as a lining that is a little smaller.
+The names stay. `but` has edges that stay where they are. Darts are drawn after it, on a panel without any.
+
+### split
+
+`split((name, name), start, end)`
+
+Cuts a panel in two along the line between two places on its edges, for a yoke or a panel in two colors. The first name is for
+the part above the line, or at the left of an upright one. Both parts get the new edge `cut`:
+
+```py
+load("@blocks/shapes.star", "rectangle")
+canvas = material("canvas", construction = "woven")
+skirt = rectangle("skirt", canvas, 40 * cm, 60 * cm)
+yoke, lower = split(("yoke", "lower"), skirt.left.at(12 * cm), skirt.right.at(-12 * cm))
+flared = spread("flared", lower.bottom, lower.cut, by = 15 * cm)
+```
+
+### facing_of
+
+`facing_of(name, edges, depth)`
+
+A band inside a panel along one or several of its edges, for a neckline or an armhole. Its edges keep their names, also those
+of the parts of their neighbors, and the new one is `inner`.
+
+### spread
+
+`spread(name, edge, opposite, *, by)`
+
+A shape that is wider by a length along one edge, and as wide as before along the one across from it: a flared skirt, or a
+sleeve with a gathered cap. A pair of lengths is for both edges. The edges beside them keep their lengths, and the middle its
+grain. The two are single edges, or lists in the order of the outline.
+
 ### line
 
 `line(from, to)`

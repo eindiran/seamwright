@@ -29,7 +29,7 @@ use crate::args::{
 use crate::bends::{Bend, Said, Way, radius_of};
 use crate::lay::lying_on;
 use crate::number::{Dimension, Number};
-use crate::scope::named;
+use crate::scope::{draft, named};
 use crate::value::{
     Item, ItemValue, PathShape, PieceRef, Place, RESERVED_EDGE_NAMES, Shape, dart_seam,
 };
@@ -328,17 +328,31 @@ impl Drawn<'_, '_> {
         if let Some(edge) = self.fold {
             panel = unfold(&panel, edge).map_err(anyhow::Error::msg)?;
         }
-        let shape = Arc::new(shape_of(&panel));
-        edit(eval, |design, at| {
-            insert(&mut design.panels, "panel", name, panel)?;
-            design.set_source(Kind::Panel, name, at);
-            Ok(ItemValue::new(Item::Panel {
-                name: name.to_owned(),
-                shape,
-                material: self.material,
-            }))
-        })
+        add_panel(name, panel, self.material, eval)
     }
+}
+
+/// Adds a panel to the design, by its full name.
+pub(crate) fn add_panel(
+    name: &str,
+    panel: Panel,
+    material: Option<String>,
+    eval: &Evaluator<'_, '_, '_>,
+) -> anyhow::Result<ItemValue> {
+    let shape = Arc::new(shape_of(&panel));
+    if let Some(material) = &material {
+        let mut fabrics = draft(eval).fabrics.borrow_mut();
+        fabrics.insert(name.to_owned(), material.clone());
+    }
+    edit(eval, |design, at| {
+        insert(&mut design.panels, "panel", name, panel)?;
+        design.set_source(Kind::Panel, name, at);
+        Ok(ItemValue::new(Item::Panel {
+            name: name.to_owned(),
+            shape,
+            material,
+        }))
+    })
 }
 
 /// The seam between the legs of a dart. The fabric outside the legs is folded and stays, so there

@@ -74,6 +74,16 @@ fn as_named(design: &Design, runs: Vec<EdgeRun>) -> anyhow::Result<Vec<OnRim>> {
             out.push(OnRim { piece, edge });
         }
     }
+    // A rim that starts within an edge, such as at a fold, comes back to that edge.
+    let is_same = |a: &EdgeRef, b: &EdgeRef| {
+        let of = |e: &EdgeRef| e.piece.as_ref().map(|p| p.name.clone());
+        let is_shared = |p: &EdgePart| b.parts.iter().any(|q| q.edge == p.edge);
+        a.name == b.name && of(a) == of(b) && !a.parts.iter().any(is_shared)
+    };
+    if out.len() > 1 && is_same(&out[0].edge, &out[out.len() - 1].edge) {
+        let last = out.pop().context("a rim without edges")?;
+        out[0].edge.parts.extend(last.edge.parts);
+    }
     // The parts of an edge are in the order of the outline, whichever way the rim goes.
     for one in &mut out {
         let (_, edges) = &pieces[&one.edge.piece.as_ref().context("a rim of a panel")?.name];
