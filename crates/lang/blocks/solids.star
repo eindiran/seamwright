@@ -37,14 +37,13 @@ def box(fabric, shape, height, lid = False, parts = 1, allowance = 1 * cm, openi
     wall = rectangle("wall", fabric, total_length(edges(base)) / parts, height)
     walls = [piece("wall_%d" % (i + 1), wall) for i in range(parts)]
     sides = ring("side", walls, allowance = allowance)
-    gap = lambda edge: (edge.middle, opening) if opening else None
-    seams = [seam("foot", base, rim_of(walls[0].bottom), allowance = allowance, opening = None if lid else gap(edges(base)[0]))]
+    seams = [seam("foot", base, rim_of(walls[0].bottom), allowance = allowance, opening = None if lid else _gap(edges(base)[0], opening))]
     top = None
     if lid:
         # The lid lies over the base, and both start at the same place of the wall.
         top = piece("lid", shape, fabric, mirrored = True)
         first = edges(top)[-1]
-        seams.append(seam("top", rim_of(first), rim_of(walls[1 % parts].top), allowance = allowance, opening = gap(first)))
+        seams.append(seam("top", rim_of(first), rim_of(walls[1 % parts].top), allowance = allowance, opening = _gap(first, opening)))
     return struct(base = base, walls = walls, lid = top, last = seams[-1], rim = None if lid else rim_of(walls[0].top), steps = sides.steps + [sew(s) for s in seams])
 
 def cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = None):
@@ -73,7 +72,7 @@ def cone(fabric, across, height, top = 0 * mm, allowance = 1 * cm, opening = Non
         around["right"] = line("low_%d" % count, "tip")
         around["left"] = line("tip", "low_0")
     cone = piece("cone", panel("cone", fabric = fabric, points = points, edges = around))
-    side = seam("side", cone.right, cone.left, allowance = allowance, opening = (cone.right.middle, opening) if opening else None)
+    side = seam("side", cone.right, cone.left, allowance = allowance, opening = _gap(cone.right, opening))
     return struct(cone = cone, side = side, rim = rim_of(cone.hem_1), upper_rim = rim_of(cone.top_1) if top > 0 * mm else None, steps = [sew(side)])
 
 def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
@@ -90,5 +89,11 @@ def ball(fabric, across, gores = 6, allowance = 6 * mm, opening = None):
         go("left", leave = lean - 180 * deg, arrive = -lean, full = full),
     ], fabric = fabric, start = (0 * mm, -high))
     pieces = [piece("gore_%d" % (i + 1), shape) for i in range(gores)]
-    joined = ring("side", pieces, allowance = allowance, opening = (pieces[-1].right.middle, opening) if opening else None)
+    joined = ring("side", pieces, allowance = allowance, opening = _gap(pieces[-1].right, opening))
     return struct(gores = pieces, last = joined.seams[-1], steps = joined.steps)
+
+def _gap(edge, opening):
+    """An opening in the middle of an edge, by its width."""
+    if type(opening) == "tuple":
+        fail("the opening of a solid is the width of a gap, such as 10 * cm")
+    return (edge.middle, opening) if opening else None

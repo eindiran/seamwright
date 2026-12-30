@@ -29,6 +29,8 @@ def grid(name, rows, allowance = 0.25 * inch):
 
     `rows` starts with the lowest row, and each row at the left. Returns `seams` and `steps`.
     """
+    if type(rows[0]) != "list":
+        fail("grid() takes a list of rows, and each row is a list of pieces")
     across = [row("%s_%d" % (name, i + 1), pieces, allowance = allowance) for i, pieces in enumerate(rows)]
     up = [
         seam("%s_rows_%d" % (name, i + 1), [p.top for p in reversed(rows[i])], [p.bottom for p in reversed(rows[i + 1])], allowance = allowance)

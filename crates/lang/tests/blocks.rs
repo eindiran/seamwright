@@ -518,3 +518,29 @@ steps(made.steps + [turn(through = made.last), stuff(made.last, "fiberfill"), cl
         }
     }
 }
+
+#[test]
+fn slips_with_solids_and_copies_are_explained() {
+    for (source, says) in [
+        (
+            "load(\"@blocks/solids.star\", \"box\")\nbox(canvas, circle(\"c\", canvas, 5 * cm), 5 * cm, opening = (10 * pct, 20 * pct))",
+            "the width of a gap",
+        ),
+        (
+            "load(\"@blocks/solids.star\", \"cone\")\ncone(canvas, 10 * cm, 20 * cm, top = 12 * cm)",
+            "wider at its lower end",
+        ),
+        (
+            "load(\"@blocks/copies.star\", \"grid\")\ngrid(\"g\", [piece(\"a\", rectangle(\"r\", canvas, 5 * cm, 5 * cm))])",
+            "a list of rows",
+        ),
+    ] {
+        let found = in_folder(&(CLOTH.to_owned() + source + "\n"), &[])
+            .expect_err(says)
+            .message;
+        assert!(found.contains(says), "{found}");
+    }
+    let one = "load(\"@blocks/strips.star\", \"strip\")\na = piece(\"a\", rectangle(\"r\", canvas, 30 * cm, 5 * cm))\ns = strip(\"s\", a.top, 4 * cm, canvas)\nrequire(\"long\", s.near[0].length, equals = 30 * cm)\n";
+    let made = in_folder(&(CLOTH.to_owned() + one), &[]).expect("a strip along one edge");
+    assert!(made.requirements[0].miss().abs() < 1e-9);
+}

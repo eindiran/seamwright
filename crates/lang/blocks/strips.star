@@ -3,12 +3,13 @@
 def strip(name, along, width, fabric):
     """A strip that is sewn to edges from end to end, such as those of the side of a bag.
 
-    `along` lists the edges of one piece in their order, as `edges(side, but = "top")` does. `width` is the finished width, or
+    `along` is an edge, or lists the edges of one piece in their order, as `edges(side, but = "top")` does. `width` is the finished width, or
     a list of widths where the edges begin and end, one more than there are edges. A width of 0 is a point.
 
     Returns the piece as `strip`, and lists of its edges in the order of `along`: `near` for the piece of these edges, and `far`
     for a like piece at the other side. Its ends are the edges `start` and `end`, where they are no points.
     """
+    along = along if type(along) == "list" else [along]
     widths = width if type(width) == "list" else [width] * (len(along) + 1)
     if len(widths) != len(along) + 1:
         fail("a strip along %d edges needs %d widths, but has %d" % (len(along), len(along) + 1, len(widths)))
