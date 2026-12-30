@@ -45,7 +45,6 @@ steps([
     sew("left_low"),
     sew("left_middle"),
     sew("left_high"),
-    manual("Clip the corners"),
     turn(through = upper.bottom, note = "between the two backs"),
 ])
 

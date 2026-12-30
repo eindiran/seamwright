@@ -24,7 +24,7 @@ around = seam("around", edges(front, but = "left") + [front.left], edges(back, b
 
 steps([
     sew(around),
-    turn(through = around, note = "Trim the allowances at the corners first"),
+    turn(through = around),
     close(around),
     press(around),
     topstitch(around),

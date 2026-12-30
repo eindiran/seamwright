@@ -95,7 +95,6 @@ steps([
     press("arch", note = "open"),
     press("lining_arch", note = "open"),
     sew("around"),
-    manual("Cut the corners off to 3 mm from the stitching"),
     turn(through = "around"),
     close("around"),
     press("around"),

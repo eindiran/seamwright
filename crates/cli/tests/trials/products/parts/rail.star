@@ -95,10 +95,6 @@ def straight_cover(cotton, batting, high, deep, length, thick, support = None, s
     steps([stack(pads + [outer], note = "Cut the three 2 cm larger all around, quilt across in lines 10 cm apart, and then cut them to the pattern, the padding without the seam allowance")])
     steps(straps)
     steps([sew("around")])
-    if support != None:
-        steps([manual("Clip into the four inner corners of the two cut-outs, to 2 mm from the stitching, and cut the outer corners off")])
-    else:
-        steps([manual("Cut the corners off to 3 mm from the stitching")])
     steps([turn(through = "around"), close("around"), press("around"), topstitch("around", note = "3 mm from the edge"),
         manual("On the bed: the hook tape goes on the outside of the rail, at its lower edge. Wrap the cover over the top, down the child's side, and below the rail, and press the flap onto the hook tape")])
 
