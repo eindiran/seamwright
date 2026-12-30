@@ -102,10 +102,9 @@ fn are_pleated_alike(paths: &[Path], here: &EdgeRun, there: &EdgeRun) -> bool {
 pub(crate) fn check(design: &Design, joins_fit: bool) -> Vec<Diagnostic> {
     if design.steps.is_empty() {
         let message = "the design has no steps, so the order of work is not checked";
-        return vec![
-            Diagnostic::warning(Code::StepOrder, message)
-                .with_help("list the work with steps([sew(...), ...])"),
-        ];
+        return vec![Diagnostic::warning(Code::StepOrder, message).with_help(
+            "list the work with steps([sew(...), ...]). `seamwright plan` proposes an order",
+        )];
     }
     let mut work = Work::new(design);
     work.joins_fit = joins_fit;
@@ -221,7 +220,7 @@ impl<'a> Work<'a> {
     }
 
     /// Stitching that is to hold a pocket down, or a quilt together, comes when that lies in its place.
-    fn stitched_too_early(&self, index: usize) -> Option<Diagnostic> {
+    pub(super) fn stitched_too_early(&self, index: usize) -> Option<Diagnostic> {
         let step = &self.design.steps[index];
         let Operation::Stitch { piece, along } = &step.operation else {
             return None;

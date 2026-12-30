@@ -3,7 +3,9 @@
 pub(crate) mod form;
 pub(crate) mod nest;
 pub(crate) mod order;
+pub(crate) mod plan;
 pub(crate) mod rim;
+mod search;
 pub(crate) mod stack;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +29,7 @@ pub(crate) struct WayIn<'a> {
     pub place: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Work<'a> {
     pub design: &'a Design,
     pub sewn: BTreeSet<&'a str>,

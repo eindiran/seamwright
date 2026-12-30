@@ -21,7 +21,8 @@ user.
 ## Design
 
 1. Decide what has to be true of the finished product. Each such thing is a `require()`
-2. Write the pieces, the seams, and the steps
+2. Write the pieces, the seams, and the steps. `plan_steps` proposes an order, and steps that are missing. Read it as a
+   suggestion: it does not know what you want pressed or topstitched
 3. Run `check_design`, fix the first error, and run it again. Later errors often follow from the first one
 4. Take warnings seriously, and read the steps: can each one be done? For a step that is hard to sew, try what the
    help says

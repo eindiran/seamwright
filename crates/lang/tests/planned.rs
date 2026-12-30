@@ -1,0 +1,115 @@
+//! The order of steps that is proposed for a design.
+
+mod common;
+
+use common::evaluate;
+use seamwright_core::{Design, Diagnostic, Operation, Severity, check, plan};
+
+/// A lined pouch with a divided pocket, and no steps.
+const POUCH: &str = r#"
+load("@blocks/shapes.star", "rectangle")
+design("pouch")
+canvas = material("canvas", construction = "woven", usable_width = 145 * cm, thickness = 0.5 * mm)
+front, back, lining_front, lining_back = [
+    piece(n, rectangle(n, canvas, 24 * cm, 16 * cm)) for n in ["front", "back", "lining_front", "lining_back"]
+]
+pocket = piece("pocket", rectangle("pocket", canvas, 12 * cm, 9 * cm, marks = {"divider": [(4 * cm, 0 * cm), (4 * cm, 9 * cm)]}))
+hem(pocket.top, depth = 1 * cm)
+hem(edges(pocket, but = "top"), depth = 1 * cm, folds = 1)
+seam("shell", front, back, but = "top", allowance = 1 * cm)
+seam("inner", lining_front, lining_back, but = "top", allowance = 1 * cm, opening = (lining_front.bottom.middle, 10 * cm))
+seam("rim", rim_of(front.top), rim_of(lining_front.top), allowance = 1 * cm)
+divide = stitch(pocket, "divider")
+sew_pocket = sew_on(pocket, onto = front, at = from_edge(front.bottom, 3 * cm), edges = edges(pocket, but = "top"))
+"#;
+
+fn design(source: &str) -> Design {
+    evaluate("test.star", source).unwrap_or_else(|e| panic!("{source}\n{e:?}"))
+}
+
+fn count(findings: &[Diagnostic], severity: Severity) -> usize {
+    findings.iter().filter(|d| d.severity == severity).count()
+}
+
+/// Seams, hems, the turn, and the closing are added around the steps that are there, in an order that works.
+#[test]
+fn missing_steps_are_added() {
+    let pouch = design(&(POUCH.to_owned() + "steps([divide, sew_pocket])\n"));
+    let found = plan(&pouch).unwrap();
+    let written: Vec<String> = found.steps.iter().map(|s| s.written(&pouch)).collect();
+    let told = written.join("\n");
+    let place = |step: &str| {
+        let place = written.iter().position(|w| w == step);
+        place.unwrap_or_else(|| panic!("no {step} in\n{told}"))
+    };
+    let all = [
+        "work(pocket.top)",
+        "sew_on(pocket, onto = front, ...)",
+        "stitch(pocket, ...)",
+        "sew(\"shell\")",
+        "turn(through = \"inner\")",
+        "close(\"inner\")",
+    ];
+    assert!(all.map(place).is_sorted(), "{told}");
+    let turn = place("turn(through = \"inner\")");
+    assert!(place("sew(\"rim\")") < turn && place("sew(\"inner\")") < turn);
+    assert_eq!(found.steps[place("stitch(pocket, ...)")].was, Some(1));
+    assert_eq!(found.steps[turn].was, None);
+    assert!(found.findings.is_empty(), "{:?}\n{told}", found.findings);
+
+    // What is proposed passes when it is taken over, and is not changed again.
+    let mut taken = pouch;
+    taken.steps = found.steps.into_iter().map(|s| s.step).collect();
+    assert_eq!(check(&taken), []);
+    let again = plan(&taken).unwrap();
+    assert!(again.steps.iter().zip(1..).all(|(s, n)| s.was == Some(n)));
+}
+
+/// Designs that can be made still can when their steps come the other way around. An order that is good is kept.
+#[test]
+fn a_wrong_order_is_put_right() {
+    for name in [
+        "bib_apron",
+        "half_moon_bag",
+        "laptop_tote",
+        "basket",
+        "stuff_sack",
+        "tool_roll",
+    ] {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let file = format!("{root}/../cli/tests/trials/products/{name}.star");
+        let mut good = design(&std::fs::read_to_string(&file).unwrap());
+        // Words have no place of their own.
+        good.steps.retain(|s| s.operation != Operation::Manual);
+        let own = check(&good);
+        assert_eq!(count(&own, Severity::Error), 0, "{name}: {own:?}");
+
+        let kept = plan(&good).unwrap();
+        let new: Vec<_> = kept.steps.iter().filter(|s| s.was.is_none()).collect();
+        assert!(new.is_empty(), "{name}: {new:?}");
+        assert!(
+            kept.findings.len() <= own.len(),
+            "{name}: {:?}",
+            kept.findings
+        );
+
+        let mut wrong = good;
+        wrong.steps.reverse();
+        assert!(count(&check(&wrong), Severity::Error) > 0, "{name}");
+        let found = plan(&wrong).unwrap().findings;
+        for severity in [Severity::Error, Severity::Warning] {
+            assert_eq!(
+                count(&found, severity),
+                count(&own, severity),
+                "{name}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_design_that_does_not_fit_is_not_planned() {
+    let long = POUCH.replace("pocket.top, depth = 1 * cm", "front.left, depth = 1 * cm");
+    let why = plan(&design(&long)).unwrap_err();
+    assert!(why.starts_with("fix this first: "), "{why}");
+}

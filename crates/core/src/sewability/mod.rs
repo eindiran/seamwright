@@ -48,6 +48,22 @@ pub(crate) enum Ease {
 
 /// What is not natural about a step, in the state that the work has before it.
 pub(crate) fn rate(work: &Work, outlines: &Outlines, index: usize) -> Vec<Diagnostic> {
+    let handling = Handling {
+        design: work.design(),
+        work,
+        outlines,
+    };
+    let mut found = rate_quickly(work, outlines, index);
+    if let Operation::Turn { through } = &work.design().steps[index].operation {
+        let way = work.way_in(through, "reached").ok();
+        let behind = way.and_then(|way| handling.narrow_place(way.piece));
+        found.extend(behind.map(|behind| tell(&format!("step {}", index + 1), behind)));
+    }
+    found
+}
+
+/// As [`rate`], without looking for narrow places behind an opening, which takes long and hardly depends on the order.
+pub(crate) fn rate_quickly(work: &Work, outlines: &Outlines, index: usize) -> Vec<Diagnostic> {
     let design = work.design();
     let step = &design.steps[index];
     let handling = Handling {
@@ -177,11 +193,7 @@ impl<'a> Handling<'a, '_> {
                 found
             }
             Operation::Close { seam } => self.close(seam).into_iter().collect(),
-            Operation::Turn { through } => {
-                let way = self.work.way_in(through, "reached").ok();
-                let behind = way.and_then(|way| self.narrow_place(way.piece));
-                self.turn(through).into_iter().chain(behind).collect()
-            }
+            Operation::Turn { through } => self.turn(through).into_iter().collect(),
             Operation::Stuff {
                 through,
                 size_mm: Some(size),

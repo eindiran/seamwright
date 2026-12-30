@@ -68,6 +68,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Propose an order for the steps, with those that are missing. It changes no file
+    Plan {
+        #[command(flatten)]
+        input: Input,
+    },
     /// Draw the patterns of one size as a PNG or an SVG, also when the design has errors
     Render {
         #[command(flatten)]
@@ -124,6 +129,11 @@ fn run(command: Command) -> anyhow::Result<bool> {
                 say(&report)?;
             }
             Ok(report.ok)
+        }
+        Command::Plan { input } => {
+            let project = Project::open(&input.file, &input.size)?;
+            say(project.plan()?)?;
+            Ok(true)
         }
         Command::Render {
             input,

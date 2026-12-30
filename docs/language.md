@@ -512,6 +512,8 @@ which is added to the instructions.
 - Work that goes around a hole, such as a ring or a lined vest, is turned before its last seam closes the way around
 - The work ends right side out, and as one thing or as a pair, such as two mitts
 - Padding that is not `"nonwoven"`, such as fleece, is the last layer of a seam that is turned
+- `seamwright plan FILE` proposes an order for the steps that are there, and adds those that are missing: seams, hems, turns,
+  and closings. It writes pieces by their names, and changes no file
 
 ```python
 steps([
