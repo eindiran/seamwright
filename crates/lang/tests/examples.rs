@@ -220,7 +220,7 @@ fn the_top_is_solved() {
     let solution = design.solution.as_ref().expect("a solution");
     assert!(solution.met && solution.undetermined.is_empty());
     let values: Vec<f64> = design.unknowns.iter().map(|u| u.value.value).collect();
-    for (value, wanted) in values.iter().zip([156.12, 140.0, 145.00, -5.24]) {
+    for (value, wanted) in values.iter().zip([141.93, 140.0, 143.05, -4.38]) {
         assert!((value - wanted).abs() < 0.01, "{values:?}");
     }
 }

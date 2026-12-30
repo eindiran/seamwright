@@ -21,7 +21,7 @@ canvas = material("canvas", construction = "woven", usable_width = 145 * cm)
 side = rectangle("side", canvas, width, height)
 front, back = piece("front", side), piece("back", side)
 
-seam("around", edges(front, but = "top"), edges(back, but = "top", backward = True), allowance = 1 * cm)
+seam("around", front, back, but = "top", allowance = 1 * cm)
 hem([front.top, back.top], depth = 2 * cm)
 steps([work([front.top, back.top]), sew("around"), turn(through = front.top)])
 
