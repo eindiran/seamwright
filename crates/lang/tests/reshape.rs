@@ -137,6 +137,52 @@ facing_of("corner", [sheet.right, sheet.top], 4 * cm)
 }
 
 /// A rectangle becomes a part of a ring.
+/// Half a circle and more is round and stays the right way up. Beyond three quarters of a circle, and between neighbors,
+/// there is no such shape.
+#[test]
+fn a_wide_fan_is_round_and_upright() {
+    let made = design("piece(\"p\", spread(\"fan\", sheet.bottom, sheet.top, by = 200 * cm))\n");
+    let fan = &made.panels["fan"];
+    for (edge, wanted) in [("bottom", 2400.0), ("top", 400.0), ("left", 500.0)] {
+        assert!(
+            is_near(length(fan, edge), wanted, 0.01),
+            "{edge}: {}",
+            length(fan, edge)
+        );
+    }
+    // It opens by 4 in radians, so the upper edge has a radius of 100 mm, and the lower one of 600 mm.
+    let center = {
+        let [a, b] = ["tl", "bl"].map(|point| fan.points[point]);
+        a + (a - b) * (100.0 / 500.0)
+    };
+    let mut lowest = f64::INFINITY;
+    for (edge, radius) in [("bottom", 600.0), ("top", 100.0)] {
+        for part in &fan.chains[edge] {
+            let shape = EdgeShape::new(fan, &fan.edges[part]).expect("an edge");
+            for place in &shape.points {
+                let away = place.distance(center);
+                assert!(is_near(away, radius, 0.2), "{part}: {away}");
+                lowest = lowest.min(place.y);
+            }
+        }
+    }
+    assert!(
+        is_near(center.y - lowest, 600.0, 0.5),
+        "{center:?} {lowest}"
+    );
+    for (source, says) in [
+        (
+            "sheet.bottom, sheet.top, by = 300 * cm",
+            "a fan of 344 degrees",
+        ),
+        ("sheet.bottom, sheet.right, by = 5 * cm", "meet in a corner"),
+    ] {
+        let source = format!("{START}spread(\"wrong\", {source})\n");
+        let found = evaluate("test.star", &source).unwrap_err();
+        assert!(found.message.contains(says), "{}", found.message);
+    }
+}
+
 #[test]
 fn a_shape_is_spread_along_one_edge() {
     let made = design(
